@@ -3,15 +3,17 @@
 import asyncio
 import json
 import os
+import re
 import secrets
 import sqlite3
 import subprocess
 import threading
 import time
 from pathlib import Path
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 
 import hydra_auth
+import hydra_platform
 
 # ═══════════════════════════════════════════════════════════════
 # WEBSOCKET BROADCAST SERVER (for React Dashboard)
@@ -42,6 +44,13 @@ def peer_is_local(websocket) -> bool:
     return host in _LOOPBACK_HOSTS
 
 
+# Kraken key material is one base64-ish token. A Coinbase secret is an
+# EC PEM stored on one quoted line. Neither form is logged.
+_KRAKEN_ENV_VALUE = re.compile(r"^[A-Za-z0-9+/=_-]+$")
+_COINBASE_KEY_NAME = re.compile(r"^organizations/[A-Za-z0-9_-]{1,80}/apiKeys/[A-Za-z0-9_-]{1,80}$")
+_PROFILE_EXCHANGES = frozenset({"kraken", "coinbase"})
+
+
 def _username_ok(name: str) -> bool:
     if not name or len(name) > 64:
         return False
@@ -52,6 +61,112 @@ def _username_ok(name: str) -> bool:
         if not (("A" <= ch <= "Z") or ("a" <= ch <= "z") or ("0" <= ch <= "9") or ch in "._-"):
             return False
     return True
+
+
+def normalize_coinbase_secret(secret: str) -> str:
+    """PEM text with real newlines. Rejects anything that is not a key block."""
+    if not isinstance(secret, str):
+        raise ValueError("invalid env value")
+    text = secret.replace("\r\n", "\n").replace("\r", "\n").strip()
+    if "\\n" in text:
+        text = text.replace("\\n", "\n").strip()
+    if len(text) > 8000 or "\x00" in text:
+        raise ValueError("invalid env value")
+    lines = text.split("\n")
+    begin = lines[0]
+    if begin == "-----BEGIN EC PRIVATE KEY-----":
+        end = "-----END EC PRIVATE KEY-----"
+    elif begin == "-----BEGIN PRIVATE KEY-----":
+        end = "-----END PRIVATE KEY-----"
+    else:
+        raise ValueError("invalid env value")
+    if len(lines) < 3 or lines[-1] != end:
+        raise ValueError("invalid env value")
+    for line in lines[1:-1]:
+        if not line or not re.fullmatch(r"[A-Za-z0-9+/=]+", line):
+            raise ValueError("invalid env value")
+    return "\n".join(lines) + "\n"
+
+
+def _env_line_ok(name: str, value: str) -> None:
+    if not isinstance(value, str) or not value or "\n" in value or "\r" in value or "\x00" in value:
+        raise ValueError("invalid env value")
+    if any(ch in value for ch in "\"'`$|&;<>"):
+        raise ValueError("invalid env value")
+    if name.startswith("KRAKEN_") and not _KRAKEN_ENV_VALUE.fullmatch(value):
+        raise ValueError("invalid env value")
+    if name == "COINBASE_API_KEY" and not _COINBASE_KEY_NAME.fullmatch(value):
+        raise ValueError("invalid env value")
+    if name == "COINBASE_API_SECRET" and (
+        not value.startswith("-----BEGIN ") or "\\n" not in value
+    ):
+        raise ValueError("invalid env value")
+
+
+def write_profile_env(updates: dict, path: Optional[Path] = None) -> None:
+    """Replace named lines in the env file. Other lines stay. Does not log values."""
+    if not updates:
+        raise ValueError("invalid env value")
+    for name, value in updates.items():
+        _env_line_ok(name, value)
+    path = Path(path) if path is not None else hydra_platform.resolve_env_file()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lines = path.read_text(encoding="utf-8").splitlines() if path.exists() else []
+    seen = set()
+    out = []
+    for line in lines:
+        stripped = line.strip()
+        replaced = False
+        for name, value in updates.items():
+            prefix = name + "="
+            if stripped.startswith(prefix) or stripped.startswith("export " + prefix):
+                stored = '"' + value + '"' if name == "COINBASE_API_SECRET" else value
+                out.append(f"{name}={stored}")
+                seen.add(name)
+                replaced = True
+                break
+        if not replaced:
+            out.append(line)
+    for name, value in updates.items():
+        if name not in seen:
+            stored = '"' + value + '"' if name == "COINBASE_API_SECRET" else value
+            out.append(f"{name}={stored}")
+    text = "\n".join(out)
+    if not text.endswith("\n"):
+        text += "\n"
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(text, encoding="utf-8")
+    os.replace(tmp, path)
+    try:
+        os.chmod(path, 0o600)
+    except (OSError, NotImplementedError):
+        pass
+
+
+def write_kraken_env(api_key: str, api_secret: str, path: Optional[Path] = None) -> None:
+    """Replace the two Kraken lines in the env file."""
+    write_profile_env(
+        {"KRAKEN_API_KEY": api_key, "KRAKEN_API_SECRET": api_secret},
+        path,
+    )
+
+
+def write_coinbase_env(api_key: str, api_secret: str, path: Optional[Path] = None) -> str:
+    """Store a Coinbase view key. Returns the PEM. Does not place an order.
+
+    The env line is one quoted value with escaped newlines. The caller
+    keeps the real PEM for the encrypted account row.
+    """
+    pem = normalize_coinbase_secret(api_secret)
+    key_name = api_key.strip() if isinstance(api_key, str) else api_key
+    write_profile_env(
+        {
+            "COINBASE_API_KEY": key_name,
+            "COINBASE_API_SECRET": pem.strip().replace("\n", "\\n"),
+        },
+        path,
+    )
+    return pem
 
 
 class DashboardBroadcaster:
@@ -158,6 +273,8 @@ class DashboardBroadcaster:
         # the dispatch channel against dashboard-XSS-chain attacks even
         # though the socket is bound to 127.0.0.1.
         self.auth_token = secrets.token_hex(32)
+        # Admin key save writes this file. Repo .env when that file exists.
+        self.env_path = hydra_platform.resolve_env_file()
         # Seconds a socket may sit unauthenticated before it is closed.
         self.auth_grace_s = float(os.environ.get("HYDRA_WS_AUTH_GRACE_S", "10"))
         self._write_token_files()
@@ -178,8 +295,9 @@ class DashboardBroadcaster:
             "success": True,
             "token": token,
             "user": user,
-            # Missing or unreadable Kraken keys do not fail sign-in.
+            # Missing or unreadable keys do not fail sign-in.
             "keys_status": hydra_auth.kraken_key_status(user["username"]),
+            "coinbase_status": hydra_auth.kraken_key_status(user["username"], "coinbase"),
         }
 
     def _account_required(self) -> dict:
@@ -337,11 +455,6 @@ class DashboardBroadcaster:
         )
         if blocked:
             return blocked
-        if hydra_auth.fernet is None:
-            return {
-                "success": False,
-                "error": ("Encryption key is unusable. Sign-in works; the keys were not saved."),
-            }
         conn = sqlite3.connect(hydra_auth.DB_PATH)
         c = conn.cursor()
         c.execute(
@@ -357,16 +470,95 @@ class DashboardBroadcaster:
         user_id = row[0]
         api_key = payload.get("api_key")
         api_secret = payload.get("api_secret")
-        exchange = payload.get("exchange") or "kraken"
-        if exchange != "kraken":
-            return {"success": False, "error": "Hydra saves Kraken spot keys only"}
+        raw_exchange = payload.get("exchange") or "kraken"
+        exchange = raw_exchange.strip().lower() if isinstance(raw_exchange, str) else ""
+        if exchange not in _PROFILE_EXCHANGES:
+            return {
+                "success": False,
+                "error": "Hydra saves Kraken and Coinbase profiles only",
+            }
         if not api_key or not api_secret:
-            return {"success": False, "error": "Missing API key or secret"}
+            return {
+                "success": False,
+                "error": "Missing API key or secret",
+                "exchange": exchange,
+            }
 
-        success = hydra_auth.save_api_keys(user_id, exchange, api_key, api_secret)
-        if not success:
-            return {"success": False, "error": "Could not save API keys"}
-        return {"success": True}
+        # Coinbase is a view profile. This handler never places an order.
+        try:
+            if exchange == "coinbase":
+                stored_secret = normalize_coinbase_secret(api_secret)
+                stored_key = api_key.strip() if isinstance(api_key, str) else api_key
+                _env_line_ok("COINBASE_API_KEY", stored_key)
+                _env_line_ok(
+                    "COINBASE_API_SECRET",
+                    stored_secret.strip().replace("\n", "\\n"),
+                )
+            else:
+                stored_key = api_key
+                stored_secret = api_secret
+                _env_line_ok("KRAKEN_API_KEY", stored_key)
+                _env_line_ok("KRAKEN_API_SECRET", stored_secret)
+        except ValueError:
+            if exchange == "coinbase":
+                message = (
+                    "Paste the Coinbase key name and the EC private key from the downloaded JSON."
+                )
+            else:
+                message = "That key uses a character the environment file cannot store."
+            return {"success": False, "error": message, "exchange": exchange}
+
+        caller = hydra_auth.get_user(username or "")
+        env_saved = False
+        if caller and caller.get("role") == "admin":
+            try:
+                if exchange == "coinbase":
+                    stored_secret = write_coinbase_env(
+                        stored_key,
+                        stored_secret,
+                        getattr(self, "env_path", None),
+                    )
+                else:
+                    write_kraken_env(
+                        stored_key,
+                        stored_secret,
+                        getattr(self, "env_path", None),
+                    )
+                env_saved = True
+            except ValueError:
+                return {
+                    "success": False,
+                    "error": "That key uses a character the environment file cannot store.",
+                    "exchange": exchange,
+                }
+            except OSError:
+                return {
+                    "success": False,
+                    "error": "Could not write the environment file.",
+                    "exchange": exchange,
+                }
+        account_saved = False
+        if hydra_auth.fernet is not None:
+            account_saved = bool(
+                hydra_auth.save_api_keys(user_id, exchange, stored_key, stored_secret)
+            )
+        if not env_saved and not account_saved:
+            if hydra_auth.fernet is None:
+                message = "Encryption key is unusable. Sign-in works; the keys were not saved."
+            else:
+                message = "Could not save API keys"
+            return {
+                "success": False,
+                "error": message,
+                "exchange": exchange,
+            }
+        return {
+            "success": True,
+            "exchange": exchange,
+            "env_saved": env_saved,
+            "account_saved": account_saved,
+            "restart_required": env_saved,
+        }
 
     def _handle_start_agent(self, payload: dict) -> dict:
         jwt_token = payload.get("jwt")

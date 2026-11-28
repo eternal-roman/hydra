@@ -26,21 +26,21 @@ from pathlib import Path
 # import that pulls in this module would re-pollute env vars the
 # harness just popped.
 def _load_env_once():
+    # The launcher sets HYDRA_ENV_PATH. A repo .env still wins when that
+    # variable is unset. A library import does not open the per-user
+    # runtime file on its own. HYDRA_NO_DOTENV=1 keeps tests hermetic.
     if os.environ.get("HYDRA_NO_DOTENV") == "1":
         return
-    root = Path(__file__).resolve().parent.parent
-    env = root / ".env"
-    if not env.exists():
-        return
     try:
-        for line in env.read_text(encoding="utf-8").splitlines():
-            line = line.strip()
-            if not line or line.startswith("#") or "=" not in line:
-                continue
-            k, _, v = line.partition("=")
-            k = k.strip()
-            if k and k not in os.environ:
-                os.environ[k] = v.strip().strip('"').strip("'")
+        from hydra_platform import load_dotenv_file, repo_root
+
+        explicit = (os.environ.get("HYDRA_ENV_PATH") or "").strip()
+        if explicit:
+            load_dotenv_file(honor_no_dotenv=True)
+            return
+        repo_env = repo_root() / ".env"
+        if repo_env.is_file():
+            load_dotenv_file(repo_env, honor_no_dotenv=True)
     except Exception as e:
         import logging
 

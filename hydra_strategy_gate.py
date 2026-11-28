@@ -309,6 +309,22 @@ def resolve_trend_sleeve(
     return out
 
 
+def active_dotenv_path() -> str:
+    """The env file the CLI reads. A monkeypatched ``DOTENV_PATH`` that
+    exists wins, so tests stay pointed at their temp file. Otherwise the
+    same resolution as the agent (``HYDRA_ENV_PATH``, repo ``.env``, runtime).
+    """
+    pinned = DOTENV_PATH
+    if pinned and os.path.isfile(pinned):
+        return pinned
+    explicit = (os.environ.get("HYDRA_ENV_PATH") or "").strip()
+    if explicit:
+        return explicit
+    from hydra_platform import resolve_env_file
+
+    return str(resolve_env_file())
+
+
 def main(argv: Optional[Iterable[str]] = None) -> int:
     import argparse
 
@@ -324,7 +340,7 @@ def main(argv: Optional[Iterable[str]] = None) -> int:
     )
     args = ap.parse_args(list(argv) if argv is not None else None)
     pairs = [p.strip() for p in args.pairs.split(",") if p.strip()]
-    env = _read_dotenv(DOTENV_PATH)
+    env = _read_dotenv(active_dotenv_path())
     env.update(os.environ)
     raw = env.get("HYDRA_TREND_SLEEVE")
     if raw:

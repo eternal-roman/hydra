@@ -8,7 +8,7 @@ import time
 from datetime import datetime
 from typing import Any, Dict, List, Optional, Tuple
 
-from hydra_kraken_cli import WSL_DISTRO, KrakenCLI
+from hydra_kraken_cli import KrakenCLI
 
 # kraken-cli v0.4.1 still requests deprecated WS fields; Kraken ACKs with
 # a WARN. We already prefer interval_begin / reason on ingest. Not a
@@ -120,13 +120,10 @@ class BaseStream:
         self._started_at = 0.0
         self._on_start_reset()
         label = self._stream_label()
-        # Credentials go through the environment via WSLENV, never into the
-        # `wsl` argv — these subprocesses live for the whole session, so an
-        # inline `export SECRET=...` would expose the live trading secret in
-        # ps/procfs for far longer than the REST path v2.15.0 fixed.
-        cmd_str, env = KrakenCLI.forward_credentials(f"source ~/.cargo/env && {self._build_cmd()}")
-
-        cmd = ["wsl", "-d", WSL_DISTRO, "--", "bash", "-c", cmd_str]
+        # Credentials stay in the child environment, never on argv.
+        # Windows wraps the body in WSL (WSLENV). Linux and macOS run
+        # kraken from PATH. These subprocesses live for the whole session.
+        cmd, env = KrakenCLI.wrap_shell(f"source ~/.cargo/env && {self._build_cmd()}")
         try:
             self._proc = subprocess.Popen(
                 cmd,

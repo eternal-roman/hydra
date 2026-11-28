@@ -52,7 +52,6 @@ USDT entries here).
 
 import json
 import math
-import os
 import subprocess
 import sys
 import threading
@@ -436,8 +435,9 @@ class DerivativesStream:
     # ─── CLI bridge (SPOT-ONLY: uses only public `futures tickers`) ──
 
     def _fetch_tickers(self) -> List[Dict]:
-        """Invoke `kraken -o json futures tickers` via WSL and return
-        the tickers array. Returns [] on any error — caller treats an
+        """Invoke `kraken -o json futures tickers` and return
+        the tickers array. Windows uses WSL; Linux and macOS use PATH.
+        Returns [] on any error — caller treats an
         empty list as 'no update this cycle' (fetch_error_streak increments,
         staleness grows). NEVER calls any authenticated subcommand.
 
@@ -445,31 +445,28 @@ class DerivativesStream:
         Prior behavior swallowed exceptions silently; staleness would
         grow without any operator-visible cause.
         """
-        cmd_str = "source ~/.cargo/env && kraken -o json futures tickers 2>/dev/null"
-        cmd = [
-            "wsl",
-            "-d",
-            os.environ.get("HYDRA_WSL_DISTRO", "Ubuntu"),
-            "--",
-            "bash",
-            "-c",
-            cmd_str,
-        ]
+        from hydra_kraken_cli import KrakenCLI
+
+        cmd, env = KrakenCLI.wrap_shell(
+            "source ~/.cargo/env && kraken -o json futures tickers 2>/dev/null"
+        )
         try:
             result = subprocess.run(
-                cmd, capture_output=True, text=True, timeout=self.HTTP_TIMEOUT_S
+                cmd,
+                capture_output=True,
+                text=True,
+                timeout=self.HTTP_TIMEOUT_S,
+                env=env,
             )
         except subprocess.TimeoutExpired:
             print(
-                f"  [DerivativesStream] kraken CLI timeout after "
-                f"{self.HTTP_TIMEOUT_S}s — WSL bridge may be stuck",
+                f"  [DerivativesStream] kraken CLI timeout after {self.HTTP_TIMEOUT_S}s",
                 file=sys.stderr,
             )
             return []
         except OSError as e:
             print(
-                f"  [DerivativesStream] OSError invoking WSL/kraken: {e} "
-                f"— check `wsl -l -v` for distro 'Ubuntu'",
+                f"  [DerivativesStream] OSError invoking kraken: {e}",
                 file=sys.stderr,
             )
             return []

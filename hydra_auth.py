@@ -17,6 +17,11 @@ v2.17.1 hardening:
   For manual provisioning use the CLI:
       python hydra_auth.py create-user <username> [--admin]
       python hydra_auth.py reset-password <username>
+
+  A new install keeps the users database, the auth state, and `.env`
+  in the per-user runtime directory. An existing file in the repo stays
+  there. `python hydra_auth.py` points the path variables at those files.
+  Importing this module does not.
 """
 
 import base64
@@ -34,8 +39,17 @@ import jwt
 from cryptography.fernet import Fernet
 from passlib.context import CryptContext
 
+import hydra_platform
+
 JWT_ALGORITHM = "HS256"
 ACCESS_TOKEN_EXPIRE_MINUTES = 60 * 24 * 7  # 7 days
+
+# `python hydra_auth.py` on a new install uses the runtime directory.
+# Importing this module (tests, the agent) does not redirect: the agent
+# and the launchers set HYDRA_AUTH_* before this import when they are
+# the process entry. An existing repo file is left where it is.
+if __name__ == "__main__":
+    hydra_platform.apply_runtime_secret_env()
 
 DB_PATH = os.environ.get("HYDRA_AUTH_DB_PATH", "hydra_users.db")
 AUTH_STATE_PATH = Path(os.environ.get("HYDRA_AUTH_STATE_PATH", "hydra_auth_state.json"))

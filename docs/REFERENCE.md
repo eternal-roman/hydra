@@ -24,12 +24,13 @@ Modules, env flags and state files, kept out of CLAUDE.md so they load on demand
 | dashboard | `dashboard/src/App.jsx` | React LIVE/RESEARCH/SETTINGS; RESEARCH split under `components/` |
 | pair_registry | `hydra_pair_registry.py` | single source of truth for pair metadata; `Pair` value object + `PairRegistry` (alias resolution, kraken-pairs bootstrap); `STABLE_QUOTES`, `normalize_asset` |
 | config | `hydra_config.py` | `TradingTriangle` role-binding + `HydraConfig.from_quote`; `--quote` / `HYDRA_QUOTE` select the `--pairs auto` fallback quote (`DEFAULT_QUOTE = USD`) |
+| platform | `hydra_platform.py` | host (`windows`/`linux`/`darwin`), launcher name, and the per-user runtime dir for `.env` / auth files. Stdlib only. No secret values |
 | state_migrator | `hydra_state_migrator.py` | one-shot quote-currency migration of `hydra_session_snapshot.json` (engines, regime history, derivatives); preserves `order_journal` audit trail |
 | heartbeat | `heartbeat/` + `hydra_heartbeat_surface.py` | Order-flow P(up) display + shadow co-log. The 2026-07 BTC/ETH PASS is withdrawn (leak-fixed re-run 2026-10-02). **No order path.** Separate `heartbeat run` (`start_heartbeat.bat`); status `heartbeat_status_<PAIR>.json`; USDC/USDT engines fall back to the USD tape (same-base order flow). Agent → `quant_indicators["heartbeat"]` + dashboard; kill `HYDRA_HEARTBEAT_SURFACE=0`. Ledger: `research/ORDER_FLOW_S3_RESULTS.md` |
 | s3 | `hydra_s3.py` + `s3bounce/` | Daily bounce X1 signal (BTC/ETH; ZEC breadth-only). Read-only QI + **shadow** (`HYDRA_S3_STRATEGY=1`, default off, `.hydra-s3/`). **No order path.** Evidence: `heartbeat/evidence/bakeoffs/s3_*`, `research/S3_*` |
 | flywheel | `hydra_flywheel.py` | paper capital allocator (CLI-only, NO live order path, not wired into agent capital): signal-driven daily trend ensemble + carry monitor + cash; **only** the legacy engine sleeve is evidence-gated (0% until `validation_results.json` clears). Research tools: `tools/flywheel_validation.py`, `tools/carry_backtest.py`, `tools/trend_backtest.py` (trend/carry JSONs are research-only) |
 | streams | `hydra_streams.py` | `BaseStream` + Candle/Ticker/Book/Balance/Execution WS streams (kraken CLI subprocesses) |
-| kraken_cli | `hydra_kraken_cli.py` | `KrakenCLI` wrapper via WSL (pin + flag notes in docstring; `forward_credentials`) |
+| kraken_cli | `hydra_kraken_cli.py` | `KrakenCLI` wrapper: WSL on Windows, `kraken` on PATH on Linux and macOS (pin + flag notes in docstring; `forward_credentials`) |
 | ws_server | `hydra_ws_server.py` | dashboard WS: `DashboardBroadcaster`, auth handshake, `hydra_ws_token.json`; JWT when `HYDRA_PRODUCTION=1` |
 | auth | `hydra_auth.py` | users DB + JWT/session; secrets persist in `hydra_auth_state.json` (env overrides) |
 | history_store | `hydra_history_store.py` | canonical OHLC sqlite (`hydra_history.sqlite`) for backtest/research — not for trading decisions |
@@ -85,7 +86,8 @@ Modules, env flags and state files, kept out of CLAUDE.md so they load on demand
 | `HYDRA_BRAIN_JSONL` | brain | Path override for the per-call brain decision log (default `hydra_brain.jsonl` beside `hydra_brain.py`; the parent dir is created if missing). The `tools/grok_paper_*` emulators point it at their own output dir. |
 | `HYDRA_DEMO_EXPORT` | agent | `=1` keeps demo-mode export dumps (default: cleaned up). |
 | `HYDRA_NO_DOTENV` | companion | `=1` skips the companion subsystem's `.env` loading. |
-| `HYDRA_AUTH_DB_PATH` / `HYDRA_AUTH_STATE_PATH` | auth | Override `hydra_users.db` / `hydra_auth_state.json`. |
+| `HYDRA_ENV_PATH` | auth | Env file the agent loads and Settings writes. Unset: the repo `.env` when that file exists, otherwise `<runtime>/.env`. Never commit. |
+| `HYDRA_AUTH_DB_PATH` / `HYDRA_AUTH_STATE_PATH` | auth | Override `hydra_users.db` / `hydra_auth_state.json`. Unset: the repo file when it exists, otherwise the same name under the runtime directory. |
 | `HYDRA_JWT_SECRET` / `HYDRA_ENCRYPTION_KEY` / `HYDRA_ADMIN_PASSWORD` / `HYDRA_NEW_USER_PASSWORD` | auth | Secrets: JWT/encryption keys (env overrides the persisted state file); admin seed + new-user passwords. See `hydra_auth.py` docstring. Never commit. |
 
 ## State files
@@ -107,4 +109,4 @@ Operating Rule 2: find the owner here and stop it before editing its state.
 | trend_sleeve_gate | `research/data/trend_sleeve_gate.json` | owner `tools/trend_sleeve_gate.py` (`run_strategy_gate.bat`); read once at agent start by `hydra_strategy_gate` under `HYDRA_TREND_SLEEVE=auto`; gitignored — a committed copy would switch every checkout that pulls it |
 | history_db | `hydra_history.sqlite` | owner `history_store`; `tape_capture` upserts `source='tape'`; path via `HYDRA_HISTORY_DB`; gitignored |
 | kraken_trades_db | `hydra_kraken_trades.sqlite` | owner `kraken_trades`; fill ledger-of-truth; gitignored |
-| auth_secrets | `hydra_users.db`, `hydra_auth_state.json`, `hydra_ws_token.json` | owner `auth` (users/state) + `ws_server` (token); **secrets**; gitignored |
+| auth_secrets | `hydra_users.db`, `hydra_auth_state.json`, `hydra_ws_token.json` | owner `auth` (users/state) + `ws_server` (token); **secrets**; gitignored. `.env`, `hydra_users.db`, and `hydra_auth_state.json` stay in the repo when that file is already there. When it is absent, the launcher points `HYDRA_ENV_PATH`, `HYDRA_AUTH_DB_PATH`, and `HYDRA_AUTH_STATE_PATH` at the per-user runtime directory: Windows `%APPDATA%\Hydra`, Linux and macOS `$XDG_CONFIG_HOME/hydra` or `~/.config/hydra`. `hydra_ws_token.json` stays a per-process file in the repo |

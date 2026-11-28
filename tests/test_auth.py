@@ -611,9 +611,10 @@ class TestEmptyDbAndBrokenKeys(unittest.TestCase):
                 "    assert ack['error'] == 'You can only save keys for your own account', ack\n"
                 "    assert hydra_auth.get_api_keys_by_username('extra', 'kraken') is None\n"
                 "    ws = WS()\n"
-                "    await b._dispatch_inbound(json.dumps({'type': 'save_keys', 'auth': 'tok', 'jwt': tok, 'exchange': 'coinbase', 'api_key': 'k', 'api_secret': 's'}), ws)\n"
+                "    await b._dispatch_inbound(json.dumps({'type': 'save_keys', 'auth': 'tok', 'jwt': tok, 'exchange': 'binance', 'api_key': 'k', 'api_secret': 's'}), ws)\n"
                 "    ack = json.loads(ws.sent[-1])\n"
-                "    assert ack['error'] == 'Hydra saves Kraken spot keys only', ack\n"
+                "    assert ack['success'] is False and 'Coinbase' in ack['error'], ack\n"
+                "    assert 'api_key' not in ack and 'api_secret' not in ack, ack\n"
                 "    ws = WS()\n"
                 "    await b._dispatch_inbound(json.dumps({'type': 'start_agent', 'auth': 'tok', 'jwt': tok, 'username': 'extra'}), ws)\n"
                 "    ack = json.loads(ws.sent[-1])\n"
@@ -625,6 +626,69 @@ class TestEmptyDbAndBrokenKeys(unittest.TestCase):
             r = _run_in_subprocess(env, script)
             self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
             self.assertIn("OK", r.stdout)
+
+    def test_coinbase_profile_saves_without_echoing_the_secret(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            env = _fresh_auth_env(Path(tmp))
+            env["HYDRA_ENV_PATH"] = str(Path(tmp) / "profile.env")
+            script = (
+                "import json, os\n"
+                "from pathlib import Path\n"
+                "import hydra_auth, hydra_ws_server\n"
+                "assert hydra_auth.confirm_local_setup('op', 'pw', role='admin')\n"
+                "b = hydra_ws_server.DashboardBroadcaster.__new__("
+                "hydra_ws_server.DashboardBroadcaster)\n"
+                "b.env_path = Path(os.environ['HYDRA_ENV_PATH'])\n"
+                "tok = hydra_auth.create_access_token({'sub': 'op', 'role': 'admin'})\n"
+                "pem = (\n"
+                "    '-----BEGIN EC PRIVATE KEY-----\\n'\n"
+                "    'AAAA\\n'\n"
+                "    '-----END EC PRIVATE KEY-----'\n"
+                ")\n"
+                "ack = hydra_ws_server.DashboardBroadcaster._handle_save_keys(b, {\n"
+                "    'jwt': tok, 'exchange': 'coinbase',\n"
+                "    'api_key': 'organizations/org/apiKeys/key',\n"
+                "    'api_secret': pem,\n"
+                "})\n"
+                "assert ack.get('success') is True, ack\n"
+                "assert ack.get('exchange') == 'coinbase'\n"
+                "assert ack.get('env_saved') is True and ack.get('account_saved') is True\n"
+                "blob = json.dumps(ack)\n"
+                "assert 'AAAA' not in blob and 'BEGIN' not in blob\n"
+                "text = b.env_path.read_text(encoding='utf-8')\n"
+                "assert 'COINBASE_API_KEY=organizations/org/apiKeys/key\\n' in text\n"
+                "assert 'COINBASE_API_SECRET=\"-----BEGIN EC PRIVATE KEY-----' in text\n"
+                "assert 'AAAA' in text\n"
+                "saved = hydra_auth.get_api_keys_by_username('op', 'coinbase')\n"
+                "assert saved['api_key'] == 'organizations/org/apiKeys/key'\n"
+                "assert saved['api_secret'].startswith('-----BEGIN EC PRIVATE KEY-----')\n"
+                "assert 'AAAA' in saved['api_secret']\n"
+                "assert '\\n' in saved['api_secret']\n"
+                "other = Path(os.environ['HYDRA_ENV_PATH'] + '.user')\n"
+                "b.env_path = other\n"
+                "assert hydra_auth.create_user('bob', 'bob-pass-1', role='user')\n"
+                "tokb = hydra_auth.create_access_token({'sub': 'bob', 'role': 'user'})\n"
+                "ackb = hydra_ws_server.DashboardBroadcaster._handle_save_keys(b, {\n"
+                "    'jwt': tokb, 'exchange': 'coinbase',\n"
+                "    'api_key': 'organizations/org/apiKeys/bobkey',\n"
+                "    'api_secret': pem,\n"
+                "})\n"
+                "assert ackb.get('success') is True and ackb.get('env_saved') is False, ackb\n"
+                "assert ackb.get('account_saved') is True\n"
+                "assert other.exists() is False\n"
+                "bad = hydra_ws_server.DashboardBroadcaster._handle_save_keys(b, {\n"
+                "    'jwt': tok, 'exchange': 'binance', 'api_key': 'k', 'api_secret': 's',\n"
+                "})\n"
+                "assert bad.get('success') is False and 'Coinbase' in bad['error']\n"
+                "names = [line.split('=', 1)[0] for line in text.splitlines() if '=' in line]\n"
+                "assert names == ['COINBASE_API_KEY', 'COINBASE_API_SECRET']\n"
+                "print('OK')\n"
+            )
+            r = _run_in_subprocess(env, script)
+            self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+            self.assertIn("OK", r.stdout)
+            self.assertNotIn("AAAA", r.stdout)
+            self.assertNotIn("BEGIN", r.stdout)
 
     def test_bad_encryption_key_still_allows_login(self):
         with tempfile.TemporaryDirectory() as tmp:

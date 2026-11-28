@@ -2311,8 +2311,8 @@ export function HydraDashboard({ jwtToken, onLogout, keysStatus = "", role = "" 
         }}>
           <span>
             {keysStatus === "unreadable"
-              ? "Saved Kraken keys could not be read. Sign-in works. The agent from start_all.bat still uses KRAKEN_API_KEY and KRAKEN_API_SECRET from the environment. Settings can replace the saved copy."
-              : "No Kraken keys are saved for this account. Sign-in works. The agent from start_all.bat uses KRAKEN_API_KEY and KRAKEN_API_SECRET from the environment, not this screen. Settings has the steps."}
+              ? "Saved Kraken keys could not be read. Sign-in works. The launcher still uses KRAKEN_API_KEY and KRAKEN_API_SECRET from the environment it was started with. Settings can replace the saved copy."
+              : "No Kraken keys are saved for this account. Sign-in works. The launcher uses KRAKEN_API_KEY and KRAKEN_API_SECRET from the environment it was started with. Settings has the steps."}
           </span>
           <button
             type="button"
@@ -3519,6 +3519,9 @@ function SettingsSurface({ wsSend, isAdmin = false }) {
   const [apiKey, setApiKey] = useState("");
   const [apiSecret, setApiSecret] = useState("");
   const [saving, setSaving] = useState(false);
+  const [cbKey, setCbKey] = useState("");
+  const [cbSecret, setCbSecret] = useState("");
+  const [savingCoinbase, setSavingCoinbase] = useState(false);
   const [status, setStatus] = useState(null);
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
@@ -3533,11 +3536,26 @@ function SettingsSurface({ wsSend, isAdmin = false }) {
   useEffect(() => {
     const onSave = (ev) => {
       const msg = ev.detail || {};
-      setSaving(false);
+      const exchange = msg.exchange === "coinbase" ? "coinbase" : "kraken";
+      if (exchange === "coinbase") setSavingCoinbase(false);
+      else setSaving(false);
       if (msg.success) {
-        setStatus({ type: "success", msg: "API Keys Saved Securely" });
-        setApiKey("");
-        setApiSecret("");
+        const savedWhere = msg.env_saved
+          ? "Saved on this machine. Close the agent and start the launcher again so it reads the new file."
+          : "Saved for this account. The launcher still uses the environment it was started with.";
+        setStatus({
+          type: "success",
+          msg: exchange === "coinbase"
+            ? `Coinbase view key saved. Hydra does not place Coinbase orders. ${savedWhere}`
+            : `Kraken spot key saved. ${savedWhere}`,
+        });
+        if (exchange === "coinbase") {
+          setCbKey("");
+          setCbSecret("");
+        } else {
+          setApiKey("");
+          setApiSecret("");
+        }
         try {
           window.dispatchEvent(new CustomEvent("hydra_keys_saved"));
         } catch { /* ignore */ }
@@ -3598,24 +3616,30 @@ function SettingsSurface({ wsSend, isAdmin = false }) {
     };
   }, []);
 
-  const handleSave = () => {
-    setSaving(true);
+  const handleSave = (exchange) => {
+    const coinbase = exchange === "coinbase";
+    const key = coinbase ? cbKey : apiKey;
+    const secret = coinbase ? cbSecret : apiSecret;
+    if (coinbase) setSavingCoinbase(true);
+    else setSaving(true);
     setStatus(null);
     const jwt = localStorage.getItem("hydra_jwt");
     const ok = wsSend({
       type: "save_keys",
       jwt,
-      api_key: apiKey,
-      api_secret: apiSecret,
+      exchange: coinbase ? "coinbase" : "kraken",
+      api_key: key,
+      api_secret: secret,
     });
     if (!ok) {
-      setSaving(false);
+      if (coinbase) setSavingCoinbase(false);
+      else setSaving(false);
       setStatus({ type: "error", msg: "WebSocket not connected" });
       return;
     }
     // Timeout only as error path — success comes from save_keys_ack.
     setTimeout(() => {
-      setSaving((prev) => {
+      const settle = (prev) => {
         if (prev) {
           setStatus({
             type: "error",
@@ -3623,7 +3647,9 @@ function SettingsSurface({ wsSend, isAdmin = false }) {
           });
         }
         return false;
-      });
+      };
+      if (coinbase) setSavingCoinbase(settle);
+      else setSaving(settle);
     }, 8000);
   };
 
@@ -3703,17 +3729,14 @@ function SettingsSurface({ wsSend, isAdmin = false }) {
         <div style={{ backgroundColor: "#0f0f11", padding: "16px", borderRadius: "6px", border: `1px solid ${COLORS.panelBorder}` }}>
           <h3 style={{ fontSize: "18px", color: COLORS.accent, fontWeight: "600", marginBottom: "8px" }}>1. Kraken spot key</h3>
           <p style={{ fontSize: "14px", color: COLORS.textDim, marginBottom: "12px", lineHeight: 1.5 }}>
-            Hydra places Kraken spot limit orders only. It does not trade Coinbase or Binance.US, and it cannot withdraw. A Coinbase Advanced Trade key is a different credential, and this screen does not accept it. A Binance.US key is not used here either.
+            Hydra places Kraken spot limit orders only. It cannot withdraw. A Binance.US key is not used here. The Coinbase form below is a separate view key.
           </p>
           <ol style={{ fontSize: "13px", color: COLORS.textDim, margin: "0 0 16px", paddingLeft: 18, lineHeight: 1.5 }}>
             <li>In Kraken Pro, open Settings, then API, and create a spot key. Do not create a Futures key.</li>
             <li>Turn on Query Funds, Query Open Orders &amp; Trades, Query Closed Orders &amp; Trades, Create &amp; Modify Orders (the form may say Modify Orders), Cancel/Close Orders, and Access WebSocket API (the form may say WebSocket interface).</li>
-            <li>Leave off Withdraw Funds, Deposit Funds, Add Withdrawal Addresses, Earn, Export Data, and key 2FA.</li>
-            <li>The launcher reads KRAKEN_API_KEY and KRAKEN_API_SECRET from the environment it was started with. Close the agent window and start it again after those are set. That process is the one that can place orders.</li>
+            <li>Leave off Withdraw Funds, Deposit Funds, Add Withdrawal Addresses, Earn, Export Data, and key 2FA. Leave the IP allowlist empty if this computer uses a VPN.</li>
+            <li>The launcher reads KRAKEN_API_KEY and KRAKEN_API_SECRET from the environment it was started with. An admin save writes that file. Close the agent window and start it again. The running process keeps its old keys.</li>
           </ol>
-          <p style={{ fontSize: "14px", color: COLORS.textDim, marginBottom: "16px", lineHeight: 1.5 }}>
-            The form below only stores a key for an engine started with --user. start_all.bat does not read it. An agent that is already running keeps its environment keys. A broken key does not block sign-in.
-          </p>
           
           <div style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
             <div>
@@ -3724,17 +3747,46 @@ function SettingsSurface({ wsSend, isAdmin = false }) {
               <label style={{ display: "block", fontSize: "12px", fontWeight: "500", color: COLORS.textDim, marginBottom: "4px" }}>Kraken API Secret</label>
               <input type="password" value={apiSecret} onChange={e => setApiSecret(e.target.value)} style={{ width: "100%", backgroundColor: COLORS.bg, border: `1px solid ${COLORS.panelBorder}`, borderRadius: "4px", padding: "8px 12px", color: COLORS.text, outline: "none" }} placeholder="..." />
             </div>
-            <button onClick={handleSave} disabled={saving || !apiKey || !apiSecret} style={{
+            <button onClick={() => handleSave("kraken")} disabled={saving || !apiKey || !apiSecret} style={{
               width: "100%", padding: "8px 0", backgroundColor: `${COLORS.accent}33`, color: COLORS.accent,
               borderRadius: "4px", fontWeight: "500", border: "none", cursor: (saving || !apiKey || !apiSecret) ? "not-allowed" : "pointer", opacity: (saving || !apiKey || !apiSecret) ? 0.5 : 1
             }}>
-              {saving ? "Encrypting & Saving..." : "Save API Keys"}
+              {saving ? "Saving..." : "Save Kraken key"}
             </button>
           </div>
         </div>
 
         <div style={{ backgroundColor: "#0f0f11", padding: "16px", borderRadius: "6px", border: `1px solid ${COLORS.panelBorder}` }}>
-          <h3 style={{ fontSize: "18px", color: COLORS.text, fontWeight: "600", marginBottom: "8px" }}>2. Password</h3>
+          <h3 style={{ fontSize: "18px", color: COLORS.accent, fontWeight: "600", marginBottom: "8px" }}>2. Coinbase view key</h3>
+          <p style={{ fontSize: "14px", color: COLORS.textDim, marginBottom: "12px", lineHeight: 1.5 }}>
+            This stores a Coinbase Advanced Trade key for this machine. Hydra does not place Coinbase orders. Leave Trade and Transfer off.
+          </p>
+          <ol style={{ fontSize: "13px", color: COLORS.textDim, margin: "0 0 16px", paddingLeft: 18, lineHeight: 1.5 }}>
+            <li>In Coinbase Developer Platform, create a secret API key and turn on View only.</li>
+            <li>Paste the JSON name field. It looks like organizations/…/apiKeys/…. There is no passphrase on this key.</li>
+            <li>Paste the private key. It starts with BEGIN EC PRIVATE KEY or BEGIN PRIVATE KEY.</li>
+            <li>An admin save writes COINBASE_API_KEY and COINBASE_API_SECRET into the same local environment file as Kraken. Close the agent and start the launcher again.</li>
+          </ol>
+          <div style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
+            <div>
+              <label style={{ display: "block", fontSize: "12px", fontWeight: "500", color: COLORS.textDim, marginBottom: "4px" }}>Coinbase key name</label>
+              <input type="text" value={cbKey} onChange={e => setCbKey(e.target.value)} style={{ width: "100%", backgroundColor: COLORS.bg, border: `1px solid ${COLORS.panelBorder}`, borderRadius: "4px", padding: "8px 12px", color: COLORS.text, outline: "none" }} placeholder="organizations/…/apiKeys/…" />
+            </div>
+            <div>
+              <label style={{ display: "block", fontSize: "12px", fontWeight: "500", color: COLORS.textDim, marginBottom: "4px" }}>Coinbase private key</label>
+              <textarea value={cbSecret} onChange={e => setCbSecret(e.target.value)} rows={4} style={{ width: "100%", backgroundColor: COLORS.bg, border: `1px solid ${COLORS.panelBorder}`, borderRadius: "4px", padding: "8px 12px", color: COLORS.text, outline: "none", fontFamily: "monospace" }} placeholder="-----BEGIN EC PRIVATE KEY-----" />
+            </div>
+            <button onClick={() => handleSave("coinbase")} disabled={savingCoinbase || !cbKey || !cbSecret} style={{
+              width: "100%", padding: "8px 0", backgroundColor: `${COLORS.accent}33`, color: COLORS.accent,
+              borderRadius: "4px", fontWeight: "500", border: "none", cursor: (savingCoinbase || !cbKey || !cbSecret) ? "not-allowed" : "pointer", opacity: (savingCoinbase || !cbKey || !cbSecret) ? 0.5 : 1
+            }}>
+              {savingCoinbase ? "Saving..." : "Save Coinbase key"}
+            </button>
+          </div>
+        </div>
+
+        <div style={{ backgroundColor: "#0f0f11", padding: "16px", borderRadius: "6px", border: `1px solid ${COLORS.panelBorder}` }}>
+          <h3 style={{ fontSize: "18px", color: COLORS.text, fontWeight: "600", marginBottom: "8px" }}>3. Password</h3>
           <p style={{ fontSize: "14px", color: COLORS.textDim, marginBottom: "16px" }}>Changes the account on this machine. It does not need a working Kraken key.</p>
           <div style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
             <input type="password" value={currentPassword} onChange={e => setCurrentPassword(e.target.value)} placeholder="Current password" style={{ width: "100%", backgroundColor: COLORS.bg, border: `1px solid ${COLORS.panelBorder}`, borderRadius: "4px", padding: "8px 12px", color: COLORS.text, outline: "none" }} />
@@ -3751,8 +3803,8 @@ function SettingsSurface({ wsSend, isAdmin = false }) {
         </div>
 
         <div style={{ backgroundColor: "#0f0f11", padding: "16px", borderRadius: "6px", border: `1px solid ${COLORS.panelBorder}` }}>
-          <h3 style={{ fontSize: "18px", color: COLORS.blue, fontWeight: "600", marginBottom: "8px" }}>3. Launch Engine</h3>
-          <p style={{ fontSize: "14px", color: COLORS.textDim, marginBottom: "16px", lineHeight: 1.5 }}>Starts a second engine that reads the saved key. If start_all.bat is already running, that window keeps the environment keys. The dashboard then follows the new engine.</p>
+          <h3 style={{ fontSize: "18px", color: COLORS.blue, fontWeight: "600", marginBottom: "8px" }}>4. Launch Engine</h3>
+          <p style={{ fontSize: "14px", color: COLORS.textDim, marginBottom: "16px", lineHeight: 1.5 }}>Starts a second engine that reads the saved Kraken key. If the launcher is already running, that window keeps the environment it started with. The dashboard then follows the new engine. This does not place Coinbase orders.</p>
           <button onClick={handleStart} style={{
               width: "100%", padding: "8px 0", backgroundColor: `${COLORS.blue}33`, color: COLORS.blue,
               borderRadius: "4px", fontWeight: "500", border: "none", cursor: "pointer"
@@ -3761,7 +3813,7 @@ function SettingsSurface({ wsSend, isAdmin = false }) {
 
         {isAdmin && (
           <div style={{ backgroundColor: "#0f0f11", padding: "16px", borderRadius: "6px", border: `1px solid ${COLORS.panelBorder}` }}>
-            <h3 style={{ fontSize: "18px", color: COLORS.text, fontWeight: "600", marginBottom: "8px" }}>4. Add an account</h3>
+            <h3 style={{ fontSize: "18px", color: COLORS.text, fontWeight: "600", marginBottom: "8px" }}>5. Add an account</h3>
             <p style={{ fontSize: "14px", color: COLORS.textDim, marginBottom: "16px", lineHeight: 1.5 }}>
               Adds a person on this machine. They are a user, not an admin. They sign in with this name. You cannot set their Kraken keys or change their password from here.
             </p>

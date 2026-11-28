@@ -29,7 +29,7 @@ Each was earned by a documented past failure; breaking one is a regression bug, 
 - Engine is Python stdlib only — never add `numpy`/`pandas` to it.
 - One HydraEngine per pair with no shared state; never merge instances across pairs.
 - `min_confidence` 0.65 (both modes).
-- Kraken CLI **pinned v0.4.1** (check `kraken --version` before debugging `--validate` schema errors), invoked as `wsl -d $HYDRA_WSL_DISTRO -- bash -c "source ~/.cargo/env && kraken ..."` (distro from `hydra_kraken_cli.WSL_DISTRO`, default `Ubuntu`). v0.4.1 schema notes and the deliberately unused surface live in the `KrakenCLI` docstring. Gotcha: v0.4.1 WS never prints `{"channel":"heartbeat"}` to stdout (`--monitor` health goes to stderr), so ExecutionStream/BalanceStream treat process + reader + snapshot as healthy; the 30s stdout-heartbeat timeout is public-stream only.
+- Kraken CLI **pinned v0.4.1** (check `kraken --version` before debugging `--validate` schema errors). Windows invokes it as `wsl -d $HYDRA_WSL_DISTRO -- bash -c "source ~/.cargo/env && kraken ..."` (distro from `hydra_kraken_cli.WSL_DISTRO`, default `Ubuntu`). Linux and macOS call `kraken` on PATH. v0.4.1 schema notes and the deliberately unused surface live in the `KrakenCLI` docstring. Gotcha: v0.4.1 WS never prints `{"channel":"heartbeat"}` to stdout (`--monitor` health goes to stderr), so ExecutionStream/BalanceStream treat process + reader + snapshot as healthy; the 30s stdout-heartbeat timeout is public-stream only.
 - Dashboard WS port 8765; Vite dev :3000 with `strictPort: true` (it fails rather than moving ports — free :3000 with `npx kill-port 3000`).
 - Python 3.11+ (CI `engine-tests` runs 3.11 and 3.12). CI authority: `.github/workflows/ci.yml` (`watermark-gate`, `engine-tests`, `dashboard-build`).
 
@@ -102,13 +102,13 @@ Execution-path bullets below give the rule. The full text, with the failure behi
 
 ## Launchers
 
-- `start_hydra.bat` — production watchdog: `--pairs auto --mode competition --resume` (**do not remove these flags**); starts `start_heartbeat.bat` once before the restart loop only when `HYDRA_START_HEARTBEAT=1` (default off; idempotent if heartbeat.exe is already up).
-- `start_all.bat` — dashboard + agent watchdog (heartbeat only via `HYDRA_START_HEARTBEAT=1`). `start_dashboard.bat` — dashboard only.
+- `start_hydra.bat` / `start_hydra.sh` — production watchdog: `--pairs auto --mode competition --resume` (**do not remove these flags**). Windows starts `start_heartbeat.bat` once before the restart loop only when `HYDRA_START_HEARTBEAT=1` (default off; idempotent if heartbeat.exe is already up). The shell launcher starts `start_heartbeat.sh` on the same flag. Both export the three secret paths (`HYDRA_ENV_PATH`, `HYDRA_AUTH_DB_PATH`, `HYDRA_AUTH_STATE_PATH`) and never print values. An existing repo file wins; a missing file uses the per-user runtime directory.
+- `start_all.bat` / `start_all.sh` — dashboard + agent watchdog (heartbeat only via `HYDRA_START_HEARTBEAT=1`). `start_dashboard.bat` / `start_dashboard.sh` — dashboard only.
 - `run_strategy_gate.bat` — refreshes `hydra_history.sqlite`, runs `tools/trend_sleeve_gate.py --engine`, prints the per-pair strategy `auto` will pick. No orders.
-- `start_heartbeat.bat` — `heartbeat run` for BTC/USD + ETH/USD (research P(up) status files, **no order path**; USDC-quoted cores read the USD tape via `status_path_candidates`; ZEC is flow-FAIL and not started).
-- `start_hydra_companion.bat` — paper-mode companion testing (no real money), same `--pairs auto` as production.
+- `start_heartbeat.bat` / `start_heartbeat.sh` — `heartbeat run` for BTC/USD + ETH/USD (research P(up) status files, **no order path**; USDC-quoted cores read the USD tape via `status_path_candidates`; ZEC is flow-FAIL and not started).
+- `start_hydra_companion.bat` / `start_hydra_companion.sh` — paper-mode companion testing (no real money), same `--pairs auto` as production, plus `--paper`.
 
-**A launcher's explicit `--pairs` overrides the code default and does not drift with it.** When the default pair set changes, re-check `start_hydra.bat` and `start_hydra_companion.bat` by hand — nothing else does, and no test covers `.bat` content (both once kept trading the rejected SOL triangle, with no ETH or ZEC, for several releases).
+**A launcher's explicit `--pairs` overrides the code default and does not drift with it.** When the default pair set changes, re-check `start_hydra.bat`, `start_hydra.sh`, `start_hydra_companion.bat`, and `start_hydra_companion.sh` by hand — nothing else does, and no test covers launcher flags (the Windows files once kept trading the rejected SOL triangle, with no ETH or ZEC, for several releases).
 
 ## Version sites (Rule 5: update ALL in one commit)
 

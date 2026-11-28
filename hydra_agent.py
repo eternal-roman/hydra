@@ -48,20 +48,20 @@ for _stream in (sys.stdout, sys.stderr):
 
         logging.warning(f"Ignored exception: {e}")
 
-# Load .env file if present (no dependency needed)
-_env_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env")
-if os.path.exists(_env_path):
-    with open(_env_path) as _f:
-        for _line in _f:
-            _line = _line.strip()
-            if _line and not _line.startswith("#") and "=" in _line:
-                _k, _v = _line.split("=", 1)
-                _v = _v.strip()
-                # Strip surrounding quotes (single or double)
-                if len(_v) >= 2 and _v[0] == _v[-1] and _v[0] in ('"', "'"):
-                    _v = _v[1:-1]
-                if _v and _k.strip() not in os.environ:
-                    os.environ[_k.strip()] = _v
+# Secret paths before any import that binds hydra_auth.DB_PATH.
+# `python hydra_agent.py` and the launchers resolve the per-user runtime
+# directory when the repo file is absent. A library import (tests) only
+# reads a repo `.env` that is already there, and does not open the
+# operator profile.
+import hydra_platform
+
+if __name__ == "__main__":
+    hydra_platform.apply_runtime_secret_env()
+    hydra_platform.load_dotenv_file()
+else:
+    _repo_env = hydra_platform.repo_root() / ".env"
+    if _repo_env.is_file():
+        hydra_platform.load_dotenv_file(_repo_env)
 
 from hydra_engine import (
     SIZING_COMPETITION,
@@ -448,6 +448,7 @@ class HydraAgent:
         self.demo = bool(demo)
         self.paper = True if self.demo else paper
         self.candle_interval = candle_interval
+        print(hydra_platform.platform_boot_line())
         self.running = True
         self.start_time = None
         self.order_journal: List[Dict[str, Any]] = []
@@ -6613,6 +6614,7 @@ class HydraAgent:
             # "Total Balance" showed real money next to paper P&L and fills.
             "paper": bool(getattr(self, "paper", False)),
             "demo": bool(getattr(self, "demo", False)),
+            "platform": hydra_platform.platform_fact(),
             "ai_brain": self.brain.get_stats() if self.brain else None,
         }
 
@@ -6691,8 +6693,9 @@ class HydraAgent:
             print(f"  Trading: {trade_mode} | Sizing: {sizing_mode} | No Kraken / no API keys")
         else:
             cli_version = KrakenCLI.version()
+            via = "WSL" if hydra_platform.uses_wsl() else "PATH"
             print(
-                f"  Trading: {trade_mode} | Sizing: {sizing_mode} | Kraken CLI v{cli_version} (WSL)"
+                f"  Trading: {trade_mode} | Sizing: {sizing_mode} | Kraken CLI v{cli_version} ({via})"
             )
         print(f"  {brain_status}")
         if is_demo:
