@@ -17,6 +17,42 @@ import hydra_auth
 # WEBSOCKET BROADCAST SERVER (for React Dashboard)
 # ═══════════════════════════════════════════════════════════════
 
+_LOOPBACK_HOSTS = frozenset({"127.0.0.1", "::1", "localhost"})
+
+
+def peer_is_local(websocket) -> bool:
+    """True for an in-process call or a loopback socket.
+
+    Setup is confirmed on this machine. A connected socket always has
+    remote_address; only the direct handler path does not.
+    """
+    remote = getattr(websocket, "remote_address", None)
+    if not remote:
+        return True
+    host = remote[0] if isinstance(remote, (tuple, list)) else remote
+    if isinstance(host, bytes):
+        host = host.decode("ascii", "replace")
+    if not isinstance(host, str):
+        return False
+    host = host.strip().lower().split("%", 1)[0]
+    if host.startswith("::ffff:"):
+        host = host[7:]
+    if host.startswith("127."):
+        return True
+    return host in _LOOPBACK_HOSTS
+
+
+def _username_ok(name: str) -> bool:
+    if not name or len(name) > 64:
+        return False
+    first = name[0]
+    if not (("A" <= first <= "Z") or ("a" <= first <= "z") or ("0" <= first <= "9")):
+        return False
+    for ch in name[1:]:
+        if not (("A" <= ch <= "Z") or ("a" <= ch <= "z") or ("0" <= ch <= "9") or ch in "._-"):
+            return False
+    return True
+
 
 class DashboardBroadcaster:
     """Async WebSocket server that broadcasts agent state to dashboard clients.
@@ -128,20 +164,13 @@ class DashboardBroadcaster:
 
         # Register core auth handlers
         self.register_handler("login", self._handle_login)
-        self.register_handler("create_account", self._handle_create_account)
+        self.register_handler("setup_status", self._handle_setup_status)
+        self.register_handler("confirm_setup", self._handle_confirm_setup)
         self.register_handler("save_keys", self._handle_save_keys)
         self.register_handler("change_password", self._handle_change_password)
         self.register_handler("add_user", self._handle_add_user)
         self.register_handler("start_agent", self._handle_start_agent)
         self.register_handler("stop_agent", self._handle_stop_agent)
-        # Printed once, only while the users table is empty. Never written
-        # to the token file and never returned on the socket.
-        self.bootstrap_code = None
-        try:
-            if hydra_auth.count_users() == 0:
-                self._ensure_bootstrap_code()
-        except Exception as e:
-            print(f"[AUTH] Could not check accounts at startup: {type(e).__name__}")
 
     def _login_ok(self, user: dict) -> dict:
         token = hydra_auth.create_access_token({"sub": user["username"], "role": user["role"]})
@@ -153,41 +182,13 @@ class DashboardBroadcaster:
             "keys_status": hydra_auth.kraken_key_status(user["username"]),
         }
 
-    def _ensure_bootstrap_code(self) -> str:
-        code = getattr(self, "bootstrap_code", None)
-        if isinstance(code, str) and code:
-            return code
-        code = secrets.token_hex(3)
-        self.bootstrap_code = code
-        print(f"[AUTH] No accounts on this machine. First-account code: {code}")
-        return code
-
-    def _bootstrap_matches(self, offered) -> bool:
-        expected = self._ensure_bootstrap_code()
-        given = offered.strip() if isinstance(offered, str) else ""
-        if len(given) != len(expected):
-            return False
-        return secrets.compare_digest(given, expected)
-
-    def _account_required(self, *, can_create: bool) -> dict:
-        if can_create:
-            self._ensure_bootstrap_code()
-            error = "No account on this machine. A new account is required."
-        else:
-            error = (
-                "No account for this username. A new account is required. "
-                "An admin can add one in Settings, or run: "
-                "python hydra_auth.py create-user <username>"
-            )
-        body = {
+    def _account_required(self) -> dict:
+        """The signed-in account is gone. Does not offer to create one."""
+        return {
             "success": False,
-            "error": error,
+            "error": "No account for this sign-in.",
             "code": "account_required",
-            "can_create": can_create,
         }
-        if can_create:
-            body["bootstrap_required"] = True
-        return body
 
     def _other_account(self, payload: dict, username: str, error: str):
         named = payload.get("username")
@@ -204,6 +205,12 @@ class DashboardBroadcaster:
         if not username or not password:
             return {"success": False, "error": "Missing credentials"}
 
+        if hydra_auth.setup_pending():
+            return {
+                "success": False,
+                "error": "Confirm setup on this machine before signing in.",
+                "code": "setup_pending",
+            }
         user = hydra_auth.authenticate_user(username, password)
         if user:
             return self._login_ok(user)
@@ -215,43 +222,51 @@ class DashboardBroadcaster:
                     "python hydra_auth.py reset-password <username>"
                 ),
             }
-        return self._account_required(can_create=hydra_auth.count_users() == 0)
+        return {"success": False, "error": "No account for this username."}
 
-    def _handle_create_account(self, payload: dict) -> dict:
-        """First local account only, and only with the console code.
+    def _handle_setup_status(self, _payload: dict) -> dict:
+        """Boolean only. The request body is ignored."""
+        return {"success": True, "setup_pending": bool(hydra_auth.setup_pending())}
 
-        The code is compared here and never copied into the reply.
-        """
-        username = (payload.get("username") or "").strip()
+    def _handle_confirm_setup(self, payload: dict) -> dict:
+        """Replace the unconfirmed local account. The caller chose the name."""
+        if not hydra_auth.setup_pending():
+            return {
+                "success": False,
+                "error": "Setup is already confirmed on this machine.",
+            }
+        raw_name = payload.get("username")
+        username = raw_name.strip() if isinstance(raw_name, str) else ""
         password = payload.get("password") if isinstance(payload.get("password"), str) else ""
         if not username or not password:
-            return {"success": False, "error": "Missing credentials"}
-        if hydra_auth.count_users() != 0:
-            return self._account_required(can_create=False)
+            return {
+                "success": False,
+                "error": "Missing credentials",
+                "setup_pending": True,
+            }
         if len(password) < 8:
             return {
                 "success": False,
                 "error": "Password must be at least 8 characters",
-                "code": "account_required",
-                "can_create": True,
-                "bootstrap_required": True,
+                "setup_pending": True,
             }
-        if not self._bootstrap_matches(payload.get("bootstrap_code")):
+        if not _username_ok(username):
             return {
                 "success": False,
-                "error": "That code does not match the one in the HYDRA Agent window.",
-                "code": "account_required",
-                "can_create": True,
-                "bootstrap_required": True,
+                "error": "Use a username of letters, numbers, and . _ -",
+                "setup_pending": True,
             }
-        if not hydra_auth.create_user(username, password, role="admin"):
-            return self._account_required(can_create=False)
-        self.bootstrap_code = None
-        user = hydra_auth.authenticate_user(username, password)
+        user = hydra_auth.confirm_local_setup(username, password, role="admin")
         if not user:
+            if hydra_auth.setup_pending():
+                return {
+                    "success": False,
+                    "error": "Could not save this account",
+                    "setup_pending": True,
+                }
             return {
                 "success": False,
-                "error": "Account was saved but sign-in failed",
+                "error": "Setup is already confirmed on this machine.",
             }
         return self._login_ok(user)
 
@@ -264,7 +279,7 @@ class DashboardBroadcaster:
             return {"success": False, "error": "Invalid token"}
         username = user_info.get("sub") or ""
         if not hydra_auth.user_exists(username):
-            return self._account_required(can_create=hydra_auth.count_users() == 0)
+            return self._account_required()
         blocked = self._other_account(
             payload,
             username,
@@ -292,7 +307,7 @@ class DashboardBroadcaster:
             return {"success": False, "error": "Invalid token"}
         caller = hydra_auth.get_user(user_info.get("sub") or "")
         if not caller:
-            return self._account_required(can_create=hydra_auth.count_users() == 0)
+            return self._account_required()
         if caller.get("role") != "admin":
             return {"success": False, "error": "Only an admin can add an account"}
         username = (payload.get("username") or "").strip()
@@ -638,10 +653,25 @@ class DashboardBroadcaster:
         handler = self._handlers.get(msg_type) if msg_type else None
         if handler is None:
             return
+        # Setup is public on this machine only. A remote peer learns nothing
+        # and cannot replace the unconfirmed account.
+        if msg_type in ("setup_status", "confirm_setup") and not peer_is_local(websocket):
+            if msg_type == "setup_status":
+                remote_reply = {"success": True, "setup_pending": False}
+            else:
+                remote_reply = {
+                    "success": False,
+                    "error": "Setup stays on this machine.",
+                }
+            try:
+                await websocket.send(json.dumps({"type": f"{msg_type}_ack", **remote_reply}))
+            except Exception:
+                pass
+            return
         # Authentication logic
-        # Sign-in and the empty-database account create stay public.
-        # They must not wait on the per-process token or on Kraken.
-        if msg_type in ("login", "create_account"):
+        # Sign-in and local setup stay public. They must not wait on the
+        # per-process token or on Kraken.
+        if msg_type in ("login", "setup_status", "confirm_setup"):
             is_authenticated = True
         else:
             is_authenticated = self._client_authenticated(msg)
@@ -673,6 +703,13 @@ class DashboardBroadcaster:
             reply = {"success": False, "error": f"{type(e).__name__}: {e}"}
         if reply is None:
             return
+        if (
+            msg_type == "login"
+            and not peer_is_local(websocket)
+            and isinstance(reply, dict)
+            and reply.get("code") == "setup_pending"
+        ):
+            reply = {"success": False, "error": "Invalid credentials."}
         try:
             ack_type = f"{msg_type}_ack"
             await websocket.send(json.dumps({"type": ack_type, **reply}))

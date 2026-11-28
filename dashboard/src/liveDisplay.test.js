@@ -6,6 +6,7 @@ import {
   finitePct,
   reduceAuthAck,
   sessionUserMissing,
+  setupIsPending,
   shouldApplyLiveState,
   TRADABLE_FALSE_TITLE,
 } from "./liveDisplay.js";
@@ -47,4 +48,8 @@ test("state frames wait for this socket's auth_ack, and failure clears live stat
   assert.equal(sessionUserMissing({ code: "account_required" }), true);
   assert.equal(sessionUserMissing({ success: false, error: "auth_required" }), false);
   assert.equal(sessionUserMissing(null), false);
+  assert.equal(setupIsPending({ setup_pending: true }), true);
+  assert.equal(setupIsPending({ setup_pending: false, username: "x" }), false);
+  assert.equal(setupIsPending({}), false);
+  assert.equal(setupIsPending(null), false);
 });

@@ -7,6 +7,7 @@ import {
   finitePct,
   reduceAuthAck,
   sessionUserMissing,
+  setupIsPending,
   shouldApplyLiveState,
   TRADABLE_FALSE_TITLE,
 } from "./liveDisplay.js";
@@ -1621,8 +1622,7 @@ export function HydraDashboard({ jwtToken, onLogout, keysStatus = "", role = "" 
               // `connected` tracks authentication, not socket liveness.
               // A late ack from a replaced socket must not auth this one.
               if (wsRef.current !== ws) return;
-              // Users DB was reset (or this JWT names nobody). Back to login
-              // so the operator can save a new account or sign in again.
+              // This sign-in no longer names an account. Back to the login screen.
               if (sessionUserMissing(msg)) {
                 onLogoutRef.current?.();
                 return;
@@ -3282,19 +3282,54 @@ function AuthSurface({ onLogin }) {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
-  const [bootstrapCode, setBootstrapCode] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
-  // Set when the server says this name is not an account. canCreate is
-  // true only while the users table is empty. The first save also needs
-  // the one-time code printed in the agent window.
-  const [accountOffer, setAccountOffer] = useState(null);
+  // null until setup_status answers. True only on a fresh local install.
+  const [pendingSetup, setPendingSetup] = useState(null);
   const loginWsRef = useRef(null);
 
   // The login socket is short-lived but was never closed on error and was
   // replaced on every submit, so failed attempts accumulated open sockets.
   useEffect(() => () => {
     try { loginWsRef.current?.close(); } catch { /* already closed */ }
+  }, []);
+
+  useEffect(() => {
+    let ws;
+    let settled = false;
+    const fail = () => {
+      if (settled) return;
+      settled = true;
+      setPendingSetup(false);
+      setError("Cannot reach the login server on port 8765. The agent must be running.");
+    };
+    try {
+      ws = new WebSocket(DEFAULT_WS_URL);
+      ws.onopen = () => {
+        ws.send(JSON.stringify({ type: "setup_status" }));
+      };
+      ws.onmessage = (event) => {
+        if (settled) return;
+        let msg;
+        try {
+          msg = JSON.parse(event.data);
+        } catch {
+          return;
+        }
+        if (msg.type !== "setup_status_ack") return;
+        settled = true;
+        setPendingSetup(setupIsPending(msg));
+        try { ws.close(); } catch { /* already closed */ }
+      };
+      ws.onerror = fail;
+      ws.onclose = fail;
+    } catch {
+      fail();
+    }
+    return () => {
+      settled = true;
+      try { ws?.close(); } catch { /* already closed */ }
+    };
   }, []);
 
   const openAuthSocket = (kind) => {
@@ -3314,15 +3349,13 @@ function AuthSurface({ onLogin }) {
       try { loginWsRef.current?.close(); } catch { /* already closed */ }
       const ws = new WebSocket(DEFAULT_WS_URL);
       loginWsRef.current = ws;
-      const ackType = kind === "create_account" ? "create_account_ack" : "login_ack";
+      const ackType = kind === "confirm_setup" ? "confirm_setup_ack" : "login_ack";
       ws.onopen = () => {
-        const body = {
+        ws.send(JSON.stringify({
           type: kind,
           username: username.trim(),
           password,
-        };
-        if (kind === "create_account") body.bootstrap_code = bootstrapCode.trim();
-        ws.send(JSON.stringify(body));
+        }));
       };
       ws.onmessage = (event) => {
         let msg;
@@ -3333,13 +3366,12 @@ function AuthSurface({ onLogin }) {
         }
         if (msg.type !== ackType) return;
         if (msg.success) {
-          setAccountOffer(null);
+          setPendingSetup(false);
           finish(ws, "", msg.token, msg.keys_status || "ready", msg.user?.role || "");
-        } else if (msg.code === "account_required") {
-          setAccountOffer({ canCreate: !!msg.can_create });
-          finish(ws, msg.error || "A new account is required.");
+        } else if (msg.code === "setup_pending" || setupIsPending(msg)) {
+          setPendingSetup(true);
+          finish(ws, msg.error || "Confirm setup on this machine before signing in.");
         } else {
-          setAccountOffer(null);
           finish(ws, msg.error || "Login failed");
         }
       };
@@ -3361,8 +3393,8 @@ function AuthSurface({ onLogin }) {
 
   const handleLogin = (e) => {
     e.preventDefault();
-    if (loading) return;
-    if (accountOffer?.canCreate) {
+    if (loading || pendingSetup === null) return;
+    if (pendingSetup) {
       if (password.length < 8) {
         setError("Password must be at least 8 characters.");
         return;
@@ -3371,14 +3403,10 @@ function AuthSurface({ onLogin }) {
         setError("Passwords do not match.");
         return;
       }
-      if (!bootstrapCode.trim()) {
-        setError("Enter the code from the HYDRA Agent window.");
-        return;
-      }
     }
     setLoading(true);
     setError("");
-    openAuthSocket(accountOffer?.canCreate ? "create_account" : "login");
+    openAuthSocket(pendingSetup ? "confirm_setup" : "login");
   };
 
   return (
@@ -3411,11 +3439,11 @@ function AuthSurface({ onLogin }) {
             WebkitBackgroundClip: "text", WebkitTextFillColor: "transparent",
           }}>HYDRA</h1>
           <div style={{ fontSize: 12, color: COLORS.textMuted, letterSpacing: "0.1em", textTransform: "uppercase", marginTop: 4 }}>
-            {accountOffer?.canCreate ? "First account on this machine" : "Local sign-in"}
+            {pendingSetup ? "Set up this machine" : "Local sign-in"}
           </div>
-          {accountOffer?.canCreate && (
+          {pendingSetup && (
             <p style={{ fontSize: 12, color: COLORS.textDim, lineHeight: 1.45, margin: "12px 0 0" }}>
-              This is not a Kraken, Coinbase, or Binance login. Type the first-account code printed in the HYDRA Agent window.
+              Choose a username and password for this computer. This is not a Kraken, Coinbase, or Binance login.
             </p>
           )}
         </div>
@@ -3425,10 +3453,8 @@ function AuthSurface({ onLogin }) {
             type="text"
             placeholder="Username"
             value={username}
-            onChange={(e) => {
-              setUsername(e.target.value);
-              setAccountOffer(null);
-            }}
+            onChange={(e) => setUsername(e.target.value)}
+            autoComplete="username"
             style={{
               padding: "12px 16px", borderRadius: 8, border: `1px solid ${COLORS.panelBorder}`,
               background: `${COLORS.bg}88`, color: COLORS.text, fontFamily: mono, fontSize: 14,
@@ -3440,59 +3466,48 @@ function AuthSurface({ onLogin }) {
             placeholder="Password"
             value={password}
             onChange={(e) => setPassword(e.target.value)}
+            autoComplete={pendingSetup ? "new-password" : "current-password"}
             style={{
               padding: "12px 16px", borderRadius: 8, border: `1px solid ${COLORS.panelBorder}`,
               background: `${COLORS.bg}88`, color: COLORS.text, fontFamily: mono, fontSize: 14,
               outline: "none", transition: "border-color 0.2s"
             }}
           />
-          {accountOffer?.canCreate && (
-            <>
-              <input
-                type="password"
-                placeholder="Confirm password"
-                value={confirmPassword}
-                onChange={(e) => setConfirmPassword(e.target.value)}
-                style={{
-                  padding: "12px 16px", borderRadius: 8, border: `1px solid ${COLORS.panelBorder}`,
-                  background: `${COLORS.bg}88`, color: COLORS.text, fontFamily: mono, fontSize: 14,
-                  outline: "none", transition: "border-color 0.2s"
-                }}
-              />
-              <input
-                type="text"
-                placeholder="Code from the HYDRA Agent window"
-                value={bootstrapCode}
-                onChange={(e) => setBootstrapCode(e.target.value)}
-                autoComplete="off"
-                spellCheck={false}
-                style={{
-                  padding: "12px 16px", borderRadius: 8, border: `1px solid ${COLORS.panelBorder}`,
-                  background: `${COLORS.bg}88`, color: COLORS.text, fontFamily: mono, fontSize: 14,
-                  outline: "none", transition: "border-color 0.2s"
-                }}
-              />
-            </>
+          {pendingSetup && (
+            <input
+              type="password"
+              placeholder="Confirm password"
+              value={confirmPassword}
+              onChange={(e) => setConfirmPassword(e.target.value)}
+              autoComplete="new-password"
+              style={{
+                padding: "12px 16px", borderRadius: 8, border: `1px solid ${COLORS.panelBorder}`,
+                background: `${COLORS.bg}88`, color: COLORS.text, fontFamily: mono, fontSize: 14,
+                outline: "none", transition: "border-color 0.2s"
+              }}
+            />
           )}
           {error && <div style={{ color: COLORS.danger, fontSize: 12, marginTop: -4, lineHeight: 1.45, overflowWrap: "anywhere" }}>{error}</div>}
           <button
             type="submit"
-            disabled={loading}
+            disabled={loading || pendingSetup === null}
             style={{
               padding: "12px 16px", borderRadius: 8, border: "none",
               background: COLORS.accent, color: COLORS.bg,
               fontFamily: mono, fontSize: 14, fontWeight: 700,
-              cursor: loading ? "not-allowed" : "pointer",
-              opacity: loading ? 0.7 : 1, transition: "opacity 0.2s",
+              cursor: loading || pendingSetup === null ? "not-allowed" : "pointer",
+              opacity: loading || pendingSetup === null ? 0.7 : 1, transition: "opacity 0.2s",
               boxShadow: `0 0 16px ${COLORS.accent}44`,
               marginTop: 8
             }}
           >
-            {loading
-              ? "Authenticating..."
-              : accountOffer?.canCreate
-                ? "Save this account on this machine"
-                : "Initialize Session"}
+            {pendingSetup === null
+              ? "Checking this machine..."
+              : loading
+                ? (pendingSetup ? "Saving..." : "Authenticating...")
+                : pendingSetup
+                  ? "Save account"
+                  : "Initialize Session"}
           </button>
         </form>
       </div>
@@ -3694,7 +3709,7 @@ function SettingsSurface({ wsSend, isAdmin = false }) {
             <li>In Kraken Pro, open Settings, then API, and create a spot key. Do not create a Futures key.</li>
             <li>Turn on Query Funds, Query Open Orders &amp; Trades, Query Closed Orders &amp; Trades, Create &amp; Modify Orders (the form may say Modify Orders), Cancel/Close Orders, and Access WebSocket API (the form may say WebSocket interface).</li>
             <li>Leave off Withdraw Funds, Deposit Funds, Add Withdrawal Addresses, Earn, Export Data, and key 2FA.</li>
-            <li>Put the key and the private key in the repo .env as KRAKEN_API_KEY and KRAKEN_API_SECRET. Close the agent window and run start_all.bat again. That process is the one that can place orders.</li>
+            <li>The launcher reads KRAKEN_API_KEY and KRAKEN_API_SECRET from the environment it was started with. Close the agent window and start it again after those are set. That process is the one that can place orders.</li>
           </ol>
           <p style={{ fontSize: "14px", color: COLORS.textDim, marginBottom: "16px", lineHeight: 1.5 }}>
             The form below only stores a key for an engine started with --user. start_all.bat does not read it. An agent that is already running keeps its environment keys. A broken key does not block sign-in.

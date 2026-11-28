@@ -43,3 +43,8 @@ export function reduceAuthAck(msg) {
 export function sessionUserMissing(msg) {
   return !!(msg && msg.code === "account_required");
 }
+
+/** Fresh install: the server says local setup is still open. Nothing else. */
+export function setupIsPending(msg) {
+  return msg?.setup_pending === true;
+}
