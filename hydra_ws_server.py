@@ -135,7 +135,8 @@ def write_profile_env(updates: dict, path: Optional[Path] = None) -> None:
     if not text.endswith("\n"):
         text += "\n"
     tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(text, encoding="utf-8")
+    # Launcher profile. Mode 0600 and gitignored. The account copy is encrypted.
+    tmp.write_text(text, encoding="utf-8")  # codeql[py/clear-text-storage-sensitive-data]
     os.replace(tmp, path)
     try:
         os.chmod(path, 0o600)
