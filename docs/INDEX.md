@@ -30,7 +30,7 @@ If a rule is in [`CLAUDE.md`](../CLAUDE.md), link it. Do not paste it again.
 | File | Why it stays |
 |---|---|
 | [heartbeat/README.md](../heartbeat/README.md) | Package readme (`pyproject.toml` `readme`) |
-| [heartbeat/HONEST_FINDINGS.md](../heartbeat/HONEST_FINDINGS.md) | Verdict ledger. Cited by CLAUDE.md and the papers. Not a narrative to rewrite. |
+| [research/ORDER_FLOW_S3_RESULTS.md](../research/ORDER_FLOW_S3_RESULTS.md) | Current order-flow and S3 results. The old name was `heartbeat/HONEST_FINDINGS.md`. |
 | [heartbeat/evidence/](../heartbeat/evidence/) | Dated funnel notes, `real_tape/eval_*` reports, and bakeoff `*REGISTRATION.md` files. Evidence, not duplicates. |
 | [s3bounce/README.md](../s3bounce/README.md) | Package readme (`pyproject.toml` `readme`) |
 | [tests/live_harness/README.md](../tests/live_harness/README.md) | Harness modes and the scenario catalog |
