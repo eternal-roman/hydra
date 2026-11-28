@@ -30,6 +30,8 @@
 | Companion live | `HYDRA_COMPANION_LIVE_EXECUTION` default **off** |
 | Hold-through | `HYDRA_HOLD_THROUGH` default **on** |
 
+Binding text, including the failure behind each rule: [`CLAUDE.md`](CLAUDE.md).
+
 ## Quick start
 
 ```bash
@@ -125,17 +127,7 @@ Harness modes are `smoke`, `mock`, `validate` and `live` (explicit flag); see [`
 
 ## Docs
 
-| Doc | Contents |
-|-----|----------|
-| [`CLAUDE.md`](CLAUDE.md) | Agent rules and cross-cutting invariants |
-| [`SKILL.md`](SKILL.md) | Trading formulas and risk rules |
-| [`docs/REFERENCE.md`](docs/REFERENCE.md) | Modules, env flags, state-file owners |
-| [`docs/TRADE_PLAN.md`](docs/TRADE_PLAN.md) | The plan each pair trades (trend sleeve or hold-through rails), the evidence behind each rule, the per-session routine |
-| [`docs/BACKTEST.md`](docs/BACKTEST.md) | Backtest runbook and design archive (code wins on defaults) |
-| [`docs/COMPANION_SPEC.md`](docs/COMPANION_SPEC.md) | Companion system |
-| [`heartbeat/README.md`](heartbeat/README.md) · [`HONEST_FINDINGS.md`](heartbeat/HONEST_FINDINGS.md) | Order-flow posterior and the evidence ledger |
-| [`research/`](research/) | Papers and promoted study data |
-| [`CHANGELOG.md`](CHANGELOG.md) | Version history |
+One map: [`docs/INDEX.md`](docs/INDEX.md). Agent rules are [`CLAUDE.md`](CLAUDE.md). Formulas and risk rules are [`SKILL.md`](SKILL.md).
 
 ## Troubleshooting
 
