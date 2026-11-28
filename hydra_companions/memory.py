@@ -14,7 +14,9 @@ pre-rendered context injection). When the Phase 5 branch lands, the
 Companion.respond() loop is updated to include distilled memory in the
 system prompt block before calling the provider.
 """
+
 from __future__ import annotations
+
 import json
 import time
 from dataclasses import dataclass
@@ -22,7 +24,6 @@ from pathlib import Path
 from typing import Optional
 
 from hydra_companions.config import MEMORY_DIR
-
 
 MEMORY_BUDGET_BYTES = 4096
 # Cap per fact so a single oversized fact can never exceed the whole
@@ -56,15 +57,19 @@ class DistilledMemory:
                     continue
                 try:
                     d = json.loads(ln)
-                    self._entries.append(MemoryEntry(
-                        ts=float(d.get("ts", 0)),
-                        topic=str(d.get("topic", "")),
-                        fact=str(d.get("fact", "")),
-                    ))
+                    self._entries.append(
+                        MemoryEntry(
+                            ts=float(d.get("ts", 0)),
+                            topic=str(d.get("topic", "")),
+                            fact=str(d.get("fact", "")),
+                        )
+                    )
                 except (json.JSONDecodeError, ValueError):
                     continue
         except Exception as e:
-            import logging; logging.warning(f"Ignored exception: {e}")
+            import logging
+
+            logging.warning(f"Ignored exception: {e}")
 
     def _persist(self) -> None:
         try:
@@ -73,7 +78,9 @@ class DistilledMemory:
                 for e in self._entries:
                     f.write(json.dumps({"ts": e.ts, "topic": e.topic, "fact": e.fact}) + "\n")
         except Exception as e:
-            import logging; logging.warning(f"Ignored exception: {e}")
+            import logging
+
+            logging.warning(f"Ignored exception: {e}")
 
     # ----- public API -----
 
@@ -120,7 +127,7 @@ class DistilledMemory:
         """Render as a compact markdown block for system-prompt injection."""
         blob = self._render()
         if blob and len(blob.encode("utf-8")) > max_bytes:
-            blob = blob[:max_bytes - 12] + "\n...[trunc]"
+            blob = blob[: max_bytes - 12] + "\n...[trunc]"
         return blob
 
     def _render(self) -> str:

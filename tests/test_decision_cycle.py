@@ -1,4 +1,5 @@
 """Decision-cycle repairs: the order matches the post-rules decision."""
+
 from __future__ import annotations
 
 import os
@@ -11,11 +12,11 @@ from hydra_agent import resting_order_decision
 from hydra_brain import _canonical_action, _canonical_decision, _coerce_size_mult
 from hydra_derivatives_stream import _maybe_float
 from hydra_engine import (
+    SIZING_COMPETITION,
     HydraEngine,
     Indicators,
     Regime,
     RegimeDetector,
-    SIZING_COMPETITION,
     Signal,
     SignalAction,
     Strategy,
@@ -26,16 +27,25 @@ from hydra_engine import (
 def _feed(eng, n, start, step, volume=10.0):
     for i in range(n):
         px = start + i * step
-        eng.ingest_candle({
-            "open": px, "high": px + abs(step) + 0.2, "low": max(px - abs(step) - 0.2, 0.01),
-            "close": px, "volume": volume, "timestamp": 1_700_000_000 + i * 3600,
-        })
+        eng.ingest_candle(
+            {
+                "open": px,
+                "high": px + abs(step) + 0.2,
+                "low": max(px - abs(step) - 0.2, 0.01),
+                "close": px,
+                "volume": volume,
+                "timestamp": 1_700_000_000 + i * 3600,
+            }
+        )
 
 
 def _down(hold=True):
     eng = HydraEngine(
-        initial_balance=100_000.0, asset="SOL/USD", sizing=SIZING_COMPETITION,
-        candle_interval=60, hold_through=hold,
+        initial_balance=100_000.0,
+        asset="SOL/USD",
+        sizing=SIZING_COMPETITION,
+        candle_interval=60,
+        hold_through=hold,
     )
     _feed(eng, 80, 200.0, -1.0)
     return eng
@@ -43,8 +53,11 @@ def _down(hold=True):
 
 def _up():
     eng = HydraEngine(
-        initial_balance=100_000.0, asset="SOL/USD", sizing=SIZING_COMPETITION,
-        candle_interval=60, hold_through=True,
+        initial_balance=100_000.0,
+        asset="SOL/USD",
+        sizing=SIZING_COMPETITION,
+        candle_interval=60,
+        hold_through=True,
     )
     _feed(eng, 80, 100.0, 1.0)
     return eng
@@ -56,7 +69,8 @@ def test_rules_hold_is_not_sold_in_a_downtrend():
     eng.position.avg_entry = 180.0
     assert RegimeDetector.detect(eng.candles, eng.prices) == Regime.TREND_DOWN
     trade = eng.execute_signal(
-        "HOLD", 0.0,
+        "HOLD",
+        0.0,
         reason="[QUANT RULES FORCE_HOLD] R10: stale",
         strategy="DEFENSIVE",
         size_multiplier=0.0,
@@ -70,7 +84,8 @@ def test_trend_flatten_still_sells_when_rules_would_zero_size():
     eng.position.size = 0.5
     eng.position.avg_entry = 180.0
     trade = eng.execute_signal(
-        "SELL", 0.75,
+        "SELL",
+        0.75,
         reason="HOLD_THROUGH:force_flatten|defensive",
         strategy="DEFENSIVE",
         size_multiplier=0.0,
@@ -87,8 +102,11 @@ def test_halt_flatten_sells_at_multiplier_zero():
     eng.halted = True
     eng.halt_reason = "CIRCUIT BREAKER: drawdown 20.0% >= 15.0% limit"
     trade = eng.execute_signal(
-        "SELL", 1.0, reason="HALT FLATTEN: CIRCUIT BREAKER",
-        strategy="DEFENSIVE", size_multiplier=0.0,
+        "SELL",
+        1.0,
+        reason="HALT FLATTEN: CIRCUIT BREAKER",
+        strategy="DEFENSIVE",
+        size_multiplier=0.0,
     )
     assert trade is not None and trade.amount == pytest.approx(0.5)
 
@@ -98,12 +116,20 @@ def test_discretionary_sell_at_multiplier_zero_does_not_send():
     eng.position.size = 4.0
     eng.position.avg_entry = 180.0
     trade = eng.execute_signal(
-        "SELL", 0.9, reason="discretionary", strategy="DEFENSIVE", size_multiplier=0.0,
+        "SELL",
+        0.9,
+        reason="discretionary",
+        strategy="DEFENSIVE",
+        size_multiplier=0.0,
     )
     assert trade is None
     assert eng.position.size == 4.0
     full = eng.execute_signal(
-        "SELL", 0.9, reason="discretionary", strategy="DEFENSIVE", size_multiplier=0.5,
+        "SELL",
+        0.9,
+        reason="discretionary",
+        strategy="DEFENSIVE",
+        size_multiplier=0.5,
     )
     assert full is not None and full.amount == pytest.approx(4.0)
 
@@ -149,11 +175,17 @@ def test_cross_pair_sell_is_not_ridden_in_an_uptrend():
     eng.position.size = 5.0
     eng.position.avg_entry = eng.prices[-1] * 0.9
     ridden = eng.execute_signal(
-        "SELL", 0.8, reason="momentum fading", strategy="MOMENTUM",
+        "SELL",
+        0.8,
+        reason="momentum fading",
+        strategy="MOMENTUM",
     )
     assert ridden is None and eng.position.size == 5.0
     sold = eng.execute_signal(
-        "SELL", 0.8, reason="[CROSS-PAIR] BTC trending down", strategy="DEFENSIVE",
+        "SELL",
+        0.8,
+        reason="[CROSS-PAIR] BTC trending down",
+        strategy="DEFENSIVE",
     )
     assert sold is not None and sold.action == "SELL"
     assert eng.position.size == 0.0
@@ -173,17 +205,25 @@ def test_halted_tick_publishes_the_real_regime():
 
 def test_rsi_100_still_exits_when_the_upper_band_is_85():
     from hydra_engine import SignalGenerator
+
     prices = [100.0 + i for i in range(80)]
     candles = []
     for i, px in enumerate(prices):
         from hydra_engine import Candle
+
         candles.append(Candle(px, px + 0.2, px - 0.2, px, 1.0, float(i)))
     sig = SignalGenerator.generate(
-        Strategy.MOMENTUM, prices, candles, momentum_rsi_upper=85.0,
+        Strategy.MOMENTUM,
+        prices,
+        candles,
+        momentum_rsi_upper=85.0,
     )
     assert sig.action == SignalAction.SELL
     mild = SignalGenerator.generate(
-        Strategy.MOMENTUM, prices, candles, momentum_rsi_upper=70.0,
+        Strategy.MOMENTUM,
+        prices,
+        candles,
+        momentum_rsi_upper=70.0,
     )
     assert mild.action == SignalAction.SELL
 
@@ -193,6 +233,7 @@ def test_macd_first_bar_is_not_zero_and_volume_excludes_itself():
     macd = Indicators.macd(prices)
     assert macd["macd"] != 0.0
     from hydra_engine import Candle
+
     candles = [Candle(1, 1, 1, 1, 1.0, float(i)) for i in range(20)]
     candles.append(Candle(1, 1, 1, 1, 21.0, 20.0))
     # Prior 20 bars are volume 1; the judged bar is 21. Ratio is 21, not ~2.
@@ -366,6 +407,7 @@ def test_nonfinite_basis_is_missing():
 
 def test_rule2_does_not_force_a_buy():
     from hydra_engine import CrossPairCoordinator
+
     coord = CrossPairCoordinator(["SOL/USD", "SOL/BTC", "BTC/USD"])
 
     def state(regime, action, conf, size):
@@ -376,11 +418,13 @@ def test_rule2_does_not_force_a_buy():
             "tradable": True,
         }
 
-    overrides = coord.get_overrides({
-        "BTC/USD": state("TREND_UP", "BUY", 0.8, 0.0),
-        "SOL/USD": state("TREND_DOWN", "SELL", 0.8, 5.0),
-        "SOL/BTC": state("TREND_UP", "BUY", 0.7, 0.0),
-    })
+    overrides = coord.get_overrides(
+        {
+            "BTC/USD": state("TREND_UP", "BUY", 0.8, 0.0),
+            "SOL/USD": state("TREND_DOWN", "SELL", 0.8, 5.0),
+            "SOL/BTC": state("TREND_UP", "BUY", 0.7, 0.0),
+        }
+    )
     sol = overrides["SOL/USD"]
     assert sol["signal"] == "SELL"
     assert sol["action"] == "ADJUST"
@@ -391,7 +435,10 @@ def test_rail_flatten_keeps_indicators():
     eng.position.size = 1.0
     eng.position.avg_entry = 220.0
     sig = Signal(
-        SignalAction.BUY, 0.4, "nibble", Strategy.DEFENSIVE,
+        SignalAction.BUY,
+        0.4,
+        "nibble",
+        Strategy.DEFENSIVE,
         indicators={"rsi": 12.0, "price": eng.prices[-1]},
     )
     out = eng._apply_hold_through(Regime.TREND_DOWN, sig)

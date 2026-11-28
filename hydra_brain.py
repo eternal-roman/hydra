@@ -24,22 +24,24 @@ Usage:
 
 import json
 import os
-import time
 import re
 import threading
+import time
 import traceback
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional, Any, Tuple
 from datetime import datetime, timezone
+from typing import Any, Dict, List, Optional, Tuple
 
 try:
     import anthropic
+
     HAS_ANTHROPIC = True
 except ImportError:
     HAS_ANTHROPIC = False
 
 try:
     import openai
+
     HAS_OPENAI = True
 except ImportError:
     HAS_OPENAI = False
@@ -62,22 +64,23 @@ TAX_FRICTION_FLOOR_USD = 50.0
 # DATA
 # ═══════════════════════════════════════════════════════════════
 
+
 @dataclass
 class BrainDecision:
-    action: str                    # "CONFIRM", "ADJUST", "OVERRIDE"
-    final_signal: str              # "BUY", "SELL", "HOLD"
-    confidence_adj: float          # adjusted confidence 0-1
-    size_multiplier: float         # 0.0–1.5
-    analyst_reasoning: str         # Quant thesis
-    risk_reasoning: str            # RM assessment
-    strategist_reasoning: str = "" # Grok strategic analysis (if escalated)
-    combined_summary: str = ""     # one-line for trade log
+    action: str  # "CONFIRM", "ADJUST", "OVERRIDE"
+    final_signal: str  # "BUY", "SELL", "HOLD"
+    confidence_adj: float  # adjusted confidence 0-1
+    size_multiplier: float  # 0.0–1.5
+    analyst_reasoning: str  # Quant thesis
+    risk_reasoning: str  # RM assessment
+    strategist_reasoning: str = ""  # Grok strategic analysis (if escalated)
+    combined_summary: str = ""  # one-line for trade log
     risk_flags: List[str] = field(default_factory=list)
     portfolio_health: str = "HEALTHY"
     tokens_used: int = 0
     latency_ms: float = 0.0
     fallback: bool = False
-    escalated: bool = False        # True if Grok was consulted
+    escalated: bool = False  # True if Grok was consulted
     # v2.14: Quant's positioning_bias surfaced so the agent's rules layer
     # can evaluate R8 (contrarian edge when engine direction fades the
     # crowded side). BrainDecision is what the agent sees post-deliberate;
@@ -509,7 +512,9 @@ class HydraBrain:
             self.has_strategist = True
 
         if not self.primary_client:
-            raise ValueError("No AI provider available — need ANTHROPIC_API_KEY, OPENAI_API_KEY, or XAI_API_KEY")
+            raise ValueError(
+                "No AI provider available — need ANTHROPIC_API_KEY, OPENAI_API_KEY, or XAI_API_KEY"
+            )
 
         # External consumers (e.g., dashboard banner) may reference these
         self.model = self.primary_model
@@ -527,15 +532,17 @@ class HydraBrain:
 
         # State
         self.decision_history: Dict[str, List[Dict]] = {}
-        self.daily_tokens_in = 0         # Primary provider (analyst + risk)
+        self.daily_tokens_in = 0  # Primary provider (analyst + risk)
         self.daily_tokens_out = 0
-        self._daily_strategist_tokens_in = 0   # Strategist (xAI) — tracked separately for accurate costing
+        self._daily_strategist_tokens_in = (
+            0  # Strategist (xAI) — tracked separately for accurate costing
+        )
         self._daily_strategist_tokens_out = 0
         self.daily_decisions = 0
         self.daily_overrides = 0
-        self.daily_adjusts = 0          # v2.14: RM returned ADJUST
-        self.daily_confirms = 0         # v2.14: RM returned CONFIRM
-        self.daily_fallbacks = 0        # v2.14: engine-only passthroughs (API down / budget)
+        self.daily_adjusts = 0  # v2.14: RM returned ADJUST
+        self.daily_confirms = 0  # v2.14: RM returned CONFIRM
+        self.daily_fallbacks = 0  # v2.14: engine-only passthroughs (API down / budget)
         self.daily_escalations = 0
         self.daily_portfolio_reviews = 0
         self._daily_portfolio_tokens_in = 0
@@ -594,7 +601,7 @@ class HydraBrain:
             and HAS_ANTHROPIC
         )
         self._tool_iterations_cap = max(1, int(tool_iterations_cap))
-        self._tool_use_calls = 0              # lifetime counter for diagnostics
+        self._tool_use_calls = 0  # lifetime counter for diagnostics
 
         # v2.14.1: when tool-use is on, verify every tool name mentioned in
         # TOOLS_GUIDANCE actually exists in the BACKTEST_TOOLS schema list.
@@ -605,10 +612,15 @@ class HydraBrain:
         if self._tool_use_enabled:
             try:
                 from hydra_backtest_tool import BACKTEST_TOOLS as _BT
+
                 guidance_names = {
-                    "run_backtest", "find_best", "list_experiments",
-                    "get_experiment", "compare_experiments",
-                    "sweep_param", "list_presets",
+                    "run_backtest",
+                    "find_best",
+                    "list_experiments",
+                    "get_experiment",
+                    "compare_experiments",
+                    "sweep_param",
+                    "list_presets",
                 }
                 schema_names = {t.get("name") for t in _BT if isinstance(t, dict)}
                 missing = guidance_names - schema_names
@@ -676,36 +688,47 @@ class HydraBrain:
             analyst_agrees = analyst_output.get("signal_agreement", False)
             analyst_conviction = analyst_output.get("conviction", 0.0)
             needs_strategist = (
-                self.has_strategist and not cooldown_active and (
-                    risk_decision in ("OVERRIDE", "ADJUST") or
-                    (not analyst_agrees and analyst_conviction < 0.50)
+                self.has_strategist
+                and not cooldown_active
+                and (
+                    risk_decision in ("OVERRIDE", "ADJUST")
+                    or (not analyst_agrees and analyst_conviction < 0.50)
                 )
             )
             if cooldown_active and self.has_strategist:
-                would_escalate = (
-                    risk_decision in ("OVERRIDE", "ADJUST") or
-                    (not analyst_agrees and analyst_conviction < 0.50)
+                would_escalate = risk_decision in ("OVERRIDE", "ADJUST") or (
+                    not analyst_agrees and analyst_conviction < 0.50
                 )
                 if would_escalate:
                     remaining = self.strategist_cooldowns[pair] - self.tick_counter
-                    print(f"  [BRAIN] Strategist cooldown active for {pair} ({remaining} ticks remaining)")
+                    print(
+                        f"  [BRAIN] Strategist cooldown active for {pair} ({remaining} ticks remaining)"
+                    )
 
             strategist_tokens_in = 0
             strategist_tokens_out = 0
             if needs_strategist:
                 try:
-                    strategist_output, s_in, s_out = self._run_strategist(state, analyst_output, risk_output)
+                    strategist_output, s_in, s_out = self._run_strategist(
+                        state, analyst_output, risk_output
+                    )
                     strategist_tokens_in = s_in
                     strategist_tokens_out = s_out
                     escalated = True
                     # Set per-pair cooldown after Grok fires
-                    self.strategist_cooldowns[pair] = self.tick_counter + self.strategist_cooldown_ticks
+                    self.strategist_cooldowns[pair] = (
+                        self.tick_counter + self.strategist_cooldown_ticks
+                    )
                 except Exception as e:
-                    print(f"  [BRAIN] Strategist failed (continuing with Risk Manager decision): {e}")
+                    print(
+                        f"  [BRAIN] Strategist failed (continuing with Risk Manager decision): {e}"
+                    )
 
             # Build final decision — strategist overrides risk manager when present
             if needs_strategist and not strategist_output:
-                print(f"  [BRAIN] Strategist returned no usable output — falling back to Risk Manager")
+                print(
+                    "  [BRAIN] Strategist returned no usable output — falling back to Risk Manager"
+                )
             # v2.14 W2: Quant × Risk size multiplier stack — analyst teeth.
             # Previously BrainDecision.size_multiplier was RM-only; the Quant's
             # conviction and scenario probabilities had no wire to the actual
@@ -731,7 +754,11 @@ class HydraBrain:
             # intentional, not a missed force_hold. Deterministic R1–R11 on the
             # agent side remain the final guardrail.
             quant_force_hold = _coerce_bool(analyst_output.get("force_hold"))
-            force_hold_reason = analyst_output.get("force_hold_reason", "") if quant_force_hold else ""
+            # Quant reason stays unread: the binding flag is quant_force_hold.
+            # Applying the reason string would change decision text.
+            force_hold_reason = (  # noqa: F841
+                analyst_output.get("force_hold_reason", "") if quant_force_hold else ""
+            )
 
             engine_action = (state.get("signal") or {}).get("action", "HOLD")
             if strategist_output and not quant_force_hold:
@@ -755,17 +782,22 @@ class HydraBrain:
                 final_decision = "OVERRIDE"
                 final_conviction = analyst_output.get("conviction", state["signal"]["confidence"])
                 final_size = 0.0
-                strategist_reasoning = strategist_output.get("reasoning", "") if strategist_output else ""
+                strategist_reasoning = (
+                    strategist_output.get("reasoning", "") if strategist_output else ""
+                )
             else:
                 final_action = _canonical_action(
-                    risk_output.get("final_action", engine_action), engine_action,
+                    risk_output.get("final_action", engine_action),
+                    engine_action,
                 )
                 final_decision = _canonical_decision(risk_output.get("decision", "CONFIRM"))
                 final_conviction = analyst_output.get("conviction", state["signal"]["confidence"])
                 final_size = brain_stacked_size
                 strategist_reasoning = ""
 
-            all_tokens = total_tokens_in + total_tokens_out + strategist_tokens_in + strategist_tokens_out
+            all_tokens = (
+                total_tokens_in + total_tokens_out + strategist_tokens_in + strategist_tokens_out
+            )
             decision = BrainDecision(
                 action=final_decision,
                 final_signal=final_action,
@@ -775,10 +807,14 @@ class HydraBrain:
                 # (1-2 sentences citing specific indicator values). The
                 # legacy `thesis` field is retained as a 1-sentence headline
                 # fallback for prompts still honoring the old contract.
-                analyst_reasoning=(analyst_output.get("reasoning") or analyst_output.get("thesis", "")),
+                analyst_reasoning=(
+                    analyst_output.get("reasoning") or analyst_output.get("thesis", "")
+                ),
                 risk_reasoning=risk_output.get("reasoning", ""),
                 strategist_reasoning=strategist_reasoning,
-                combined_summary=self._build_summary(analyst_output, risk_output, strategist_output),
+                combined_summary=self._build_summary(
+                    analyst_output, risk_output, strategist_output
+                ),
                 risk_flags=risk_output.get("risk_flags", []),
                 portfolio_health=risk_output.get("portfolio_health", "HEALTHY"),
                 tokens_used=all_tokens,
@@ -798,9 +834,7 @@ class HydraBrain:
             with self._lock:
                 self.daily_tokens_in += total_tokens_in
                 self.daily_tokens_out += total_tokens_out
-                decision.decision_cost_usd = max(
-                    0.0, self._estimated_cost() - cost_before
-                )
+                decision.decision_cost_usd = max(0.0, self._estimated_cost() - cost_before)
                 self._daily_strategist_tokens_in += strategist_tokens_in
                 self._daily_strategist_tokens_out += strategist_tokens_out
                 self.daily_decisions += 1
@@ -819,47 +853,53 @@ class HydraBrain:
                 asset = state.get("asset", "UNKNOWN")
                 if asset not in self.decision_history:
                     self.decision_history[asset] = []
-                self.decision_history[asset].append({
-                    "tick": state.get("tick", 0),
-                    "action": decision.action,
-                    "signal": decision.final_signal,
-                    "conviction": decision.confidence_adj,
-                    "escalated": escalated,
-                })
+                self.decision_history[asset].append(
+                    {
+                        "tick": state.get("tick", 0),
+                        "action": decision.action,
+                        "signal": decision.final_signal,
+                        "conviction": decision.confidence_adj,
+                        "escalated": escalated,
+                    }
+                )
                 if len(self.decision_history[asset]) > 20:
                     self.decision_history[asset] = self.decision_history[asset][-20:]
 
             # v2.14: structured audit log of this deliberate() call.
             # Emitted outside the lock (IO) to keep critical section short.
             engine_sig = state.get("signal", {})
-            self._log_jsonl({
-                "event": "deliberate",
-                "pair": asset,
-                "tick": state.get("tick", 0),
-                "engine_action": engine_sig.get("action", "HOLD"),
-                "engine_confidence": engine_sig.get("confidence", 0),
-                "analyst_action": analyst_output.get("suggested_action", ""),
-                "analyst_agrees": analyst_output.get("signal_agreement", None),
-                "analyst_conviction": analyst_output.get("conviction", 0),
-                # v2.14.1: surface positioning_bias in the audit log so we
-                # can grep how often the Quant emits a valid crowded_*
-                # value — R8 only fires on those. Empty/missing string =
-                # R8 dead for that tick.
-                "positioning_bias": analyst_output.get("positioning_bias", ""),
-                "rm_decision": risk_output.get("decision", ""),
-                "rm_size_mult": risk_output.get("size_multiplier", 1.0),
-                "rm_portfolio_health": risk_output.get("portfolio_health", ""),
-                "grok_fired": escalated,
-                "grok_action": (strategist_output or {}).get("final_action", "") if escalated else "",
-                "final_action": decision.final_signal,
-                "final_decision": decision.action,
-                "final_size_mult": decision.size_multiplier,
-                "final_conviction": decision.confidence_adj,
-                "latency_ms": round(decision.latency_ms, 1),
-                "tokens_primary": total_tokens_in + total_tokens_out,
-                "tokens_strategist": strategist_tokens_in + strategist_tokens_out,
-                "cost_today_usd": round(self._estimated_cost(), 4),
-            })
+            self._log_jsonl(
+                {
+                    "event": "deliberate",
+                    "pair": asset,
+                    "tick": state.get("tick", 0),
+                    "engine_action": engine_sig.get("action", "HOLD"),
+                    "engine_confidence": engine_sig.get("confidence", 0),
+                    "analyst_action": analyst_output.get("suggested_action", ""),
+                    "analyst_agrees": analyst_output.get("signal_agreement", None),
+                    "analyst_conviction": analyst_output.get("conviction", 0),
+                    # v2.14.1: surface positioning_bias in the audit log so we
+                    # can grep how often the Quant emits a valid crowded_*
+                    # value — R8 only fires on those. Empty/missing string =
+                    # R8 dead for that tick.
+                    "positioning_bias": analyst_output.get("positioning_bias", ""),
+                    "rm_decision": risk_output.get("decision", ""),
+                    "rm_size_mult": risk_output.get("size_multiplier", 1.0),
+                    "rm_portfolio_health": risk_output.get("portfolio_health", ""),
+                    "grok_fired": escalated,
+                    "grok_action": (strategist_output or {}).get("final_action", "")
+                    if escalated
+                    else "",
+                    "final_action": decision.final_signal,
+                    "final_decision": decision.action,
+                    "final_size_mult": decision.size_multiplier,
+                    "final_conviction": decision.confidence_adj,
+                    "latency_ms": round(decision.latency_ms, 1),
+                    "tokens_primary": total_tokens_in + total_tokens_out,
+                    "tokens_strategist": strategist_tokens_in + strategist_tokens_out,
+                    "cost_today_usd": round(self._estimated_cost(), 4),
+                }
+            )
 
             return decision
 
@@ -869,13 +909,22 @@ class HydraBrain:
                 if self.consecutive_failures >= 3:
                     self.api_available = False
                     self.retry_at_tick = self.tick_counter + 60
-                    print(f"  [BRAIN] API disabled after {self.consecutive_failures} failures. Retry at tick {self.retry_at_tick}")
+                    print(
+                        f"  [BRAIN] API disabled after {self.consecutive_failures} failures. Retry at tick {self.retry_at_tick}"
+                    )
             return self._fallback(state, reason=str(e))
 
     # ─── LLM Calls ───
 
-    def _call_llm(self, system_prompt: str, user_msg: str, max_tokens: int = 300,
-                  client=None, provider=None, model=None) -> tuple:
+    def _call_llm(
+        self,
+        system_prompt: str,
+        user_msg: str,
+        max_tokens: int = 300,
+        client=None,
+        provider=None,
+        model=None,
+    ) -> tuple:
         """Call an LLM provider. Returns (text, input_tokens, output_tokens)."""
         client = client or self.primary_client
         provider = provider or self.primary_provider
@@ -900,9 +949,15 @@ class HydraBrain:
             # Parity with the Anthropic branch: surface truncation so the
             # subsequent JSON parse failure has a diagnosable root cause.
             if choice and getattr(choice, "finish_reason", None) == "length":
-                print(f"  [BRAIN] Response truncated (max_tokens={max_tokens}, provider={provider}) — JSON parse likely to fail")
+                print(
+                    f"  [BRAIN] Response truncated (max_tokens={max_tokens}, provider={provider}) — JSON parse likely to fail"
+                )
             usage = response.usage
-            return text, usage.prompt_tokens if usage else 0, usage.completion_tokens if usage else 0
+            return (
+                text,
+                usage.prompt_tokens if usage else 0,
+                usage.completion_tokens if usage else 0,
+            )
         else:
             response = client.messages.create(
                 model=model,
@@ -912,7 +967,11 @@ class HydraBrain:
                 output_config={"effort": ANTHROPIC_EFFORT},
                 timeout=120.0,
             )
-            text_blocks = [b.text for b in response.content if getattr(b, "type", None) == "text" and hasattr(b, "text")]
+            text_blocks = [
+                b.text
+                for b in response.content
+                if getattr(b, "type", None) == "text" and hasattr(b, "text")
+            ]
             text = text_blocks[0] if text_blocks else ""
             # Detect truncated responses — if the model hit max_tokens or was
             # cut off, the JSON will be incomplete and unparseable.
@@ -920,7 +979,9 @@ class HydraBrain:
                 # Honest message: nothing in this function "increases" anything;
                 # the truncated text returns to _parse_json which will fail and
                 # the caller will fall back to defaults. Past message lied.
-                print(f"  [BRAIN] Response truncated (max_tokens={max_tokens}) — JSON parse will fail, fallback decision incoming")
+                print(
+                    f"  [BRAIN] Response truncated (max_tokens={max_tokens}) — JSON parse will fail, fallback decision incoming"
+                )
             return text, response.usage.input_tokens, response.usage.output_tokens
 
     # ─── Tool-use loop (Phase 5) ───
@@ -1012,11 +1073,12 @@ class HydraBrain:
                     # Concatenate all text blocks; JSON parser tolerates
                     # leading/trailing prose from the model.
                     texts = [
-                        getattr(b, "text", "") if not isinstance(b, dict)
-                        else b.get("text", "")
+                        getattr(b, "text", "") if not isinstance(b, dict) else b.get("text", "")
                         for b in content
-                        if (getattr(b, "type", None) == "text"
-                            or (isinstance(b, dict) and b.get("type") == "text"))
+                        if (
+                            getattr(b, "type", None) == "text"
+                            or (isinstance(b, dict) and b.get("type") == "text")
+                        )
                     ]
                     # Edge case: the model stopped with max_tokens while still
                     # emitting tool_use blocks. We can't process those (no loop
@@ -1025,14 +1087,19 @@ class HydraBrain:
                     # with whatever text we have.
                     if stop == "max_tokens":
                         pending_tool_uses = sum(
-                            1 for b in content
-                            if (getattr(b, "type", None) == "tool_use"
-                                or (isinstance(b, dict) and b.get("type") == "tool_use"))
+                            1
+                            for b in content
+                            if (
+                                getattr(b, "type", None) == "tool_use"
+                                or (isinstance(b, dict) and b.get("type") == "tool_use")
+                            )
                         )
                         if pending_tool_uses:
-                            print(f"  [BRAIN] max_tokens reached with "
-                                  f"{pending_tool_uses} pending tool_use block(s) "
-                                  f"for {caller}; treating as terminal")
+                            print(
+                                f"  [BRAIN] max_tokens reached with "
+                                f"{pending_tool_uses} pending tool_use block(s) "
+                                f"for {caller}; treating as terminal"
+                            )
                     return "\n".join(t for t in texts if t), total_in, total_out, tool_calls
 
                 # Tool-use turn: echo the assistant response back + append tool_results
@@ -1041,22 +1108,37 @@ class HydraBrain:
 
                 tool_results: List[Dict[str, Any]] = []
                 for block in content:
-                    btype = getattr(block, "type", None) if not isinstance(block, dict) else block.get("type")
+                    btype = (
+                        getattr(block, "type", None)
+                        if not isinstance(block, dict)
+                        else block.get("type")
+                    )
                     if btype != "tool_use":
                         continue
                     if self._tool_dispatcher is None:
-                        tool_name = getattr(block, "name", None) or (block.get("name") if isinstance(block, dict) else "?")
-                        tool_id = getattr(block, "id", None) or (block.get("id") if isinstance(block, dict) else "")
-                        tool_results.append({
-                            "type": "tool_result",
-                            "tool_use_id": tool_id,
-                            "content": json.dumps({"success": False,
-                                                    "error": "no dispatcher wired"}),
-                            "is_error": True,
-                        })
+                        tool_name = getattr(block, "name", None) or (
+                            block.get("name") if isinstance(block, dict) else "?"
+                        )
+                        tool_id = getattr(block, "id", None) or (
+                            block.get("id") if isinstance(block, dict) else ""
+                        )
+                        tool_results.append(
+                            {
+                                "type": "tool_result",
+                                "tool_use_id": tool_id,
+                                "content": json.dumps(
+                                    {"success": False, "error": "no dispatcher wired"}
+                                ),
+                                "is_error": True,
+                            }
+                        )
                         continue
                     tool_name = getattr(block, "name", None) or block.get("name")
-                    tool_input = getattr(block, "input", None) if not isinstance(block, dict) else block.get("input")
+                    tool_input = (
+                        getattr(block, "input", None)
+                        if not isinstance(block, dict)
+                        else block.get("input")
+                    )
                     tool_id = getattr(block, "id", None) or block.get("id")
                     result = self._tool_dispatcher.execute(
                         tool_name, tool_input or {}, caller=caller
@@ -1070,34 +1152,44 @@ class HydraBrain:
                     # truncated=True flag so the model recognizes the cut.
                     raw = json.dumps(result)
                     if len(raw) > 8000:
-                        content_str = json.dumps({
-                            "success": bool(result.get("success", False)),
-                            "truncated": True,
-                            "original_bytes": len(raw),
-                            "notice": ("tool result exceeded 8 KB cap; "
-                                       "full payload persisted server-side, "
-                                       "summary returned here"),
-                            "summary": raw[:6000],
-                        })
+                        content_str = json.dumps(
+                            {
+                                "success": bool(result.get("success", False)),
+                                "truncated": True,
+                                "original_bytes": len(raw),
+                                "notice": (
+                                    "tool result exceeded 8 KB cap; "
+                                    "full payload persisted server-side, "
+                                    "summary returned here"
+                                ),
+                                "summary": raw[:6000],
+                            }
+                        )
                     else:
                         content_str = raw
-                    tool_results.append({
-                        "type": "tool_result",
-                        "tool_use_id": tool_id,
-                        "content": content_str,
-                        "is_error": not result.get("success", False),
-                    })
+                    tool_results.append(
+                        {
+                            "type": "tool_result",
+                            "tool_use_id": tool_id,
+                            "content": content_str,
+                            "is_error": not result.get("success", False),
+                        }
+                    )
 
                 messages.append({"role": "user", "content": tool_results})
 
             # Ran out of iterations. Budget-exceeded fail-safe: return empty
             # so deliberate() falls back to engine-only. Print once so the
             # ops observer can see it in hydra_errors.log via tick wrap.
-            print(f"  [BRAIN] tool-use hit iteration cap ({self._tool_iterations_cap}) for {caller}; engine fallback")
+            print(
+                f"  [BRAIN] tool-use hit iteration cap ({self._tool_iterations_cap}) for {caller}; engine fallback"
+            )
             return "", total_in, total_out, tool_calls
 
         except Exception as e:
-            print(f"  [BRAIN] tool-use exception ({type(e).__name__}: {e}) for {caller}; engine fallback")
+            print(
+                f"  [BRAIN] tool-use exception ({type(e).__name__}: {e}) for {caller}; engine fallback"
+            )
             # Don't swallow the traceback in debug envs
             if os.getenv("HYDRA_DEBUG_TOOLS") == "1":
                 print(traceback.format_exc())
@@ -1137,6 +1229,7 @@ class HydraBrain:
             )
         if self._tool_use_enabled:
             from hydra_backtest_tool import BACKTEST_TOOLS
+
             text, tok_in, tok_out, _tool_calls = self._call_llm_with_tools(
                 QUANT_PROMPT + TOOLS_GUIDANCE,
                 user_msg,
@@ -1168,6 +1261,7 @@ class HydraBrain:
         user_msg = self._build_risk_prompt(state, analyst)
         if self._tool_use_enabled:
             from hydra_backtest_tool import BACKTEST_TOOLS
+
             text, tok_in, tok_out, _tool_calls = self._call_llm_with_tools(
                 RISK_MANAGER_PROMPT + TOOLS_GUIDANCE,
                 user_msg,
@@ -1197,8 +1291,12 @@ class HydraBrain:
         """Strategic Advisor (Grok 4.7, xhigh). Only called on contested decisions."""
         user_msg = self._build_strategist_prompt(state, analyst, risk)
         text, tok_in, tok_out = self._call_llm(
-            STRATEGIST_PROMPT, user_msg, 350,
-            client=self.strategist_client, provider="xai", model=self.strategist_model,
+            STRATEGIST_PROMPT,
+            user_msg,
+            350,
+            client=self.strategist_client,
+            provider="xai",
+            model=self.strategist_model,
         )
         return self._parse_json(text), tok_in, tok_out
 
@@ -1213,8 +1311,12 @@ class HydraBrain:
         try:
             user_msg = self._build_portfolio_review_prompt(portfolio_state)
             text, tok_in, tok_out = self._call_llm(
-                PORTFOLIO_STRATEGIST_PROMPT, user_msg, 400,
-                client=self.strategist_client, provider="xai", model=self.strategist_model,
+                PORTFOLIO_STRATEGIST_PROMPT,
+                user_msg,
+                400,
+                client=self.strategist_client,
+                provider="xai",
+                model=self.strategist_model,
             )
             with self._lock:
                 self._daily_portfolio_tokens_in += tok_in
@@ -1250,9 +1352,10 @@ class HydraBrain:
             f"Net USD exposure: ${ps.get('net_exposure_usd', 0):.2f}\n"
             f"Worst pair drawdown: {ps.get('worst_drawdown_pct', 0):.1f}%\n\n"
             f"PER-PAIR BREAKDOWN:\n" + "\n".join(pair_lines) + "\n\n"
-            f"RECENT TRADES (all pairs, chronological):\n"
-            + ("\n".join(trade_lines) if trade_lines else "  No trades yet") + "\n\n"
-            f"Provide your portfolio assessment."
+            "RECENT TRADES (all pairs, chronological):\n"
+            + ("\n".join(trade_lines) if trade_lines else "  No trades yet")
+            + "\n\n"
+            "Provide your portfolio assessment."
         )
 
     # ─── Prompt Builders ───
@@ -1287,7 +1390,11 @@ class HydraBrain:
             st = hb.get("status") or "unknown"
             why = hb.get("why")
             p_up = hb.get("p_up")
-            fail = " flow_gate_fail=true (SOL/ZEC — do not treat as edge)" if hb.get("flow_gate_fail") else ""
+            fail = (
+                " flow_gate_fail=true (SOL/ZEC — do not treat as edge)"
+                if hb.get("flow_gate_fail")
+                else ""
+            )
             if st == "ok" and p_up is not None:
                 lines.append(
                     f"\n  heartbeat: status=ok p_up={p_up} L={hb.get('L')}"
@@ -1331,8 +1438,10 @@ class HydraBrain:
         qi = state.get("quant_indicators")
         if not qi:
             return ""
+
         def fmt(v, sfx=""):
             return "null" if v is None else f"{v}{sfx}"
+
         advisory = HydraBrain._format_heartbeat_s3_advisory(qi)
         if qi.get("derivatives_covered") is False:
             # Portfolio satellite with no Kraken Futures mapping: rendering
@@ -1340,6 +1449,7 @@ class HydraBrain:
             # Quant. Say what's structurally true instead.
             def _f(v):
                 return "null" if v is None else f"{v}"
+
             return (
                 "\nQUANT INDICATORS (signal input only — SPOT-ONLY execution):"
                 "\n  derivatives_covered: false (no Kraken Futures market for "
@@ -1409,8 +1519,10 @@ class HydraBrain:
         net_exp = triangle.get("net_exposure", {})
         if not sibling_pairs:
             return ""
-        parts = [f"  {p}: regime={d['regime']}, signal={d['signal']}({d['confidence']:.2f}), pos={d['position_size']:.4f}"
-                 for p, d in sibling_pairs.items()]
+        parts = [
+            f"  {p}: regime={d['regime']}, signal={d['signal']}({d['confidence']:.2f}), pos={d['position_size']:.4f}"
+            for p, d in sibling_pairs.items()
+        ]
         lines = "\nCROSS-PAIR CONTEXT:\n" + "\n".join(parts)
         lines += f"\n  Net SOL exposure: {net_exp.get('SOL', 0):.4f} | Net BTC exposure: {net_exp.get('BTC', 0):.4f}"
         return lines
@@ -1456,8 +1568,7 @@ class HydraBrain:
         malformed field — this is prompt decoration, never a gate.
         """
         try:
-            floor = float(os.environ.get("HYDRA_TAX_FRICTION_FLOOR_USD",
-                                         TAX_FRICTION_FLOOR_USD))
+            floor = float(os.environ.get("HYDRA_TAX_FRICTION_FLOOR_USD", TAX_FRICTION_FLOOR_USD))
         except (TypeError, ValueError):
             floor = TAX_FRICTION_FLOOR_USD
         if floor <= 0:
@@ -1495,23 +1606,22 @@ class HydraBrain:
         recent = ""
         if pair_history:
             recent = " | ".join(
-                f"{d['action']} {d['signal']} ({d['conviction']:.0%})"
-                for d in pair_history[-5:]
+                f"{d['action']} {d['signal']} ({d['conviction']:.0%})" for d in pair_history[-5:]
             )
 
-        return f"""PAIR: {state.get('asset', '?')} | PRICE: {state.get('price', 0)} | REGIME: {state.get('regime', '?')} | STRATEGY: {state.get('strategy', '?')} | TIMEFRAME: {state.get('candle_interval', '?')}m | CANDLE: {state.get('candle_status', 'unknown')}
-ENGINE SIGNAL: {sig.get('action', '?')} @ {sig.get('confidence', 0):.2f} confidence
-REASON: {sig.get('reason', '')}
+        return f"""PAIR: {state.get("asset", "?")} | PRICE: {state.get("price", 0)} | REGIME: {state.get("regime", "?")} | STRATEGY: {state.get("strategy", "?")} | TIMEFRAME: {state.get("candle_interval", "?")}m | CANDLE: {state.get("candle_status", "unknown")}
+ENGINE SIGNAL: {sig.get("action", "?")} @ {sig.get("confidence", 0):.2f} confidence
+REASON: {sig.get("reason", "")}
 
-INDICATORS: RSI={ind.get('rsi', '?')} | MACD=[line={ind.get('macd_line', '?')}, signal={ind.get('macd_signal', '?')}, hist={ind.get('macd_histogram', '?')}] | BB=[{ind.get('bb_lower', '?')}, {ind.get('bb_middle', '?')}, {ind.get('bb_upper', '?')}] | BB_WIDTH={ind.get('bb_width', 0):.4f}
-TREND: EMA20={trend.get('ema20', '?')} | EMA50={trend.get('ema50', '?')} | ATR={volatility.get('atr', '?')} ({volatility.get('atr_pct', '?')}%)
-VOLUME: current={vol.get('current', '?')} | avg_20={vol.get('avg_20', '?')}
+INDICATORS: RSI={ind.get("rsi", "?")} | MACD=[line={ind.get("macd_line", "?")}, signal={ind.get("macd_signal", "?")}, hist={ind.get("macd_histogram", "?")}] | BB=[{ind.get("bb_lower", "?")}, {ind.get("bb_middle", "?")}, {ind.get("bb_upper", "?")}] | BB_WIDTH={ind.get("bb_width", 0):.4f}
+TREND: EMA20={trend.get("ema20", "?")} | EMA50={trend.get("ema50", "?")} | ATR={volatility.get("atr", "?")} ({volatility.get("atr_pct", "?")}%)
+VOLUME: current={vol.get("current", "?")} | avg_20={vol.get("avg_20", "?")}
 
 RECENT CLOSES: {recent_closes}
 
-POSITION: {pos.get('size', 0):.6f} @ avg {pos.get('avg_entry', 0)} | Unrealized: {pos.get('unrealized_pnl', 0)}
-PORTFOLIO: Balance=${port.get('balance', 0):.2f} | Equity=${port.get('equity', 0):.2f} | P&L={port.get('pnl_pct', 0):.2f}% | Current DD={port.get('current_drawdown_pct', 0):.2f}% | Max DD (record)={port.get('max_drawdown_pct', 0):.2f}%
-RECENT AI DECISIONS: {recent or 'None yet'}{self._format_spread(state)}{self._format_quant_indicators(state)}{self._format_triangle_context(state)}{self._format_portfolio_summary(state)}{self._format_portfolio_guidance(state)}{self._format_tax_friction(state)}"""
+POSITION: {pos.get("size", 0):.6f} @ avg {pos.get("avg_entry", 0)} | Unrealized: {pos.get("unrealized_pnl", 0)}
+PORTFOLIO: Balance=${port.get("balance", 0):.2f} | Equity=${port.get("equity", 0):.2f} | P&L={port.get("pnl_pct", 0):.2f}% | Current DD={port.get("current_drawdown_pct", 0):.2f}% | Max DD (record)={port.get("max_drawdown_pct", 0):.2f}%
+RECENT AI DECISIONS: {recent or "None yet"}{self._format_spread(state)}{self._format_quant_indicators(state)}{self._format_triangle_context(state)}{self._format_portfolio_summary(state)}{self._format_portfolio_guidance(state)}{self._format_tax_friction(state)}"""
 
     def _build_risk_prompt(self, state: Dict, analyst: Dict) -> str:
         sig = state.get("signal", {})
@@ -1530,29 +1640,30 @@ RECENT AI DECISIONS: {recent or 'None yet'}{self._format_spread(state)}{self._fo
             f"p_flat={scenario.get('p_flat', '?')} | "
             f"p_down={scenario.get('p_down', '?')} | "
             f"expected_move_bps_3c={scenario.get('expected_move_bps_3candle', '?')}\n"
-            if scenario else ""
+            if scenario
+            else ""
         )
         quant_size = analyst.get("size_multiplier", "?")
         quant_force_hold = analyst.get("force_hold", False)
         quant_force_reason = analyst.get("force_hold_reason", "")
-        return f"""PAIR: {state.get('asset', '?')} | PRICE: {state.get('price', 0)} | REGIME: {state.get('regime', '?')} | TIMEFRAME: {state.get('candle_interval', '?')}m | CANDLE: {state.get('candle_status', 'unknown')}
-ENGINE SIGNAL: {sig.get('action', '?')} @ {sig.get('confidence', 0):.2f}
-{quant_block}QUANT THESIS: {analyst.get('thesis', 'N/A')}
-QUANT REASONING: {analyst.get('reasoning') or 'N/A'}
-QUANT KEY FACTORS: {', '.join(analyst.get('key_factors') or []) or 'N/A'}
-QUANT CONVICTION: {analyst.get('conviction', 0):.2f}
-QUANT AGREES WITH ENGINE: {analyst.get('signal_agreement', '?')}
+        return f"""PAIR: {state.get("asset", "?")} | PRICE: {state.get("price", 0)} | REGIME: {state.get("regime", "?")} | TIMEFRAME: {state.get("candle_interval", "?")}m | CANDLE: {state.get("candle_status", "unknown")}
+ENGINE SIGNAL: {sig.get("action", "?")} @ {sig.get("confidence", 0):.2f}
+{quant_block}QUANT THESIS: {analyst.get("thesis", "N/A")}
+QUANT REASONING: {analyst.get("reasoning") or "N/A"}
+QUANT KEY FACTORS: {", ".join(analyst.get("key_factors") or []) or "N/A"}
+QUANT CONVICTION: {analyst.get("conviction", 0):.2f}
+QUANT AGREES WITH ENGINE: {analyst.get("signal_agreement", "?")}
 QUANT SIZE_MULTIPLIER (you stack yours on this): {quant_size}
-QUANT FORCE_HOLD: {quant_force_hold}{f' — {quant_force_reason}' if quant_force_hold and quant_force_reason else ''}
-QUANT POSITIONING_BIAS: {analyst.get('positioning_bias', 'unknown')}
-QUANT CONCERN: {analyst.get('concern', 'None')}
+QUANT FORCE_HOLD: {quant_force_hold}{f" — {quant_force_reason}" if quant_force_hold and quant_force_reason else ""}
+QUANT POSITIONING_BIAS: {analyst.get("positioning_bias", "unknown")}
+QUANT CONCERN: {analyst.get("concern", "None")}
 
-KEY RISK INDICATORS: RSI={ind.get('rsi', '?')} | ATR={volatility.get('atr_pct', '?')}% | BB_WIDTH={ind.get('bb_width', '?')}
-VOLUME: current={vol.get('current', '?')} | avg_20={vol.get('avg_20', '?')}
+KEY RISK INDICATORS: RSI={ind.get("rsi", "?")} | ATR={volatility.get("atr_pct", "?")}% | BB_WIDTH={ind.get("bb_width", "?")}
+VOLUME: current={vol.get("current", "?")} | avg_20={vol.get("avg_20", "?")}
 
-POSITION: {pos.get('size', 0):.6f} @ avg {pos.get('avg_entry', 0)} | Unrealized P&L: {pos.get('unrealized_pnl', 0)}
-PORTFOLIO: Balance=${port.get('balance', 0):.2f} | Equity=${port.get('equity', 0):.2f} | Peak=${port.get('peak_equity', 0):.2f} | P&L={port.get('pnl_pct', 0):.2f}% | Current DD={port.get('current_drawdown_pct', 0):.2f}% | Max DD (record)={port.get('max_drawdown_pct', 0):.2f}%
-PERFORMANCE: {perf.get('total_trades', 0)} trades | Win Rate: {perf.get('win_rate_pct', 0):.0f}% | Sharpe: {perf.get('sharpe_estimate', 0):.2f}{self._format_spread(state)}{self._format_rm_features(state)}{self._format_triangle_context(state)}{self._format_portfolio_summary(state)}{self._format_portfolio_guidance(state)}"""
+POSITION: {pos.get("size", 0):.6f} @ avg {pos.get("avg_entry", 0)} | Unrealized P&L: {pos.get("unrealized_pnl", 0)}
+PORTFOLIO: Balance=${port.get("balance", 0):.2f} | Equity=${port.get("equity", 0):.2f} | Peak=${port.get("peak_equity", 0):.2f} | P&L={port.get("pnl_pct", 0):.2f}% | Current DD={port.get("current_drawdown_pct", 0):.2f}% | Max DD (record)={port.get("max_drawdown_pct", 0):.2f}%
+PERFORMANCE: {perf.get("total_trades", 0)} trades | Win Rate: {perf.get("win_rate_pct", 0):.0f}% | Sharpe: {perf.get("sharpe_estimate", 0):.2f}{self._format_spread(state)}{self._format_rm_features(state)}{self._format_triangle_context(state)}{self._format_portfolio_summary(state)}{self._format_portfolio_guidance(state)}"""
 
     def _build_strategist_prompt(self, state: Dict, analyst: Dict, risk: Dict) -> str:
         sig = state.get("signal", {})
@@ -1566,32 +1677,32 @@ PERFORMANCE: {perf.get('total_trades', 0)} trades | Win Rate: {perf.get('win_rat
         recent_closes = self._format_recent_closes(candles)
 
         return f"""CONTESTED DECISION — Your strategic analysis is needed.
-PAIR: {state.get('asset', '?')} | TIMEFRAME: {state.get('candle_interval', '?')}m | CANDLE: {state.get('candle_status', 'unknown')}
+PAIR: {state.get("asset", "?")} | TIMEFRAME: {state.get("candle_interval", "?")}m | CANDLE: {state.get("candle_status", "unknown")}
 
-ENGINE SIGNAL: {sig.get('action', '?')} @ {sig.get('confidence', 0):.2f} confidence
-ENGINE REASON: {sig.get('reason', '')}
+ENGINE SIGNAL: {sig.get("action", "?")} @ {sig.get("confidence", 0):.2f} confidence
+ENGINE REASON: {sig.get("reason", "")}
 
 MARKET ANALYST:
-  Thesis: {analyst.get('thesis', 'N/A')}
-  Conviction: {analyst.get('conviction', 0):.2f}
-  Agrees with engine: {analyst.get('signal_agreement', '?')}
-  Concern: {analyst.get('concern', 'None')}
-  Key factors: {', '.join(analyst.get('key_factors', []))}
+  Thesis: {analyst.get("thesis", "N/A")}
+  Conviction: {analyst.get("conviction", 0):.2f}
+  Agrees with engine: {analyst.get("signal_agreement", "?")}
+  Concern: {analyst.get("concern", "None")}
+  Key factors: {", ".join(analyst.get("key_factors", []))}
 
 RISK MANAGER:
-  Decision: {risk.get('decision', '?')}
-  Final action: {risk.get('final_action', '?')}
-  Size multiplier: {risk.get('size_multiplier', '?')}
-  Reasoning: {risk.get('reasoning', 'N/A')}
-  Risk flags: {', '.join(risk.get('risk_flags', []))}
-  Portfolio health: {risk.get('portfolio_health', '?')}
+  Decision: {risk.get("decision", "?")}
+  Final action: {risk.get("final_action", "?")}
+  Size multiplier: {risk.get("size_multiplier", "?")}
+  Reasoning: {risk.get("reasoning", "N/A")}
+  Risk flags: {", ".join(risk.get("risk_flags", []))}
+  Portfolio health: {risk.get("portfolio_health", "?")}
 
-INDICATORS: RSI={ind.get('rsi', '?')} | MACD=[line={ind.get('macd_line', '?')}, signal={ind.get('macd_signal', '?')}, hist={ind.get('macd_histogram', '?')}] | BB=[{ind.get('bb_lower', '?')}, {ind.get('bb_middle', '?')}, {ind.get('bb_upper', '?')}]
-TREND: EMA20={trend.get('ema20', '?')} | EMA50={trend.get('ema50', '?')} | ATR={volatility.get('atr', '?')} ({volatility.get('atr_pct', '?')}%)
-VOLUME: current={vol.get('current', '?')} | avg_20={vol.get('avg_20', '?')}
+INDICATORS: RSI={ind.get("rsi", "?")} | MACD=[line={ind.get("macd_line", "?")}, signal={ind.get("macd_signal", "?")}, hist={ind.get("macd_histogram", "?")}] | BB=[{ind.get("bb_lower", "?")}, {ind.get("bb_middle", "?")}, {ind.get("bb_upper", "?")}]
+TREND: EMA20={trend.get("ema20", "?")} | EMA50={trend.get("ema50", "?")} | ATR={volatility.get("atr", "?")} ({volatility.get("atr_pct", "?")}%)
+VOLUME: current={vol.get("current", "?")} | avg_20={vol.get("avg_20", "?")}
 RECENT CLOSES: {recent_closes}
-POSITION: {pos.get('size', 0):.6f} @ avg {pos.get('avg_entry', 0)} | Unrealized: {pos.get('unrealized_pnl', 0)}
-PORTFOLIO: Equity=${port.get('equity', 0):.2f} | P&L={port.get('pnl_pct', 0):.2f}% | Current DD={port.get('current_drawdown_pct', 0):.2f}% | Max DD (record)={port.get('max_drawdown_pct', 0):.2f}%{self._format_spread(state)}{self._format_triangle_context(state)}{self._format_portfolio_summary(state)}{self._format_portfolio_guidance(state)}
+POSITION: {pos.get("size", 0):.6f} @ avg {pos.get("avg_entry", 0)} | Unrealized: {pos.get("unrealized_pnl", 0)}
+PORTFOLIO: Equity=${port.get("equity", 0):.2f} | P&L={port.get("pnl_pct", 0):.2f}% | Current DD={port.get("current_drawdown_pct", 0):.2f}% | Max DD (record)={port.get("max_drawdown_pct", 0):.2f}%{self._format_spread(state)}{self._format_triangle_context(state)}{self._format_portfolio_summary(state)}{self._format_portfolio_guidance(state)}
 
 Make the final call. Think carefully, then respond with JSON only."""
 
@@ -1603,13 +1714,15 @@ Make the final call. Think carefully, then respond with JSON only."""
             return None
         cleaned = text.strip()
         # Strip markdown code fences (```json ... ``` or ``` ... ```)
-        fence_match = re.search(r'```(?:json)?\s*\n?(.*?)\n?\s*```', cleaned, re.DOTALL)
+        fence_match = re.search(r"```(?:json)?\s*\n?(.*?)\n?\s*```", cleaned, re.DOTALL)
         if fence_match:
             cleaned = fence_match.group(1).strip()
         try:
             return json.loads(cleaned)
         except Exception as e:
-            import logging; logging.warning(f"Ignored exception: {e}")
+            import logging
+
+            logging.warning(f"Ignored exception: {e}")
         # Extract the OUTERMOST balanced object. A brace-free regex here
         # (r'\{[^{}]*\}') would match the first inner sub-object of nested
         # schemas (e.g. Quant "scenario" / RM "risk_metrics"), silently
@@ -1639,9 +1752,10 @@ Make the final call. Think carefully, then respond with JSON only."""
                     depth -= 1
                     if depth == 0:
                         try:
-                            return json.loads(cleaned[start:i + 1])
+                            return json.loads(cleaned[start : i + 1])
                         except Exception as e:
                             import logging
+
                             logging.warning(f"Ignored exception: {e}")
                         break  # balanced but invalid — try the next '{'
             start = cleaned.find("{", start + 1)
@@ -1663,9 +1777,9 @@ Make the final call. Think carefully, then respond with JSON only."""
         # Split on ". " (period + whitespace) so decimal numbers like
         # "RSI at 30.5" don't truncate mid-number. Falls back to the full
         # string when no sentence boundary is found.
-        match = re.search(r'\.\s', reasoning)
+        match = re.search(r"\.\s", reasoning)
         if match:
-            first_sentence = reasoning[:match.end()].rstrip()
+            first_sentence = reasoning[: match.end()].rstrip()
         elif reasoning:
             first_sentence = reasoning if reasoning.endswith(".") else reasoning + "."
         else:
@@ -1682,7 +1796,9 @@ Make the final call. Think carefully, then respond with JSON only."""
             final_signal=sig.get("action", "HOLD"),
             confidence_adj=sig.get("confidence", 0),
             size_multiplier=1.0,
-            analyst_reasoning=f"Engine-only (AI unavailable: {reason})" if reason else "Engine-only mode",
+            analyst_reasoning=f"Engine-only (AI unavailable: {reason})"
+            if reason
+            else "Engine-only mode",
             risk_reasoning="Passthrough — no AI risk assessment",
             combined_summary=f"ENGINE ONLY: {sig.get('reason', '')}",
             fallback=True,
@@ -1690,16 +1806,18 @@ Make the final call. Think carefully, then respond with JSON only."""
         # v2.14: count + log fallbacks so we can see if brain is silently dark
         with self._lock:
             self.daily_fallbacks += 1
-        self._log_jsonl({
-            "event": "fallback",
-            "pair": state.get("asset", ""),
-            "tick": state.get("tick", 0),
-            "reason": reason,
-            "engine_action": sig.get("action", "HOLD"),
-            "engine_confidence": sig.get("confidence", 0),
-            "api_available": self.api_available,
-            "retry_at_tick": self.retry_at_tick,
-        })
+        self._log_jsonl(
+            {
+                "event": "fallback",
+                "pair": state.get("asset", ""),
+                "tick": state.get("tick", 0),
+                "reason": reason,
+                "engine_action": sig.get("action", "HOLD"),
+                "engine_confidence": sig.get("confidence", 0),
+                "api_available": self.api_available,
+                "retry_at_tick": self.retry_at_tick,
+            }
+        )
         return decision
 
     def _log_jsonl(self, event: Dict[str, Any]) -> None:
@@ -1710,16 +1828,24 @@ Make the final call. Think carefully, then respond with JSON only."""
             with open(self._jsonl_path, "a", encoding="utf-8") as f:
                 f.write(json.dumps(event, default=str) + "\n")
         except Exception as e:
-            import logging; logging.warning(f"Ignored exception: {e}")
+            import logging
+
+            logging.warning(f"Ignored exception: {e}")
 
     def _estimated_cost(self) -> float:
         """Estimate daily API cost from token usage (primary + strategist)."""
-        primary_cost = (self.daily_tokens_in / 1_000_000 * self.INPUT_COST_PER_M +
-                        self.daily_tokens_out / 1_000_000 * self.OUTPUT_COST_PER_M)
-        strategist_cost = (self._daily_strategist_tokens_in / 1_000_000 * COST_XAI[0] +
-                           self._daily_strategist_tokens_out / 1_000_000 * COST_XAI[1])
-        portfolio_cost = (self._daily_portfolio_tokens_in / 1_000_000 * COST_XAI[0] +
-                          self._daily_portfolio_tokens_out / 1_000_000 * COST_XAI[1])
+        primary_cost = (
+            self.daily_tokens_in / 1_000_000 * self.INPUT_COST_PER_M
+            + self.daily_tokens_out / 1_000_000 * self.OUTPUT_COST_PER_M
+        )
+        strategist_cost = (
+            self._daily_strategist_tokens_in / 1_000_000 * COST_XAI[0]
+            + self._daily_strategist_tokens_out / 1_000_000 * COST_XAI[1]
+        )
+        portfolio_cost = (
+            self._daily_portfolio_tokens_in / 1_000_000 * COST_XAI[0]
+            + self._daily_portfolio_tokens_out / 1_000_000 * COST_XAI[1]
+        )
         return primary_cost + strategist_cost + portfolio_cost
 
     def _maybe_reset_daily(self):
@@ -1740,7 +1866,7 @@ Make the final call. Think carefully, then respond with JSON only."""
             self._daily_portfolio_tokens_in = 0
             self._daily_portfolio_tokens_out = 0
             self.daily_reset_date = today
-            self._cost_alert_fired_date = None   # re-arm $10 alert
+            self._cost_alert_fired_date = None  # re-arm $10 alert
 
     def _maybe_fire_cost_alert(self):
         """Emit one-shot disclosure when brain+strategist daily cost crosses
@@ -1756,24 +1882,33 @@ Make the final call. Think carefully, then respond with JSON only."""
         if self._cost_alert_fired_date == today:
             return
         self._cost_alert_fired_date = today
-        msg = (f"[BRAIN] daily cost ${cost:.2f} has crossed the "
-               f"${self.COST_ALERT_USD:.2f}/day disclosure threshold "
-               f"(enforce_budget={self.enforce_budget})")
+        msg = (
+            f"[BRAIN] daily cost ${cost:.2f} has crossed the "
+            f"${self.COST_ALERT_USD:.2f}/day disclosure threshold "
+            f"(enforce_budget={self.enforce_budget})"
+        )
         try:
             print(msg, flush=True)
         except Exception as e:
-            import logging; logging.warning(f"Ignored exception: {e}")
+            import logging
+
+            logging.warning(f"Ignored exception: {e}")
         if self.broadcaster is not None and hasattr(self.broadcaster, "broadcast_message"):
             try:
-                self.broadcaster.broadcast_message("cost_alert", {
-                    "component": "brain",
-                    "daily_cost_usd": round(cost, 4),
-                    "threshold_usd": self.COST_ALERT_USD,
-                    "day_key": today.isoformat() if today else "",
-                    "enforce_budget": self.enforce_budget,
-                })
+                self.broadcaster.broadcast_message(
+                    "cost_alert",
+                    {
+                        "component": "brain",
+                        "daily_cost_usd": round(cost, 4),
+                        "threshold_usd": self.COST_ALERT_USD,
+                        "day_key": today.isoformat() if today else "",
+                        "enforce_budget": self.enforce_budget,
+                    },
+                )
             except Exception as e:
-                import logging; logging.warning(f"Ignored exception: {e}")
+                import logging
+
+                logging.warning(f"Ignored exception: {e}")
 
     def get_stats(self) -> Dict:
         """Return brain statistics for dashboard."""
@@ -1801,11 +1936,19 @@ Make the final call. Think carefully, then respond with JSON only."""
             "cost_today": round(self._estimated_cost(), 4),
             "max_daily_cost": self.max_daily_cost,
             "portfolio_reviews_today": self.daily_portfolio_reviews,
-            "tokens_today": (self.daily_tokens_in + self.daily_tokens_out +
-                            self._daily_strategist_tokens_in + self._daily_strategist_tokens_out +
-                            self._daily_portfolio_tokens_in + self._daily_portfolio_tokens_out),
+            "tokens_today": (
+                self.daily_tokens_in
+                + self.daily_tokens_out
+                + self._daily_strategist_tokens_in
+                + self._daily_strategist_tokens_out
+                + self._daily_portfolio_tokens_in
+                + self._daily_portfolio_tokens_out
+            ),
             "avg_latency_ms": round(
-                self.last_decision.latency_ms if self.last_decision and not self.last_decision.fallback else 0, 0
+                self.last_decision.latency_ms
+                if self.last_decision and not self.last_decision.fallback
+                else 0,
+                0,
             ),
             "model": self.primary_model,
             "strategist_model": self.strategist_model if self.has_strategist else None,

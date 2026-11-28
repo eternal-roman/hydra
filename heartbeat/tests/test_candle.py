@@ -1,7 +1,7 @@
 import pytest
+from helpers import mk_trade
 
 from heartbeat.engine.candle import CandleBuilder, candles_from_trades
-from helpers import mk_trade
 
 
 def test_single_candle_ohlcv_hand_computed():
@@ -56,9 +56,10 @@ def test_streaks_and_bottom_third():
 
 
 def test_flush_and_batch_equivalence():
-    trades = [mk_trade(3600.0 + i * 60, 100.0 + i, 1.0,
-                       "buy" if i % 2 else "sell", tid=i + 1)
-              for i in range(120)]  # spans 2 hours
+    trades = [
+        mk_trade(3600.0 + i * 60, 100.0 + i, 1.0, "buy" if i % 2 else "sell", tid=i + 1)
+        for i in range(120)
+    ]  # spans 2 hours
     batch = candles_from_trades(trades, "1h")
     b = CandleBuilder("1h")
     inc = []

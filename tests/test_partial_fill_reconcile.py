@@ -17,16 +17,16 @@ Two reconciliation paths are tested:
    average-in trades.
 """
 
-import sys
 import os
+import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from hydra_engine import HydraEngine, SIZING_COMPETITION
-
+from hydra_engine import SIZING_COMPETITION, HydraEngine
 
 # ═══════════════════════════════════════════════════════════════
 # Helpers
 # ═══════════════════════════════════════════════════════════════
+
 
 def _make_engine(balance: float = 1000.0, asset: str = "SOL/USDC") -> HydraEngine:
     e = HydraEngine(initial_balance=balance, asset=asset, sizing=SIZING_COMPETITION)
@@ -43,6 +43,7 @@ def _approx(a: float, b: float, tol: float = 1e-6) -> bool:
 # Tests
 # ═══════════════════════════════════════════════════════════════
 
+
 class TestPartialFillReconcile:
     """Fix 3: reconcile_partial_fill corrects optimistic commitments."""
 
@@ -58,7 +59,10 @@ class TestPartialFillReconcile:
         e.position.avg_entry = 100.0
         before = e.snapshot_position()
         e.reconcile_partial_fill(
-            side="BUY", placed_amount=2.0, vol_exec=2.0, limit_price=100.0,
+            side="BUY",
+            placed_amount=2.0,
+            vol_exec=2.0,
+            limit_price=100.0,
             pre_trade_snapshot=snap,
         )
         assert _approx(e.balance, 800.0), f"balance moved: {e.balance}"
@@ -77,7 +81,10 @@ class TestPartialFillReconcile:
         e.position.size = 2.0
         e.position.avg_entry = 100.0
         e.reconcile_partial_fill(
-            side="BUY", placed_amount=2.0, vol_exec=0.0, limit_price=100.0,
+            side="BUY",
+            placed_amount=2.0,
+            vol_exec=0.0,
+            limit_price=100.0,
             pre_trade_snapshot=snap,
         )
         assert _approx(e.balance, 1000.0)
@@ -93,7 +100,10 @@ class TestPartialFillReconcile:
         e.position.size = 2.0
         e.position.avg_entry = 100.0
         e.reconcile_partial_fill(
-            side="BUY", placed_amount=2.0, vol_exec=0.5, limit_price=100.0,
+            side="BUY",
+            placed_amount=2.0,
+            vol_exec=0.5,
+            limit_price=100.0,
             pre_trade_snapshot=snap,
         )
         assert _approx(e.balance, 950.0), f"balance={e.balance}"
@@ -118,7 +128,10 @@ class TestPartialFillReconcile:
         e.position.avg_entry = (90.0 * 1.0 + 100.0 * 2.0) / 3.0
         # vol_exec = 0.5
         e.reconcile_partial_fill(
-            side="BUY", placed_amount=2.0, vol_exec=0.5, limit_price=100.0,
+            side="BUY",
+            placed_amount=2.0,
+            vol_exec=0.5,
+            limit_price=100.0,
             pre_trade_snapshot=snap,
         )
         assert _approx(e.balance, 910.0 - 50.0), f"balance={e.balance}"
@@ -141,7 +154,10 @@ class TestPartialFillReconcile:
         e.position.size = 2.0
         e.position.avg_entry = 100.0
         e.reconcile_partial_fill(
-            side="BUY", placed_amount=2.0, vol_exec=0.5, limit_price=100.0,
+            side="BUY",
+            placed_amount=2.0,
+            vol_exec=0.5,
+            limit_price=100.0,
             pre_trade_snapshot=None,  # fallback path
         )
         assert _approx(e.balance, 800.0 + 1.5 * 100.0), f"balance={e.balance}"
@@ -163,7 +179,10 @@ class TestPartialFillReconcile:
         e.position.avg_entry = 0.0
         before = e.snapshot_position()
         e.reconcile_partial_fill(
-            side="SELL", placed_amount=1.0, vol_exec=1.0, limit_price=100.0,
+            side="SELL",
+            placed_amount=1.0,
+            vol_exec=1.0,
+            limit_price=100.0,
             pre_trade_snapshot=snap,
         )
         after = e.snapshot_position()
@@ -182,7 +201,10 @@ class TestPartialFillReconcile:
         e.position.size = 0.0
         e.position.avg_entry = 0.0
         e.reconcile_partial_fill(
-            side="SELL", placed_amount=1.0, vol_exec=0.0, limit_price=100.0,
+            side="SELL",
+            placed_amount=1.0,
+            vol_exec=0.0,
+            limit_price=100.0,
             pre_trade_snapshot=snap,
         )
         assert _approx(e.balance, 910.0)
@@ -203,7 +225,10 @@ class TestPartialFillReconcile:
         e.position.avg_entry = 0.0
         e.position.realized_pnl = 20.0
         e.reconcile_partial_fill(
-            side="SELL", placed_amount=2.0, vol_exec=0.5, limit_price=100.0,
+            side="SELL",
+            placed_amount=2.0,
+            vol_exec=0.5,
+            limit_price=100.0,
             pre_trade_snapshot=snap,
         )
         # Expected: restored to snap (2 @ 90, balance 820), then SELL of 0.5
@@ -224,7 +249,10 @@ class TestPartialFillReconcile:
         e.position.size = 0.0
         e.position.avg_entry = 0.0
         e.reconcile_partial_fill(
-            side="SELL", placed_amount=2.0, vol_exec=0.5, limit_price=100.0,
+            side="SELL",
+            placed_amount=2.0,
+            vol_exec=0.5,
+            limit_price=100.0,
             pre_trade_snapshot=None,
         )
         assert _approx(e.balance, 1020.0 - 150.0)
@@ -236,7 +264,10 @@ class TestPartialFillReconcile:
         e = _make_engine(balance=1000.0)
         before = e.snapshot_position()
         e.reconcile_partial_fill(
-            side="BUY", placed_amount=0.0, vol_exec=0.0, limit_price=100.0,
+            side="BUY",
+            placed_amount=0.0,
+            vol_exec=0.0,
+            limit_price=100.0,
             pre_trade_snapshot=before,
         )
         after = e.snapshot_position()
@@ -251,7 +282,10 @@ class TestPartialFillReconcile:
         e.position.size = 2.0
         e.position.avg_entry = 100.0
         e.reconcile_partial_fill(
-            side="BUY", placed_amount=2.0, vol_exec=-0.5, limit_price=100.0,
+            side="BUY",
+            placed_amount=2.0,
+            vol_exec=-0.5,
+            limit_price=100.0,
             pre_trade_snapshot=snap,
         )
         assert _approx(e.balance, 1000.0)
@@ -261,6 +295,7 @@ class TestPartialFillReconcile:
 # ═══════════════════════════════════════════════════════════════
 # RUNNER
 # ═══════════════════════════════════════════════════════════════
+
 
 def run_tests():
     passed, failed, errors = 0, 0, []
@@ -282,12 +317,13 @@ def run_tests():
                 failed += 1
                 errors.append((test_name, str(e)))
                 import traceback
+
                 print(f"  FAIL  {test_name} (error): {e}")
                 traceback.print_exc()
 
-    print(f"\n  {'='*60}")
-    print(f"  Partial-Fill Reconcile Tests: {passed}/{passed+failed} passed, {failed} failed")
-    print(f"  {'='*60}")
+    print(f"\n  {'=' * 60}")
+    print(f"  Partial-Fill Reconcile Tests: {passed}/{passed + failed} passed, {failed} failed")
+    print(f"  {'=' * 60}")
 
     if errors:
         print("\n  Failures:")

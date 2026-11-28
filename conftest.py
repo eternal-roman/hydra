@@ -6,6 +6,7 @@ worked, because that form injects CWD into sys.path. About half the test files
 paper over it with their own `sys.path.insert` preamble and half do not, so the
 failure depended on which file pytest happened to import first.
 """
+
 import os
 import sys
 

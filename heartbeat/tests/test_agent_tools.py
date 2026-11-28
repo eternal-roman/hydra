@@ -5,8 +5,6 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-import pytest
-
 from heartbeat.agent_tools import TOOL_SCHEMAS, call_tool
 
 
@@ -183,9 +181,7 @@ def test_public_export_call_tool():
 
 def test_run_dataset_schema_documents_path_or_rows():
     schema = _schema_by_name("heartbeat_run_dataset")
-    props = schema.get("inputSchema", schema.get("parameters", {})).get(
-        "properties", {}
-    )
+    props = schema.get("inputSchema", schema.get("parameters", {})).get("properties", {})
     # Accept either nested inputSchema (MCP) or flat parameters
     if not props and "parameters" in schema:
         props = schema["parameters"].get("properties", {})

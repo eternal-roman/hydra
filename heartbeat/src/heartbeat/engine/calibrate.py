@@ -32,20 +32,22 @@ from .posterior import sigmoid
 @dataclass(frozen=True)
 class EventVector:
     ts: float
-    label: int                     # 1 = reversal, 0 = fake
-    s_at: dict[str, dict[str, float]]   # checkpoint -> {feature: S}
+    label: int  # 1 = reversal, 0 = fake
+    s_at: dict[str, dict[str, float]]  # checkpoint -> {feature: S}
 
 
-def event_vectors(events: Sequence[BounceEvent],
-                  rows: Sequence[dict],
-                  feature_names: Sequence[str],
-                  checkpoints: Sequence[str] = ("bounce+1", "bounce+2",
-                                                "bounce+3")) -> list[EventVector]:
+def event_vectors(
+    events: Sequence[BounceEvent],
+    rows: Sequence[dict],
+    feature_names: Sequence[str],
+    checkpoints: Sequence[str] = ("bounce+1", "bounce+2", "bounce+3"),
+) -> list[EventVector]:
     """Extract per-event S vectors at each checkpoint from posterior rows.
 
     rows[i] must align with the candle index used by the labeler.
     """
     import json
+
     out = []
     for e in events:
         s_at: dict[str, dict[str, float]] = {}
@@ -64,15 +66,16 @@ def event_vectors(events: Sequence[BounceEvent],
                 vec[name] = float(s) if s is not None else 0.0
             s_at[cp] = vec
         if "bounce+3" in s_at:
-            out.append(EventVector(ts=e.low_ts, label=1 if e.label == "reversal" else 0,
-                                   s_at=s_at))
+            out.append(EventVector(ts=e.low_ts, label=1 if e.label == "reversal" else 0, s_at=s_at))
     return out
 
 
 # -- logistic fitting (no intercept, deterministic) ---------------------------
 
-def _fit_logistic(X: list[list[float]], y: list[int], init: list[float],
-                  l2: float, lr: float, iters: int) -> list[float]:
+
+def _fit_logistic(
+    X: list[list[float]], y: list[int], init: list[float], l2: float, lr: float, iters: int
+) -> list[float]:
     n, k = len(X), len(init)
     if n == 0:
         return list(init)
@@ -90,10 +93,14 @@ def _fit_logistic(X: list[list[float]], y: list[int], init: list[float],
     return w
 
 
-def fit_weights(vectors: Sequence[EventVector], feature_names: Sequence[str],
-                checkpoint: str = "bounce+3",
-                l2: float = 1.0, lr: float = 0.05,
-                iters: int = 2000) -> dict[str, float]:
+def fit_weights(
+    vectors: Sequence[EventVector],
+    feature_names: Sequence[str],
+    checkpoint: str = "bounce+3",
+    l2: float = 1.0,
+    lr: float = 0.05,
+    iters: int = 2000,
+) -> dict[str, float]:
     train = [v for v in vectors if checkpoint in v.s_at]
     if not train:
         raise ValueError("no events with the calibration checkpoint")
@@ -114,14 +121,20 @@ def fit_weights(vectors: Sequence[EventVector], feature_names: Sequence[str],
 
 # -- walk-forward ---------------------------------------------------------------
 
+
 def _iso(ts: float) -> str:
     return _dt.datetime.fromtimestamp(ts, _dt.UTC).strftime("%Y-%m-%d")
 
 
-def walk_forward(vectors: Sequence[EventVector], feature_names: Sequence[str],
-                 folds: int = 4, min_train: int = 20,
-                 l2: float = 1.0, lr: float = 0.05,
-                 iters: int = 2000) -> list[dict]:
+def walk_forward(
+    vectors: Sequence[EventVector],
+    feature_names: Sequence[str],
+    folds: int = 4,
+    min_train: int = 20,
+    l2: float = 1.0,
+    lr: float = 0.05,
+    iters: int = 2000,
+) -> list[dict]:
     """Expanding-window walk-forward. Returns one row per usable fold with
     train/test date ranges (train strictly precedes test) and per-checkpoint
     test AUC of the fitted posterior."""
@@ -144,7 +157,8 @@ def walk_forward(vectors: Sequence[EventVector], feature_names: Sequence[str],
             "fold": f,
             "train_range": f"{_iso(train[0].ts)}..{_iso(train[-1].ts)}",
             "test_range": f"{_iso(test[0].ts)}..{_iso(test[-1].ts)}",
-            "train_n": len(train), "test_n": len(test),
+            "train_n": len(train),
+            "test_n": len(test),
             "no_overlap": train[-1].ts < test[0].ts,
         }
         for cp in ("bounce+1", "bounce+2", "bounce+3"):
@@ -152,12 +166,12 @@ def walk_forward(vectors: Sequence[EventVector], feature_names: Sequence[str],
             for v in test:
                 if cp not in v.s_at:
                     continue
-                score = sigmoid(sum(w[name] * v.s_at[cp][name]
-                                    for name in feature_names))
+                score = sigmoid(sum(w[name] * v.s_at[cp][name] for name in feature_names))
                 (pos if v.label == 1 else neg).append(score)
             auc = roc_auc(pos, neg)
             row[f"auc_{cp.replace('bounce+', 'bounce')}"] = (
-                round(auc, 4) if auc is not None else None)
+                round(auc, 4) if auc is not None else None
+            )
         row["weights"] = {k: round(v, 4) for k, v in w.items()}
         results.append(row)
     return results

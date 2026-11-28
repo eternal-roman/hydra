@@ -33,6 +33,7 @@ Design invariants
   in-code defaults and logs a warning; does not crash.
 - Experiment IDs are uuid4 hex — never reused.
 """
+
 from __future__ import annotations
 
 import json
@@ -45,7 +46,7 @@ import threading
 import time
 import traceback
 import uuid
-from dataclasses import dataclass, field, asdict, replace
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Any, Dict, Iterator, List, Optional, Tuple
 
@@ -54,17 +55,16 @@ from hydra_backtest import (
     BacktestMetrics,
     BacktestResult,
     BacktestRunner,
+    _iso_utc_now,
     finalize_stamps,
     make_quick_config,
-    _iso_utc_now,
 )
 from hydra_backtest_metrics import (
-    WalkForwardReport,
     MonteCarloReport,
+    WalkForwardReport,
     monte_carlo_resample,
     walk_forward,
 )
-
 
 DEFAULT_STORE_ROOT = Path(".hydra-experiments")
 PRESETS_FILENAME = "presets.json"
@@ -75,15 +75,28 @@ REVIEW_HISTORY = "review_history.jsonl"
 # Known BacktestConfig fields — used to filter dict on load so unknown stamps
 # (e.g. from a future schema) don't raise KeyError on reconstruction.
 _CONFIG_FIELDS = {
-    "name", "description", "hypothesis",
-    "pairs", "initial_balance_per_pair", "candle_interval",
-    "mode", "param_overrides_json",
+    "name",
+    "description",
+    "hypothesis",
+    "pairs",
+    "initial_balance_per_pair",
+    "candle_interval",
+    "mode",
+    "param_overrides_json",
     "coordinator_enabled",
-    "data_source", "data_source_params_json",
-    "start_time", "end_time",
-    "fill_model", "maker_fee_bps",
-    "real_time_factor", "random_seed", "max_ticks",
-    "git_sha", "param_hash", "hydra_version", "created_at",
+    "data_source",
+    "data_source_params_json",
+    "start_time",
+    "end_time",
+    "fill_model",
+    "maker_fee_bps",
+    "real_time_factor",
+    "random_seed",
+    "max_ticks",
+    "git_sha",
+    "param_hash",
+    "hydra_version",
+    "created_at",
 }
 
 
@@ -101,8 +114,8 @@ PRESET_LIBRARY: Dict[str, Dict[str, Any]] = {
     },
     "ideal": {
         "description": "Best per-pair params learned by the live tuner. "
-                       "Resolved at run-time from hydra_params_*.json.",
-        "overrides": {},   # filled by resolve_preset()
+        "Resolved at run-time from hydra_params_*.json.",
+        "overrides": {},  # filled by resolve_preset()
         "resolve_from_tuner": True,
     },
     "divergent": {
@@ -253,6 +266,7 @@ def resolve_preset(
 # Experiment record
 # ═══════════════════════════════════════════════════════════════
 
+
 @dataclass
 class Experiment:
     """One named hypothesis + its backtest + optional AI review.
@@ -266,8 +280,8 @@ class Experiment:
     created_at: str
     name: str
     hypothesis: str = ""
-    triggered_by: str = "cli"       # "human" | "brain:analyst" | "brain:risk" |
-                                    # "brain:strategist" | "cli" | "reviewer"
+    triggered_by: str = "cli"  # "human" | "brain:analyst" | "brain:risk" |
+    # "brain:strategist" | "cli" | "reviewer"
     parent_id: Optional[str] = None
     base_preset: Optional[str] = None
     overrides: Dict[str, Any] = field(default_factory=dict)
@@ -276,7 +290,7 @@ class Experiment:
     result: Optional[BacktestResult] = None
     review: Optional[Dict[str, Any]] = None
 
-    status: str = "pending"         # pending | running | complete | failed | cancelled
+    status: str = "pending"  # pending | running | complete | failed | cancelled
     tags: List[str] = field(default_factory=list)
 
     # Optional analytics companions — populated by run_experiment when requested
@@ -316,8 +330,12 @@ class Experiment:
             cfg = BacktestConfig(**cfg_dict)
 
         result = _result_from_dict(d["result"]) if d.get("result") else None
-        mc_report = _report_from_dict(MonteCarloReport, d["mc_report"]) if d.get("mc_report") else None
-        wf_report = _report_from_dict(WalkForwardReport, d["wf_report"]) if d.get("wf_report") else None
+        mc_report = (
+            _report_from_dict(MonteCarloReport, d["mc_report"]) if d.get("mc_report") else None
+        )
+        wf_report = (
+            _report_from_dict(WalkForwardReport, d["wf_report"]) if d.get("wf_report") else None
+        )
 
         return cls(
             id=d["id"],
@@ -411,6 +429,7 @@ def _report_from_dict(cls: type, d: Dict[str, Any]) -> Any:
 # Experiment construction
 # ═══════════════════════════════════════════════════════════════
 
+
 def new_experiment_id() -> str:
     return uuid.uuid4().hex
 
@@ -481,6 +500,7 @@ def build_config_from_preset(
 # Execution
 # ═══════════════════════════════════════════════════════════════
 
+
 def run_experiment(
     exp: Experiment,
     store: Optional["ExperimentStore"] = None,
@@ -499,8 +519,9 @@ def run_experiment(
     exp.status = "running"
     if store is not None:
         store.save(exp)
-        store.audit_log({"event": "start", "id": exp.id, "name": exp.name,
-                         "triggered_by": exp.triggered_by})
+        store.audit_log(
+            {"event": "start", "id": exp.id, "name": exp.name, "triggered_by": exp.triggered_by}
+        )
 
     try:
         runner = BacktestRunner(exp.config)
@@ -510,7 +531,8 @@ def run_experiment(
 
         if with_monte_carlo and result.trade_log:
             profits = [
-                float(t.get("profit", 0.0)) for t in result.trade_log
+                float(t.get("profit", 0.0))
+                for t in result.trade_log
                 if t.get("profit") not in (None, 0.0)
             ]
             if profits:
@@ -528,19 +550,25 @@ def run_experiment(
     except Exception as e:
         exp.status = "failed"
         if exp.result is None:
-            exp.result = BacktestResult(config=exp.config, status="failed",
-                                        started_at=_iso_utc_now(),
-                                        completed_at=_iso_utc_now())
-        exp.result.errors.append({
-            "type": type(e).__name__,
-            "message": str(e),
-            "traceback": traceback.format_exc(),
-        })
+            exp.result = BacktestResult(
+                config=exp.config,
+                status="failed",
+                started_at=_iso_utc_now(),
+                completed_at=_iso_utc_now(),
+            )
+        exp.result.errors.append(
+            {
+                "type": type(e).__name__,
+                "message": str(e),
+                "traceback": traceback.format_exc(),
+            }
+        )
 
     if store is not None:
         store.save(exp)
-        store.audit_log({"event": "finish", "id": exp.id, "status": exp.status,
-                         "metrics": _metric_summary(exp)})
+        store.audit_log(
+            {"event": "finish", "id": exp.id, "status": exp.status, "metrics": _metric_summary(exp)}
+        )
 
     return exp
 
@@ -562,6 +590,7 @@ def _metric_summary(exp: Experiment) -> Dict[str, Any]:
 # ═══════════════════════════════════════════════════════════════
 # ExperimentStore
 # ═══════════════════════════════════════════════════════════════
+
 
 class ExperimentStore:
     """Flat-file persistence for Experiment records. Safe for concurrent
@@ -756,6 +785,7 @@ class ExperimentStore:
 # Sweep + compare
 # ═══════════════════════════════════════════════════════════════
 
+
 def sweep_experiment(
     base_config: BacktestConfig,
     param: str,
@@ -829,7 +859,7 @@ class ComparisonRow:
 
 @dataclass
 class ComparisonReport:
-    experiments: List[str]           # experiment IDs in input order
+    experiments: List[str]  # experiment IDs in input order
     rows: List[ComparisonRow]
     winner_per_metric: Dict[str, str]  # metric name → winning experiment_id
     # Bootstrap p-values for diff-of-means on cross-tick equity differences
@@ -851,8 +881,9 @@ def _finite_or_none(v: Any) -> Optional[float]:
 def _compare_metric_winner(rows: List[ComparisonRow], metric: str, higher_better: bool) -> str:
     """Return experiment_id with the best value for `metric`. Non-finite and
     zero-trade rows are eligible only if there are no alternatives."""
-    eligible = [r for r in rows
-                if r.total_trades > 0 and _finite_or_none(getattr(r, metric)) is not None]
+    eligible = [
+        r for r in rows if r.total_trades > 0 and _finite_or_none(getattr(r, metric)) is not None
+    ]
     pool = eligible if eligible else rows
     # Pick the first row that has a comparable value so the seed isn't None.
     best = next((r for r in pool if _finite_or_none(getattr(r, metric)) is not None), pool[0])
@@ -880,40 +911,51 @@ def compare(experiments: List[Experiment]) -> ComparisonReport:
     rows: List[ComparisonRow] = []
     for e in experiments:
         if e.result is None:
-            rows.append(ComparisonRow(
-                experiment_id=e.id, name=e.name,
-                total_trades=0, total_return_pct=0.0,
-                sharpe=0.0, max_drawdown_pct=0.0, profit_factor=0.0,
-            ))
+            rows.append(
+                ComparisonRow(
+                    experiment_id=e.id,
+                    name=e.name,
+                    total_trades=0,
+                    total_return_pct=0.0,
+                    sharpe=0.0,
+                    max_drawdown_pct=0.0,
+                    profit_factor=0.0,
+                )
+            )
             continue
         m = e.result.metrics
+
         # Persisted metrics can round-trip non-finite floats back as None
         # (see _sanitize_json). Normalise every comparable field through
         # _finite_or_none → 0.0 so ComparisonRow stays strictly numeric.
         def _num(v):
             f = _finite_or_none(v)
             return f if f is not None else 0.0
-        rows.append(ComparisonRow(
-            experiment_id=e.id, name=e.name,
-            total_trades=m.total_trades or 0,
-            total_return_pct=_num(m.total_return_pct),
-            sharpe=_num(m.sharpe),
-            max_drawdown_pct=_num(m.max_drawdown_pct),
-            profit_factor=_num(m.profit_factor),
-        ))
+
+        rows.append(
+            ComparisonRow(
+                experiment_id=e.id,
+                name=e.name,
+                total_trades=m.total_trades or 0,
+                total_return_pct=_num(m.total_return_pct),
+                sharpe=_num(m.sharpe),
+                max_drawdown_pct=_num(m.max_drawdown_pct),
+                profit_factor=_num(m.profit_factor),
+            )
+        )
 
     winners = {
         "total_return_pct": _compare_metric_winner(rows, "total_return_pct", higher_better=True),
-        "sharpe":           _compare_metric_winner(rows, "sharpe", higher_better=True),
+        "sharpe": _compare_metric_winner(rows, "sharpe", higher_better=True),
         "max_drawdown_pct": _compare_metric_winner(rows, "max_drawdown_pct", higher_better=False),
-        "profit_factor":    _compare_metric_winner(rows, "profit_factor", higher_better=True),
+        "profit_factor": _compare_metric_winner(rows, "profit_factor", higher_better=True),
     }
 
     # Pairwise bootstrap p-values on per-tick return diffs (Sharpe proxy).
     # Only compute when curves align; otherwise store 1.0 (non-significant).
     ps: Dict[Tuple[str, str], float] = {}
     for i, a in enumerate(experiments):
-        for b in experiments[i + 1:]:
+        for b in experiments[i + 1 :]:
             ps[(a.id, b.id)] = _paired_return_p_value(a, b)
     return ComparisonReport(
         experiments=[e.id for e in experiments],
@@ -923,7 +965,9 @@ def compare(experiments: List[Experiment]) -> ComparisonReport:
     )
 
 
-def _paired_return_p_value(a: Experiment, b: Experiment, n_iter: int = 500, seed: int = 42) -> float:
+def _paired_return_p_value(
+    a: Experiment, b: Experiment, n_iter: int = 500, seed: int = 42
+) -> float:
     """Paired bootstrap on per-tick return differences. 1.0 if curves aren't aligned."""
     if a.result is None or b.result is None:
         return 1.0
@@ -937,6 +981,7 @@ def _paired_return_p_value(a: Experiment, b: Experiment, n_iter: int = 500, seed
     if not diffs:
         return 1.0
     import random as _random
+
     rng = _random.Random(seed)
     n = len(diffs)
     # Bootstrap mean-diff distribution under H0 (center the diffs)
@@ -980,10 +1025,15 @@ def _rets(equity: List[float]) -> List[float]:
         cur = equity[i]
         # Defensive: None / non-numeric / non-finite values become a flat 0
         # tick instead of propagating a TypeError up through the bootstrap.
-        if (prev is None or cur is None
-                or not isinstance(prev, (int, float)) or not isinstance(cur, (int, float))
-                or not math.isfinite(prev) or not math.isfinite(cur)
-                or prev <= 0):
+        if (
+            prev is None
+            or cur is None
+            or not isinstance(prev, (int, float))
+            or not isinstance(cur, (int, float))
+            or not math.isfinite(prev)
+            or not math.isfinite(cur)
+            or prev <= 0
+        ):
             out.append(0.0)
         else:
             out.append((cur - prev) / prev)
@@ -993,6 +1043,7 @@ def _rets(equity: List[float]) -> List[float]:
 # ═══════════════════════════════════════════════════════════════
 # Utilities
 # ═══════════════════════════════════════════════════════════════
+
 
 def _atomic_write_json(path: Path, data: Any) -> None:
     """Write JSON to `path` atomically (temp file + os.replace).
@@ -1012,7 +1063,9 @@ def _atomic_write_json(path: Path, data: Any) -> None:
         try:
             os.unlink(tmp)
         except OSError as e:
-            import logging; logging.warning(f"Ignored exception: {e}")
+            import logging
+
+            logging.warning(f"Ignored exception: {e}")
         raise
 
 
@@ -1045,6 +1098,7 @@ def _parse_iso_utc(s: str) -> Optional[float]:
 
 if __name__ == "__main__":  # pragma: no cover
     import tempfile as _tempfile
+
     tmp = _tempfile.mkdtemp(prefix="hydra-exp-smoke-")
     print(f"[exp smoke] store root: {tmp}")
     store = ExperimentStore(root=Path(tmp))
@@ -1059,18 +1113,24 @@ if __name__ == "__main__":  # pragma: no cover
         overrides=ov,
     )
     run_experiment(exp, store=store, with_monte_carlo=True, mc_iter=50)
-    print(f"[exp smoke] {exp.name} status={exp.status} "
-          f"trades={exp.result.metrics.total_trades} sharpe={exp.result.metrics.sharpe:.3f}")
+    print(
+        f"[exp smoke] {exp.name} status={exp.status} "
+        f"trades={exp.result.metrics.total_trades} sharpe={exp.result.metrics.sharpe:.3f}"
+    )
 
     # Sweep
     print("[exp smoke] sweep confidence…")
     results = sweep_experiment(
-        cfg, param="min_confidence_threshold",
-        values=[0.55, 0.65, 0.75], store=store,
+        cfg,
+        param="min_confidence_threshold",
+        values=[0.55, 0.65, 0.75],
+        store=store,
     )
     for r in results:
-        print(f"  {r.name}: trades={r.result.metrics.total_trades}, "
-              f"sharpe={r.result.metrics.sharpe:.3f}")
+        print(
+            f"  {r.name}: trades={r.result.metrics.total_trades}, "
+            f"sharpe={r.result.metrics.sharpe:.3f}"
+        )
 
     # Compare
     report = compare(results)

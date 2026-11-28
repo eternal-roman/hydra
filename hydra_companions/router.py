@@ -4,7 +4,9 @@ Deterministic. Reads model_routing.json once at construction. Applies
 fallback cascade on provider errors. Logs every decision to
 .hydra-companions/routing.jsonl for auditing.
 """
+
 from __future__ import annotations
+
 import json
 import random
 from dataclasses import dataclass
@@ -16,8 +18,8 @@ from hydra_companions.config import ROUTING_CONFIG
 
 @dataclass(frozen=True)
 class RouteDecision:
-    provider: str          # "anthropic" | "xai"
-    model_id: str          # "claude-opus-5-5" | "grok-4.7" | "grok-4.3" | ...
+    provider: str  # "anthropic" | "xai"
+    model_id: str  # "claude-opus-5-5" | "grok-4.7" | "grok-4.3" | ...
     max_tokens: int
     temperature: float
     intent: str
@@ -30,9 +32,7 @@ class Router:
         try:
             self._cfg = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError) as e:
-            raise RuntimeError(
-                f"Router: failed to load {path}: {type(e).__name__}: {e}"
-            ) from e
+            raise RuntimeError(f"Router: failed to load {path}: {type(e).__name__}: {e}") from e
         self._routing = self._cfg["routing"]
         self._intents = self._cfg["intents"]
         self._fallbacks = self._cfg.get("fallbacks", {})
@@ -42,9 +42,14 @@ class Router:
 
     # ----- public API -----
 
-    def pick(self, companion_id: str, intent: str, *,
-             serious_mode: bool = False,
-             seed: Optional[int] = None) -> RouteDecision:
+    def pick(
+        self,
+        companion_id: str,
+        intent: str,
+        *,
+        serious_mode: bool = False,
+        seed: Optional[int] = None,
+    ) -> RouteDecision:
         routes = self._routing.get(companion_id, {})
         intent_def = self._intents.get(intent) or self._intents["unknown"]
         entry = routes.get(intent) or routes.get("unknown") or routes.get("market_state_query", {})
@@ -68,13 +73,17 @@ class Router:
         max_tokens = int(intent_def.get("default_max_tokens", 300))
         provider, model = _split_model_id(model_id)
         return RouteDecision(
-            provider=provider, model_id=model,
-            max_tokens=max_tokens, temperature=temperature,
-            intent=intent, companion_id=companion_id,
+            provider=provider,
+            model_id=model,
+            max_tokens=max_tokens,
+            temperature=temperature,
+            intent=intent,
+            companion_id=companion_id,
         )
 
-    def fallback(self, decision: RouteDecision,
-                 already_tried: Optional[list] = None) -> Optional[RouteDecision]:
+    def fallback(
+        self, decision: RouteDecision, already_tried: Optional[list] = None
+    ) -> Optional[RouteDecision]:
         """Return the next provider/model to try after a failure.
 
         `already_tried` is a list of "provider:model_id" strings the caller
@@ -91,9 +100,12 @@ class Router:
                 continue
             provider, model = _split_model_id(candidate)
             return RouteDecision(
-                provider=provider, model_id=model,
-                max_tokens=decision.max_tokens, temperature=decision.temperature,
-                intent=decision.intent, companion_id=decision.companion_id,
+                provider=provider,
+                model_id=model,
+                max_tokens=decision.max_tokens,
+                temperature=decision.temperature,
+                intent=decision.intent,
+                companion_id=decision.companion_id,
             )
         return None
 
@@ -105,6 +117,7 @@ class Router:
 
 
 # ----- helpers -----
+
 
 def _split_model_id(full_id: str) -> tuple[str, str]:
     if ":" not in full_id:

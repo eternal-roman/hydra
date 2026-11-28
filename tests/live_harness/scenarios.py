@@ -30,27 +30,33 @@ import tempfile
 import time
 from typing import Callable
 
+from hydra_kraken_cli import WSL_DISTRO, KrakenCLI
 from tests.live_harness.harness import Harness, Scenario, harness_execute
 from tests.live_harness.schemas import (
-    validate_journal_entry, validate_entry, SchemaViolation,
+    SchemaViolation,
+    validate_journal_entry,
 )
 from tests.live_harness.state_comparator import (
-    capture_engine_state, assert_rollback_complete, RollbackDiff,
+    RollbackDiff,
+    assert_rollback_complete,
+    capture_engine_state,
 )
 from tests.live_harness.stubs import (
-    StubRun, build_dispatcher,
-    kraken_ticker, kraken_ticker_error, kraken_ticker_missing_fields,
-    kraken_order_success_scalar, kraken_order_success_list,
-    kraken_order_success_nested, kraken_order_success_missing_txid,
+    StubRun,
+    build_dispatcher,
+    kraken_order_error,
+    kraken_order_json_error,
     kraken_order_success_empty_list,
-    kraken_order_error, kraken_order_timeout, kraken_order_json_error,
-    kraken_paper_success, kraken_paper_error,
-    kraken_validate_success, kraken_validate_error,
+    kraken_order_success_list,
+    kraken_order_success_missing_txid,
+    kraken_order_success_nested,
+    kraken_order_timeout,
+    kraken_paper_error,
+    kraken_paper_success,
+    kraken_ticker,
+    kraken_validate_error,
+    kraken_validate_success,
 )
-
-from hydra_agent import HydraAgent
-from hydra_kraken_cli import KrakenCLI, WSL_DISTRO
-
 
 MOCK = frozenset({"mock"})
 LIVE = frozenset({"validate", "live"})
@@ -63,14 +69,19 @@ ALL_MOCK = frozenset({"mock"})
 # Category H — Happy paths
 # ═════════════════════════════════════════════════════════════════
 
+
 def scenario_H1_paper_buy(h: Harness):
     """Paper BUY SOL/USDC -> journal entry reaches FILLED via synthetic event."""
     agent = h.new_agent(pairs=["SOL/USDC"], paper=True, initial_balance=200.0)
     h.seed_candles(agent, "SOL/USDC", base_price=100.0)
 
-    stub = StubRun(build_dispatcher({
-        "paper_buy": kraken_paper_success(),
-    })).install()
+    stub = StubRun(
+        build_dispatcher(
+            {
+                "paper_buy": kraken_paper_success(),
+            }
+        )
+    ).install()
     try:
         report = harness_execute(agent, "SOL/USDC", "BUY", 0.75, "H1 paper buy")
     finally:
@@ -96,9 +107,13 @@ def scenario_H2_paper_sell_from_position(h: Harness):
     engine.position.size = 0.5
     engine.position.avg_entry = 95.0
 
-    stub = StubRun(build_dispatcher({
-        "paper_sell": kraken_paper_success(),
-    })).install()
+    stub = StubRun(
+        build_dispatcher(
+            {
+                "paper_sell": kraken_paper_success(),
+            }
+        )
+    ).install()
     try:
         report = harness_execute(agent, "SOL/USDC", "SELL", 0.80, "H2 paper sell")
     finally:
@@ -117,11 +132,15 @@ def scenario_H3_live_buy_mocked(h: Harness):
     agent = h.new_agent(pairs=["SOL/USDC"], paper=False, initial_balance=200.0)
     h.seed_candles(agent, "SOL/USDC", base_price=100.0)
 
-    stub = StubRun(build_dispatcher({
-        "ticker": kraken_ticker("SOL/USDC", bid=100.0, ask=100.1),
-        "order_validate": kraken_validate_success(),
-        "order": kraken_order_success_list("TXID_H3_ABC"),
-    })).install()
+    stub = StubRun(
+        build_dispatcher(
+            {
+                "ticker": kraken_ticker("SOL/USDC", bid=100.0, ask=100.1),
+                "order_validate": kraken_validate_success(),
+                "order": kraken_order_success_list("TXID_H3_ABC"),
+            }
+        )
+    ).install()
     try:
         report = harness_execute(agent, "SOL/USDC", "BUY", 0.75, "H3 live buy")
     finally:
@@ -136,8 +155,7 @@ def scenario_H3_live_buy_mocked(h: Harness):
     assert isinstance(entry["order_ref"]["order_userref"], int)
     # The execution stream should have the order registered under its id.
     known = agent.execution_stream._known_orders
-    assert "TXID_H3_ABC" in known, \
-        f"stream missing order_id; known_orders={list(known.keys())}"
+    assert "TXID_H3_ABC" in known, f"stream missing order_id; known_orders={list(known.keys())}"
     tracked = known["TXID_H3_ABC"]
     assert tracked["pair"] == "SOL/USDC"
     assert tracked["side"] == "BUY"
@@ -155,11 +173,15 @@ def scenario_H4_live_sell_mocked_from_position(h: Harness):
     pre_wins = engine.win_count
     pre_losses = engine.loss_count
 
-    stub = StubRun(build_dispatcher({
-        "ticker": kraken_ticker("SOL/USDC", bid=100.0, ask=100.1),
-        "order_validate": kraken_validate_success(),
-        "order": kraken_order_success_list("TXID_H4_XYZ"),
-    })).install()
+    stub = StubRun(
+        build_dispatcher(
+            {
+                "ticker": kraken_ticker("SOL/USDC", bid=100.0, ask=100.1),
+                "order_validate": kraken_validate_success(),
+                "order": kraken_order_success_list("TXID_H4_XYZ"),
+            }
+        )
+    ).install()
     try:
         report = harness_execute(agent, "SOL/USDC", "SELL", 0.80, "H4 live sell close")
     finally:
@@ -184,8 +206,9 @@ def scenario_H5_live_buy_real_kraken(h: Harness):
 
     report = harness_execute(agent, "SOL/USDC", "BUY", 0.60, "L1 live mode")
     try:
-        assert report["outcome"] in ("success", "failed_and_rolled_back"), \
+        assert report["outcome"] in ("success", "failed_and_rolled_back"), (
             f"unexpected outcome: {report['outcome']}"
+        )
         if report["outcome"] == "success":
             entry = report["last_journal_entry"]
             validate_journal_entry(entry)
@@ -206,8 +229,9 @@ def scenario_H6_live_sell_real_kraken(h: Harness):
     assert engine.position.size == 0.0
 
     report = harness_execute(agent, "SOL/USDC", "SELL", 0.70, "H6 live sell no position")
-    assert report["outcome"] == "engine_rejected", \
+    assert report["outcome"] == "engine_rejected", (
         f"expected engine to refuse SELL with no position; got {report['outcome']}"
+    )
     assert report["journal_count_before"] == report["journal_count_after"]
 
 
@@ -215,11 +239,16 @@ def scenario_H6_live_sell_real_kraken(h: Harness):
 # Category F — Failure paths (each verifies rollback completeness)
 # ═════════════════════════════════════════════════════════════════
 
-def _run_with_rollback_check(h: Harness, scenario_code: str,
-                              setup_stub: Callable[[], StubRun],
-                              action: str, confidence: float,
-                              expected_reason_prefix: str,
-                              expected_outcome: str = "failed_and_rolled_back"):
+
+def _run_with_rollback_check(
+    h: Harness,
+    scenario_code: str,
+    setup_stub: Callable[[], StubRun],
+    action: str,
+    confidence: float,
+    expected_reason_prefix: str,
+    expected_outcome: str = "failed_and_rolled_back",
+):
     """Shared helper for F scenarios: wraps setup, execution, and rollback
     assertion. Asserts the journal entry lands at PLACEMENT_FAILED with a
     terminal_reason that starts with expected_reason_prefix.
@@ -238,14 +267,16 @@ def _run_with_rollback_check(h: Harness, scenario_code: str,
     finally:
         stub.restore()
 
-    assert report["outcome"] == expected_outcome, \
+    assert report["outcome"] == expected_outcome, (
         f"{scenario_code}: expected outcome {expected_outcome!r}, got {report['outcome']!r}"
+    )
     entry = report["last_journal_entry"]
     assert entry is not None, f"{scenario_code}: no journal entry written"
     validate_journal_entry(entry, expected_state="PLACEMENT_FAILED")
     reason = entry["lifecycle"]["terminal_reason"]
-    assert isinstance(reason, str) and reason.startswith(expected_reason_prefix), \
+    assert isinstance(reason, str) and reason.startswith(expected_reason_prefix), (
         f"{scenario_code}: expected terminal_reason to start with {expected_reason_prefix!r}, got {reason!r}"
+    )
 
     after = capture_engine_state(engine)
     assert_rollback_complete(before, after, scenario_name=scenario_code)
@@ -267,14 +298,16 @@ def scenario_F1_ticker_error(h: Harness):
     finally:
         stub.restore()
 
-    assert report["outcome"] == "failed_and_rolled_back", \
+    assert report["outcome"] == "failed_and_rolled_back", (
         f"F1: expected outcome 'failed_and_rolled_back', got {report['outcome']!r}"
+    )
     entry = report["last_journal_entry"]
     assert entry is not None, "F1: no journal entry written"
     validate_journal_entry(entry, expected_state="PLACEMENT_FAILED")
     reason = entry["lifecycle"]["terminal_reason"]
-    assert reason == "ticker_stream_unavailable", \
+    assert reason == "ticker_stream_unavailable", (
         f"F1: expected terminal_reason 'ticker_stream_unavailable', got {reason!r}"
+    )
 
     after = capture_engine_state(engine)
     assert_rollback_complete(before, after, scenario_name="F1")
@@ -296,14 +329,16 @@ def scenario_F2_ticker_missing_fields(h: Harness):
     finally:
         stub.restore()
 
-    assert report["outcome"] == "failed_and_rolled_back", \
+    assert report["outcome"] == "failed_and_rolled_back", (
         f"F2: expected outcome 'failed_and_rolled_back', got {report['outcome']!r}"
+    )
     entry = report["last_journal_entry"]
     assert entry is not None, "F2: no journal entry written"
     validate_journal_entry(entry, expected_state="PLACEMENT_FAILED")
     reason = entry["lifecycle"]["terminal_reason"]
-    assert reason == "ticker_stream_unavailable", \
+    assert reason == "ticker_stream_unavailable", (
         f"F2: expected terminal_reason 'ticker_stream_unavailable', got {reason!r}"
+    )
 
     after = capture_engine_state(engine)
     assert_rollback_complete(before, after, scenario_name="F2")
@@ -312,12 +347,20 @@ def scenario_F2_ticker_missing_fields(h: Harness):
 def scenario_F3_validation_post_only_crossed(h: Harness):
     """Validation returns post-only crossing error -> PLACEMENT_FAILED(validation_failed:...)."""
     _run_with_rollback_check(
-        h, "F3",
-        setup_stub=lambda: StubRun(build_dispatcher({
-            "ticker": kraken_ticker("SOL/USDC", bid=100.0, ask=100.1),
-            "order_validate": kraken_validate_error("EOrder:Post-only order rejected (would cross)"),
-        })),
-        action="BUY", confidence=0.75,
+        h,
+        "F3",
+        setup_stub=lambda: StubRun(
+            build_dispatcher(
+                {
+                    "ticker": kraken_ticker("SOL/USDC", bid=100.0, ask=100.1),
+                    "order_validate": kraken_validate_error(
+                        "EOrder:Post-only order rejected (would cross)"
+                    ),
+                }
+            )
+        ),
+        action="BUY",
+        confidence=0.75,
         expected_reason_prefix="validation_failed",
     )
 
@@ -325,28 +368,42 @@ def scenario_F3_validation_post_only_crossed(h: Harness):
 def scenario_F4_validation_insufficient_funds(h: Harness):
     """Validation returns insufficient funds -> PLACEMENT_FAILED(validation_failed:...)."""
     _run_with_rollback_check(
-        h, "F4",
-        setup_stub=lambda: StubRun(build_dispatcher({
-            "ticker": kraken_ticker("SOL/USDC", bid=100.0, ask=100.1),
-            "order_validate": kraken_validate_error("EOrder:Insufficient funds"),
-        })),
-        action="BUY", confidence=0.75,
+        h,
+        "F4",
+        setup_stub=lambda: StubRun(
+            build_dispatcher(
+                {
+                    "ticker": kraken_ticker("SOL/USDC", bid=100.0, ask=100.1),
+                    "order_validate": kraken_validate_error("EOrder:Insufficient funds"),
+                }
+            )
+        ),
+        action="BUY",
+        confidence=0.75,
         expected_reason_prefix="validation_failed",
     )
 
 
 def scenario_F5_execution_fails_after_validation(h: Harness):
     """Validation passes but second order call errors -> PLACEMENT_FAILED(placement_error:...)."""
+
     def make_stub():
-        return StubRun(build_dispatcher({
-            "ticker": kraken_ticker("SOL/USDC", bid=100.0, ask=100.1),
-            "order_validate": kraken_validate_success(),
-            "order": kraken_order_error("EOrder:Market in cancel_only mode"),
-        }))
+        return StubRun(
+            build_dispatcher(
+                {
+                    "ticker": kraken_ticker("SOL/USDC", bid=100.0, ask=100.1),
+                    "order_validate": kraken_validate_success(),
+                    "order": kraken_order_error("EOrder:Market in cancel_only mode"),
+                }
+            )
+        )
 
     _run_with_rollback_check(
-        h, "F5", setup_stub=make_stub,
-        action="BUY", confidence=0.75,
+        h,
+        "F5",
+        setup_stub=make_stub,
+        action="BUY",
+        confidence=0.75,
         expected_reason_prefix="placement_error",
     )
 
@@ -358,11 +415,15 @@ def _ambiguous_placement_scenario(h: Harness, code: str, order_response: dict):
     let the next tick place a duplicate live order."""
     agent = h.new_agent(pairs=["SOL/USDC"], paper=False, initial_balance=200.0)
     h.seed_candles(agent, "SOL/USDC", base_price=100.0)
-    stub = StubRun(build_dispatcher({
-        "ticker": kraken_ticker("SOL/USDC", bid=100.0, ask=100.1),
-        "order_validate": kraken_validate_success(),
-        "order": order_response,
-    })).install()
+    stub = StubRun(
+        build_dispatcher(
+            {
+                "ticker": kraken_ticker("SOL/USDC", bid=100.0, ask=100.1),
+                "order_validate": kraken_validate_success(),
+                "order": order_response,
+            }
+        )
+    ).install()
     try:
         report = harness_execute(agent, "SOL/USDC", "BUY", 0.75, f"{code} ambiguous")
     finally:
@@ -391,9 +452,13 @@ def scenario_F7_paper_failure(h: Harness):
     agent = h.new_agent(pairs=["SOL/USDC"], paper=True, initial_balance=200.0)
     h.seed_candles(agent, "SOL/USDC", base_price=100.0)
 
-    stub = StubRun(build_dispatcher({
-        "paper_buy": kraken_paper_error("Insufficient paper balance"),
-    })).install()
+    stub = StubRun(
+        build_dispatcher(
+            {
+                "paper_buy": kraken_paper_error("Insufficient paper balance"),
+            }
+        )
+    ).install()
     try:
         report = harness_execute(agent, "SOL/USDC", "BUY", 0.75, "F7 paper fail")
     finally:
@@ -411,8 +476,10 @@ def scenario_F7_paper_failure(h: Harness):
 # Category E — Edge cases
 # ═════════════════════════════════════════════════════════════════
 
-def _live_success_scenario(h: Harness, code: str, order_response: dict,
-                            expected_order_id_registered: str | None):
+
+def _live_success_scenario(
+    h: Harness, code: str, order_response: dict, expected_order_id_registered: str | None
+):
     """Generic live-success scenario with a configurable order response shape.
 
     If expected_order_id_registered is None (Kraken accepted the order but
@@ -421,11 +488,15 @@ def _live_success_scenario(h: Harness, code: str, order_response: dict,
     agent = h.new_agent(pairs=["SOL/USDC"], paper=False, initial_balance=200.0)
     h.seed_candles(agent, "SOL/USDC", base_price=100.0)
 
-    stub = StubRun(build_dispatcher({
-        "ticker": kraken_ticker("SOL/USDC", bid=100.0, ask=100.1),
-        "order_validate": kraken_validate_success(),
-        "order": order_response,
-    })).install()
+    stub = StubRun(
+        build_dispatcher(
+            {
+                "ticker": kraken_ticker("SOL/USDC", bid=100.0, ask=100.1),
+                "order_validate": kraken_validate_success(),
+                "order": order_response,
+            }
+        )
+    ).install()
     try:
         report = harness_execute(agent, "SOL/USDC", "BUY", 0.75, f"{code} edge")
     finally:
@@ -441,21 +512,26 @@ def _live_success_scenario(h: Harness, code: str, order_response: dict,
         # stream tracks its userref until the first execution entry names it
         # (a skipped registration froze the pair — exits included — forever).
         userref = (entry.get("order_ref") or {}).get("order_userref")
-        assert entry["order_ref"]["order_id"] is None, \
+        assert entry["order_ref"]["order_id"] is None, (
             f"{code}: txid-less row should carry order_id None, got {entry['order_ref']}"
-        assert entry["lifecycle"].get("accepted_without_txid") is True, \
+        )
+        assert entry["lifecycle"].get("accepted_without_txid") is True, (
             f"{code}: row should be flagged accepted_without_txid"
-        assert list(known.keys()) == [f"userref:{userref}"], \
+        )
+        assert list(known.keys()) == [f"userref:{userref}"], (
             f"{code}: expected one userref placeholder, got {list(known.keys())}"
+        )
     else:
-        assert expected_order_id_registered in known, \
+        assert expected_order_id_registered in known, (
             f"{code}: missing order_id {expected_order_id_registered!r}; have {list(known.keys())}"
+        )
 
 
 def scenario_E1_txid_list_unwrap(h: Harness):
     """Txid returned as list -> unwrapped to scalar, stream registers it."""
     _live_success_scenario(
-        h, "E1",
+        h,
+        "E1",
         order_response=kraken_order_success_list("E1_TXID"),
         expected_order_id_registered="E1_TXID",
     )
@@ -464,7 +540,8 @@ def scenario_E1_txid_list_unwrap(h: Harness):
 def scenario_E2_txid_nested_result(h: Harness):
     """Txid nested under `result` -> extracted via fallback chain."""
     _live_success_scenario(
-        h, "E2",
+        h,
+        "E2",
         order_response=kraken_order_success_nested("E2_TXID"),
         expected_order_id_registered="E2_TXID",
     )
@@ -473,7 +550,8 @@ def scenario_E2_txid_nested_result(h: Harness):
 def scenario_E3_txid_missing(h: Harness):
     """Txid missing entirely -> row unconfirmed, stream tracks the userref."""
     _live_success_scenario(
-        h, "E3",
+        h,
+        "E3",
         order_response=kraken_order_success_missing_txid(),
         expected_order_id_registered=None,
     )
@@ -482,7 +560,8 @@ def scenario_E3_txid_missing(h: Harness):
 def scenario_E4_txid_empty_list(h: Harness):
     """Txid is an empty list -> row unconfirmed, stream tracks the userref."""
     _live_success_scenario(
-        h, "E4",
+        h,
+        "E4",
         order_response=kraken_order_success_empty_list(),
         expected_order_id_registered=None,
     )
@@ -505,11 +584,13 @@ def scenario_E5_halted_engine(h: Harness):
     engine.halt_reason = "Harness test: simulated circuit breaker"
 
     state = engine.tick()
-    assert state["signal"]["action"] == "HOLD", \
+    assert state["signal"]["action"] == "HOLD", (
         f"E5: halted engine tick() must return HOLD; got {state['signal']['action']}"
+    )
     reason = state["signal"]["reason"].lower()
-    assert "halt" in reason or "circuit" in reason or "breaker" in reason, \
+    assert "halt" in reason or "circuit" in reason or "breaker" in reason, (
         f"E5: halted signal should reference halt reason; got {state['signal']['reason']!r}"
+    )
     assert state.get("halted") is True, "E5: state should expose halted=True"
 
 
@@ -522,9 +603,13 @@ def scenario_E6_ordermin_partial_sell_forces_full_close(h: Harness):
     engine.position.size = 0.025
     engine.position.avg_entry = 95.0
 
-    stub = StubRun(build_dispatcher({
-        "paper_sell": kraken_paper_success(),
-    })).install()
+    stub = StubRun(
+        build_dispatcher(
+            {
+                "paper_sell": kraken_paper_success(),
+            }
+        )
+    ).install()
     try:
         report = harness_execute(agent, "SOL/USDC", "SELL", 0.65, "E6 partial sell -> full close")
     finally:
@@ -533,8 +618,9 @@ def scenario_E6_ordermin_partial_sell_forces_full_close(h: Harness):
     assert report["outcome"] == "success"
     entry = report["last_journal_entry"]
     assert entry is not None
-    assert engine.position.size < 0.00001, \
+    assert engine.position.size < 0.00001, (
         f"E6: position not fully closed; size={engine.position.size}"
+    )
 
 
 def scenario_E7_unparseable_kraken_response(h: Harness):
@@ -554,7 +640,8 @@ def scenario_E7_unparseable_kraken_response(h: Harness):
 def scenario_S_meta_validator_rejects_garbage(h: Harness):
     """Meta-check: the validator itself catches obvious malformations."""
     from tests.live_harness.schemas import (
-        validate_journal_entry, SchemaViolation, LIFECYCLE_STATES,
+        LIFECYCLE_STATES,
+        validate_journal_entry,
     )
 
     assert "PLACED" in LIFECYCLE_STATES
@@ -570,43 +657,82 @@ def scenario_S_meta_validator_rejects_garbage(h: Harness):
 
     # Wrong side
     try:
-        validate_journal_entry({
-            "placed_at": "2026-01-01T00:00:00+00:00",
-            "pair": "SOL/USDC",
-            "side": "LONG",
-            "intent": {"amount": 0.02, "limit_price": 100.0, "post_only": True,
-                        "order_type": "limit", "paper": False},
-            "decision": {"strategy": None, "regime": None, "reason": None,
-                          "confidence": None, "params_at_entry": None,
-                          "cross_pair_override": None,
-                          "book_confidence_modifier": None,
-                          "brain_verdict": None, "swap_id": None},
-            "order_ref": {"order_userref": None, "order_id": None},
-            "lifecycle": {"state": "PLACED", "vol_exec": 0, "avg_fill_price": None,
-                           "fee_quote": 0, "final_at": None,
-                           "terminal_reason": None, "exec_ids": []},
-        })
+        validate_journal_entry(
+            {
+                "placed_at": "2026-01-01T00:00:00+00:00",
+                "pair": "SOL/USDC",
+                "side": "LONG",
+                "intent": {
+                    "amount": 0.02,
+                    "limit_price": 100.0,
+                    "post_only": True,
+                    "order_type": "limit",
+                    "paper": False,
+                },
+                "decision": {
+                    "strategy": None,
+                    "regime": None,
+                    "reason": None,
+                    "confidence": None,
+                    "params_at_entry": None,
+                    "cross_pair_override": None,
+                    "book_confidence_modifier": None,
+                    "brain_verdict": None,
+                    "swap_id": None,
+                },
+                "order_ref": {"order_userref": None, "order_id": None},
+                "lifecycle": {
+                    "state": "PLACED",
+                    "vol_exec": 0,
+                    "avg_fill_price": None,
+                    "fee_quote": 0,
+                    "final_at": None,
+                    "terminal_reason": None,
+                    "exec_ids": [],
+                },
+            }
+        )
         raise AssertionError("validator should have rejected side='LONG'")
     except SchemaViolation:
         pass
 
     # FILLED with mismatched vol_exec
     try:
-        validate_journal_entry({
-            "placed_at": "2026-01-01T00:00:00+00:00",
-            "pair": "SOL/USDC", "side": "BUY",
-            "intent": {"amount": 0.02, "limit_price": 100.0, "post_only": True,
-                        "order_type": "limit", "paper": False},
-            "decision": {"strategy": None, "regime": None, "reason": None,
-                          "confidence": None, "params_at_entry": None,
-                          "cross_pair_override": None,
-                          "book_confidence_modifier": None,
-                          "brain_verdict": None, "swap_id": None},
-            "order_ref": {"order_userref": None, "order_id": None},
-            "lifecycle": {"state": "FILLED", "vol_exec": 0.01,  # mismatch
-                           "avg_fill_price": 100.0, "fee_quote": 0,
-                           "final_at": None, "terminal_reason": None, "exec_ids": []},
-        })
+        validate_journal_entry(
+            {
+                "placed_at": "2026-01-01T00:00:00+00:00",
+                "pair": "SOL/USDC",
+                "side": "BUY",
+                "intent": {
+                    "amount": 0.02,
+                    "limit_price": 100.0,
+                    "post_only": True,
+                    "order_type": "limit",
+                    "paper": False,
+                },
+                "decision": {
+                    "strategy": None,
+                    "regime": None,
+                    "reason": None,
+                    "confidence": None,
+                    "params_at_entry": None,
+                    "cross_pair_override": None,
+                    "book_confidence_modifier": None,
+                    "brain_verdict": None,
+                    "swap_id": None,
+                },
+                "order_ref": {"order_userref": None, "order_id": None},
+                "lifecycle": {
+                    "state": "FILLED",
+                    "vol_exec": 0.01,  # mismatch
+                    "avg_fill_price": 100.0,
+                    "fee_quote": 0,
+                    "final_at": None,
+                    "terminal_reason": None,
+                    "exec_ids": [],
+                },
+            }
+        )
         raise AssertionError("validator should have caught FILLED vol_exec mismatch")
     except SchemaViolation:
         pass
@@ -620,8 +746,10 @@ def scenario_S_meta_validator_rejects_garbage(h: Harness):
 def scenario_R_meta_comparator_catches_tampering(h: Harness):
     """Meta-check: the rollback comparator catches tampered state."""
     from tests.live_harness.state_comparator import (
-        capture_engine_state, assert_rollback_complete, RollbackDiff,
+        assert_rollback_complete,
+        capture_engine_state,
     )
+
     agent = h.new_agent(pairs=["SOL/USDC"], paper=True, initial_balance=200.0)
     h.seed_candles(agent, "SOL/USDC", base_price=100.0)
     engine = agent.engines["SOL/USDC"]
@@ -640,6 +768,7 @@ def scenario_R_meta_comparator_catches_tampering(h: Harness):
 # ═════════════════════════════════════════════════════════════════
 # Category H' — Historical regression tests
 # ═════════════════════════════════════════════════════════════════
+
 
 def scenario_Hp1_falsy_zero_competition_start_balance(h: Harness):
     """Commit 4effbea: snapshot competition_start_balance=0.0 must restore
@@ -697,9 +826,13 @@ def scenario_Hp3_total_trades_not_incremented_on_buy(h: Harness):
     engine = agent.engines["SOL/USDC"]
     pre_total = engine.total_trades
 
-    stub = StubRun(build_dispatcher({
-        "paper_buy": kraken_paper_success(),
-    })).install()
+    stub = StubRun(
+        build_dispatcher(
+            {
+                "paper_buy": kraken_paper_success(),
+            }
+        )
+    ).install()
     try:
         report = harness_execute(agent, "SOL/USDC", "BUY", 0.80, "H'3 buy total_trades check")
     finally:
@@ -707,8 +840,9 @@ def scenario_Hp3_total_trades_not_incremented_on_buy(h: Harness):
 
     assert report["outcome"] == "success"
     post_total = engine.total_trades
-    assert post_total == pre_total, \
+    assert post_total == pre_total, (
         f"H'3: BUY incremented total_trades ({pre_total} -> {post_total}) — commit 88797ca regression"
+    )
 
 
 def scenario_Hp4_break_even_counts_as_loss(h: Harness):
@@ -723,9 +857,13 @@ def scenario_Hp4_break_even_counts_as_loss(h: Harness):
     pre_wins = engine.win_count
     pre_losses = engine.loss_count
 
-    stub = StubRun(build_dispatcher({
-        "paper_sell": kraken_paper_success(),
-    })).install()
+    stub = StubRun(
+        build_dispatcher(
+            {
+                "paper_sell": kraken_paper_success(),
+            }
+        )
+    ).install()
     try:
         report = harness_execute(agent, "SOL/USDC", "SELL", 0.85, "H'4 break-even close")
     finally:
@@ -736,10 +874,12 @@ def scenario_Hp4_break_even_counts_as_loss(h: Harness):
     post_losses = engine.loss_count
     delta_wins = post_wins - pre_wins
     delta_losses = post_losses - pre_losses
-    assert delta_wins + delta_losses == 1, \
+    assert delta_wins + delta_losses == 1, (
         f"H'4: expected exactly one of wins/losses to increment; got wins+={delta_wins}, losses+={delta_losses}"
-    assert delta_losses == 1 and delta_wins == 0, \
+    )
+    assert delta_losses == 1 and delta_wins == 0, (
         f"H'4: break-even should count as loss, got wins+={delta_wins}, losses+={delta_losses} — commit 88797ca regression"
+    )
 
 
 def scenario_Hp5_txid_as_list_regression(h: Harness):
@@ -773,12 +913,12 @@ def scenario_Hp7_sol_btc_info_only_no_placement(h: Harness):
     engine.balance = 0.0
 
     count_before = len(agent.order_journal)
-    report = harness_execute(agent, "SOL/BTC", "BUY", 0.85,
-                             "Hp7 phantom-BTC regression — oversold SOL/BTC")
+    report = harness_execute(
+        agent, "SOL/BTC", "BUY", 0.85, "Hp7 phantom-BTC regression — oversold SOL/BTC"
+    )
 
     assert report["outcome"] == "engine_rejected", (
-        f"Hp7: tradable=False engine must reject BUY at engine layer; "
-        f"got {report['outcome']!r}"
+        f"Hp7: tradable=False engine must reject BUY at engine layer; got {report['outcome']!r}"
     )
     assert report["trade"] is None
     assert len(agent.order_journal) == count_before, (
@@ -793,8 +933,8 @@ def scenario_Hp8_tradable_reactivates_on_btc_arrival(h: Harness):
     re-enables the SOL/BTC engine with a clean equity baseline. Also asserts
     the v2.28 default: with the flag OFF, BTC arrival must NOT re-arm the
     bridge."""
-    import os as _os
     import contextlib as _ctx
+    import os as _os
 
     @_ctx.contextmanager
     def _bridge_flag_on():
@@ -817,8 +957,10 @@ def scenario_Hp8_tradable_reactivates_on_btc_arrival(h: Harness):
     # NullBalanceStream-equivalent: we'll fall through to _cached_balance.
     class _NullStream:
         healthy = False
+
         def latest_balances(self):
             return {}
+
     agent.balance_stream = _NullStream()
 
     # BTC arrives.
@@ -861,11 +1003,15 @@ def _place_and_get_context(h: Harness):
     engine = agent.engines["SOL/USDC"]
     pre_snap = engine.snapshot_position()
 
-    stub = StubRun(build_dispatcher({
-        "ticker": kraken_ticker("SOL/USDC", bid=100.0, ask=100.1),
-        "order_validate": kraken_validate_success(),
-        "order": kraken_order_success_list("W_TXID"),
-    })).install()
+    stub = StubRun(
+        build_dispatcher(
+            {
+                "ticker": kraken_ticker("SOL/USDC", bid=100.0, ask=100.1),
+                "order_validate": kraken_validate_success(),
+                "order": kraken_order_success_list("W_TXID"),
+            }
+        )
+    ).install()
     try:
         report = harness_execute(agent, "SOL/USDC", "BUY", 0.70, "W placement")
     finally:
@@ -891,13 +1037,17 @@ def scenario_W1_ws_full_fill(h: Harness):
 
     placed_amount = entry["intent"]["amount"]
     ws = {
-        "exec_type": "trade", "exec_id": "W1-1",
-        "order_id": "W_TXID", "order_status": "filled",
-        "last_qty": placed_amount, "last_price": 100.0,
+        "exec_type": "trade",
+        "exec_id": "W1-1",
+        "order_id": "W_TXID",
+        "order_status": "filled",
+        "last_qty": placed_amount,
+        "last_price": 100.0,
         "cost": placed_amount * 100.0,
         "fees": [{"asset": "USDC", "qty": placed_amount * 100.0 * 0.002}],
         "order_userref": entry["order_ref"]["order_userref"],
-        "side": "buy", "symbol": "SOL/USDC",
+        "side": "buy",
+        "symbol": "SOL/USDC",
         "timestamp": "2026-04-11T20:00:00Z",
     }
     events = _inject_and_drain(agent, ws)
@@ -916,10 +1066,12 @@ def scenario_W2_ws_dms_cancel_rolls_back(h: Harness):
     agent, entry, pre_snap, engine = _place_and_get_context(h)
 
     ws = {
-        "order_id": "W_TXID", "order_status": "canceled",
+        "order_id": "W_TXID",
+        "order_status": "canceled",
         "reason": "CancelAllOrdersAfter Timeout",
         "order_userref": entry["order_ref"]["order_userref"],
-        "side": "buy", "symbol": "SOL/USDC",
+        "side": "buy",
+        "symbol": "SOL/USDC",
         "timestamp": "2026-04-11T20:00:00Z",
     }
     events = _inject_and_drain(agent, ws)
@@ -937,10 +1089,12 @@ def scenario_W3_ws_post_only_reject_rolls_back(h: Harness):
     agent, entry, pre_snap, engine = _place_and_get_context(h)
 
     ws = {
-        "order_id": "W_TXID", "order_status": "rejected",
+        "order_id": "W_TXID",
+        "order_status": "rejected",
         "reason": "Post only order",
         "order_userref": entry["order_ref"]["order_userref"],
-        "side": "buy", "symbol": "SOL/USDC",
+        "side": "buy",
+        "symbol": "SOL/USDC",
         "timestamp": "2026-04-11T20:00:00Z",
     }
     events = _inject_and_drain(agent, ws)
@@ -959,27 +1113,39 @@ def scenario_W4_ws_partial_fill_then_cancel(h: Harness):
     partial = placed_amount * 0.4
 
     # Interim partial — should not emit
-    _inject_and_drain(agent, {
-        "exec_type": "trade", "exec_id": "W4-1",
-        "order_id": "W_TXID", "order_status": "partially_filled",
-        "last_qty": partial, "last_price": 99.90,
-        "cost": partial * 99.90,
-        "fees": [{"asset": "USDC", "qty": 0.01}],
-        "order_userref": entry["order_ref"]["order_userref"],
-        "side": "buy", "symbol": "SOL/USDC",
-        "timestamp": "2026-04-11T20:00:00Z",
-    })
+    _inject_and_drain(
+        agent,
+        {
+            "exec_type": "trade",
+            "exec_id": "W4-1",
+            "order_id": "W_TXID",
+            "order_status": "partially_filled",
+            "last_qty": partial,
+            "last_price": 99.90,
+            "cost": partial * 99.90,
+            "fees": [{"asset": "USDC", "qty": 0.01}],
+            "order_userref": entry["order_ref"]["order_userref"],
+            "side": "buy",
+            "symbol": "SOL/USDC",
+            "timestamp": "2026-04-11T20:00:00Z",
+        },
+    )
     # Intermediate journal entry unchanged (still PLACED)
     assert agent.order_journal[-1]["lifecycle"]["state"] == "PLACED"
 
     # Terminal cancel
-    events = _inject_and_drain(agent, {
-        "order_id": "W_TXID", "order_status": "canceled",
-        "reason": "user_cancel",
-        "order_userref": entry["order_ref"]["order_userref"],
-        "side": "buy", "symbol": "SOL/USDC",
-        "timestamp": "2026-04-11T20:00:10Z",
-    })
+    events = _inject_and_drain(
+        agent,
+        {
+            "order_id": "W_TXID",
+            "order_status": "canceled",
+            "reason": "user_cancel",
+            "order_userref": entry["order_ref"]["order_userref"],
+            "side": "buy",
+            "symbol": "SOL/USDC",
+            "timestamp": "2026-04-11T20:00:10Z",
+        },
+    )
     assert len(events) == 1
     final = agent.order_journal[-1]
     assert final["lifecycle"]["state"] == "PARTIALLY_FILLED"
@@ -990,12 +1156,21 @@ def scenario_W4_ws_partial_fill_then_cancel(h: Harness):
 def scenario_W5_ws_unknown_order_skipped(h: Harness):
     """WS event for an unregistered order_id is silently ignored."""
     agent, _, _, _ = _place_and_get_context(h)
-    events = _inject_and_drain(agent, {
-        "order_id": "O-NOT-REGISTERED", "order_status": "filled",
-        "exec_type": "trade", "last_qty": 0.05, "last_price": 100.0, "cost": 5.0,
-        "order_userref": 0, "side": "buy", "symbol": "SOL/USDC",
-        "timestamp": "2026-04-11T20:00:00Z",
-    })
+    events = _inject_and_drain(
+        agent,
+        {
+            "order_id": "O-NOT-REGISTERED",
+            "order_status": "filled",
+            "exec_type": "trade",
+            "last_qty": 0.05,
+            "last_price": 100.0,
+            "cost": 5.0,
+            "order_userref": 0,
+            "side": "buy",
+            "symbol": "SOL/USDC",
+            "timestamp": "2026-04-11T20:00:00Z",
+        },
+    )
     assert events == []
     # Journal unchanged
     assert agent.order_journal[-1]["lifecycle"]["state"] == "PLACED"
@@ -1005,26 +1180,42 @@ def scenario_W6_ws_duplicate_terminal_not_re_emitted(h: Harness):
     """A second terminal event for the same order_id after finalization is ignored."""
     agent, entry, _, _ = _place_and_get_context(h)
     placed_amount = entry["intent"]["amount"]
-    _inject_and_drain(agent, {
-        "exec_type": "trade", "exec_id": "W6-1",
-        "order_id": "W_TXID", "order_status": "filled",
-        "last_qty": placed_amount, "last_price": 100.0,
-        "cost": placed_amount * 100.0, "fees": [],
-        "order_userref": entry["order_ref"]["order_userref"],
-        "side": "buy", "symbol": "SOL/USDC",
-        "timestamp": "2026-04-11T20:00:00Z",
-    })
+    _inject_and_drain(
+        agent,
+        {
+            "exec_type": "trade",
+            "exec_id": "W6-1",
+            "order_id": "W_TXID",
+            "order_status": "filled",
+            "last_qty": placed_amount,
+            "last_price": 100.0,
+            "cost": placed_amount * 100.0,
+            "fees": [],
+            "order_userref": entry["order_ref"]["order_userref"],
+            "side": "buy",
+            "symbol": "SOL/USDC",
+            "timestamp": "2026-04-11T20:00:00Z",
+        },
+    )
     assert agent.order_journal[-1]["lifecycle"]["state"] == "FILLED"
     # Same order_id again — should be a no-op
-    events = _inject_and_drain(agent, {
-        "exec_type": "trade", "exec_id": "W6-dup",
-        "order_id": "W_TXID", "order_status": "filled",
-        "last_qty": placed_amount, "last_price": 101.0,
-        "cost": placed_amount * 101.0, "fees": [],
-        "order_userref": entry["order_ref"]["order_userref"],
-        "side": "buy", "symbol": "SOL/USDC",
-        "timestamp": "2026-04-11T20:00:01Z",
-    })
+    events = _inject_and_drain(
+        agent,
+        {
+            "exec_type": "trade",
+            "exec_id": "W6-dup",
+            "order_id": "W_TXID",
+            "order_status": "filled",
+            "last_qty": placed_amount,
+            "last_price": 101.0,
+            "cost": placed_amount * 101.0,
+            "fees": [],
+            "order_userref": entry["order_ref"]["order_userref"],
+            "side": "buy",
+            "symbol": "SOL/USDC",
+            "timestamp": "2026-04-11T20:00:01Z",
+        },
+    )
     assert events == []
     assert agent.order_journal[-1]["lifecycle"]["avg_fill_price"] == 100.0
 
@@ -1037,48 +1228,102 @@ def scenario_W7_journal_pnl_uses_vol_exec(h: Harness):
     agent.order_journal = [
         {
             "placed_at": "2026-04-11T10:00:00+00:00",
-            "pair": "SOL/USDC", "side": "BUY",
-            "intent": {"amount": 0.1, "limit_price": 80.0, "post_only": True,
-                        "order_type": "limit", "paper": False},
-            "decision": {"strategy": None, "regime": None, "reason": None,
-                          "confidence": None, "params_at_entry": None,
-                          "cross_pair_override": None, "book_confidence_modifier": None,
-                          "brain_verdict": None, "swap_id": None},
+            "pair": "SOL/USDC",
+            "side": "BUY",
+            "intent": {
+                "amount": 0.1,
+                "limit_price": 80.0,
+                "post_only": True,
+                "order_type": "limit",
+                "paper": False,
+            },
+            "decision": {
+                "strategy": None,
+                "regime": None,
+                "reason": None,
+                "confidence": None,
+                "params_at_entry": None,
+                "cross_pair_override": None,
+                "book_confidence_modifier": None,
+                "brain_verdict": None,
+                "swap_id": None,
+            },
             "order_ref": {"order_userref": 1, "order_id": "OB1"},
-            "lifecycle": {"state": "FILLED", "vol_exec": 0.1,
-                           "avg_fill_price": 80.0, "fee_quote": 0.016,
-                           "final_at": "2026-04-11T10:00:05+00:00",
-                           "terminal_reason": None, "exec_ids": ["EB1"]},
+            "lifecycle": {
+                "state": "FILLED",
+                "vol_exec": 0.1,
+                "avg_fill_price": 80.0,
+                "fee_quote": 0.016,
+                "final_at": "2026-04-11T10:00:05+00:00",
+                "terminal_reason": None,
+                "exec_ids": ["EB1"],
+            },
         },
         {
             "placed_at": "2026-04-11T11:00:00+00:00",
-            "pair": "SOL/USDC", "side": "SELL",
-            "intent": {"amount": 0.1, "limit_price": 85.0, "post_only": True,
-                        "order_type": "limit", "paper": False},
-            "decision": {"strategy": None, "regime": None, "reason": None,
-                          "confidence": None, "params_at_entry": None,
-                          "cross_pair_override": None, "book_confidence_modifier": None,
-                          "brain_verdict": None, "swap_id": None},
+            "pair": "SOL/USDC",
+            "side": "SELL",
+            "intent": {
+                "amount": 0.1,
+                "limit_price": 85.0,
+                "post_only": True,
+                "order_type": "limit",
+                "paper": False,
+            },
+            "decision": {
+                "strategy": None,
+                "regime": None,
+                "reason": None,
+                "confidence": None,
+                "params_at_entry": None,
+                "cross_pair_override": None,
+                "book_confidence_modifier": None,
+                "brain_verdict": None,
+                "swap_id": None,
+            },
             "order_ref": {"order_userref": 2, "order_id": "OS1"},
-            "lifecycle": {"state": "FILLED", "vol_exec": 0.1,
-                           "avg_fill_price": 85.0, "fee_quote": 0.017,
-                           "final_at": "2026-04-11T11:00:05+00:00",
-                           "terminal_reason": None, "exec_ids": ["ES1"]},
+            "lifecycle": {
+                "state": "FILLED",
+                "vol_exec": 0.1,
+                "avg_fill_price": 85.0,
+                "fee_quote": 0.017,
+                "final_at": "2026-04-11T11:00:05+00:00",
+                "terminal_reason": None,
+                "exec_ids": ["ES1"],
+            },
         },
         {
             "placed_at": "2026-04-11T12:00:00+00:00",
-            "pair": "SOL/USDC", "side": "BUY",
-            "intent": {"amount": 0.5, "limit_price": 84.0, "post_only": True,
-                        "order_type": "limit", "paper": False},
-            "decision": {"strategy": None, "regime": None, "reason": None,
-                          "confidence": None, "params_at_entry": None,
-                          "cross_pair_override": None, "book_confidence_modifier": None,
-                          "brain_verdict": None, "swap_id": None},
+            "pair": "SOL/USDC",
+            "side": "BUY",
+            "intent": {
+                "amount": 0.5,
+                "limit_price": 84.0,
+                "post_only": True,
+                "order_type": "limit",
+                "paper": False,
+            },
+            "decision": {
+                "strategy": None,
+                "regime": None,
+                "reason": None,
+                "confidence": None,
+                "params_at_entry": None,
+                "cross_pair_override": None,
+                "book_confidence_modifier": None,
+                "brain_verdict": None,
+                "swap_id": None,
+            },
             "order_ref": {"order_userref": 3, "order_id": "OB2"},
-            "lifecycle": {"state": "CANCELLED_UNFILLED", "vol_exec": 0,
-                           "avg_fill_price": None, "fee_quote": 0,
-                           "final_at": "2026-04-11T12:00:01+00:00",
-                           "terminal_reason": "dms_timeout", "exec_ids": []},
+            "lifecycle": {
+                "state": "CANCELLED_UNFILLED",
+                "vol_exec": 0,
+                "avg_fill_price": None,
+                "fee_quote": 0,
+                "final_at": "2026-04-11T12:00:01+00:00",
+                "terminal_reason": "dms_timeout",
+                "exec_ids": [],
+            },
         },
     ]
     pnl = agent._compute_pair_realized_pnl("SOL/USDC")
@@ -1090,6 +1335,7 @@ def scenario_W7_journal_pnl_uses_vol_exec(h: Harness):
 # ═════════════════════════════════════════════════════════════════
 # Category L — Live-only scenarios (real Kraken)
 # ═════════════════════════════════════════════════════════════════
+
 
 def scenario_L1_live_ticker_SOLUSDC(h: Harness):
     """Real ticker fetch for SOL/USDC — verify response parses and has bid/ask."""
@@ -1113,19 +1359,29 @@ def scenario_L2_live_validate_buy_SOLUSDC(h: Harness):
 def _cancel_order_with_retry(txid: str, max_retries: int = 3) -> bool:
     """Attempt to cancel an order, with retries. Returns True on success."""
     import subprocess
+
     for attempt in range(max_retries):
         time.sleep(2)
         try:
             result = subprocess.run(
-                ["wsl", "-d", WSL_DISTRO, "--", "bash", "-c",
-                 f"source ~/.cargo/env && kraken order cancel {txid} --yes -o json 2>/dev/null"],
-                capture_output=True, text=True, timeout=20,
+                [
+                    "wsl",
+                    "-d",
+                    WSL_DISTRO,
+                    "--",
+                    "bash",
+                    "-c",
+                    f"source ~/.cargo/env && kraken order cancel {txid} --yes -o json 2>/dev/null",
+                ],
+                capture_output=True,
+                text=True,
+                timeout=20,
             )
             if result.returncode == 0 and result.stdout.strip():
                 print(f"  [HARNESS] Cancelled order {txid}")
                 return True
         except Exception as e:
-            print(f"  [HARNESS] Cancel attempt {attempt+1} failed: {e}")
+            print(f"  [HARNESS] Cancel attempt {attempt + 1} failed: {e}")
     print(f"  [HARNESS] WARNING: could not cancel {txid} after {max_retries} attempts")
     return False
 
@@ -1133,12 +1389,22 @@ def _cancel_order_with_retry(txid: str, max_retries: int = 3) -> bool:
 def _cancel_all_safe():
     """Cancel all open orders as a safety net. Called from exception handlers."""
     import subprocess
+
     try:
         time.sleep(2)
         subprocess.run(
-            ["wsl", "-d", WSL_DISTRO, "--", "bash", "-c",
-             "source ~/.cargo/env && kraken order cancel-all --yes -o json 2>/dev/null"],
-            capture_output=True, text=True, timeout=20,
+            [
+                "wsl",
+                "-d",
+                WSL_DISTRO,
+                "--",
+                "bash",
+                "-c",
+                "source ~/.cargo/env && kraken order cancel-all --yes -o json 2>/dev/null",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=20,
         )
         print("  [HARNESS] Safety cancel-all executed")
     except Exception as e:
@@ -1214,6 +1480,7 @@ def scenario_L6_live_validate_below_costmin(h: Harness):
 # Scenario registry
 # ═════════════════════════════════════════════════════════════════
 
+
 def scenario_S3SH1_shadow_no_orders(h: Harness):
     """S3 shadow phase: a gated entryable_b1 signal logs exactly one
     ledger proposal and places ZERO orders (journal untouched)."""
@@ -1228,19 +1495,34 @@ def scenario_S3SH1_shadow_no_orders(h: Harness):
 
     root = _P(__file__).resolve().parents[2]
     spec = importlib.util.spec_from_file_location(
-        "_s3b_fixture_harness", root / "s3bounce" / "tests" / "test_setups.py")
+        "_s3b_fixture_harness", root / "s3bounce" / "tests" / "test_setups.py"
+    )
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
 
     day0, rows = 20000, []
     for i in range(100):
-        rows.append({"ts": float((day0 + i) * 86400), "open": 100.0,
-                     "high": 101.2, "low": 99.8,
-                     "close": 100 + 0.2 * (i % 3), "volume": 100.0})
+        rows.append(
+            {
+                "ts": float((day0 + i) * 86400),
+                "open": 100.0,
+                "high": 101.2,
+                "low": 99.8,
+                "close": 100 + 0.2 * (i % 3),
+                "volume": 100.0,
+            }
+        )
     for j, b in enumerate(mod.down_leg_bars()):
-        rows.append({"ts": float((day0 + 100 + j) * 86400), "open": b.open,
-                     "high": b.high, "low": b.low, "close": b.close,
-                     "volume": 100.0})
+        rows.append(
+            {
+                "ts": float((day0 + 100 + j) * 86400),
+                "open": b.open,
+                "high": b.high,
+                "low": b.low,
+                "close": b.close,
+                "volume": 100.0,
+            }
+        )
     for asset in s3.strategy.universe:
         s3.strategy.seed(asset, rows)
     # walk the fold clock back to the entryable_b1 cut
@@ -1267,8 +1549,7 @@ def scenario_S3SH1_shadow_no_orders(h: Harness):
         finally:
             os.environ.pop("HYDRA_S3_STRATEGY", None)
         assert ev is not None, "expected a shadow proposal"
-        assert len(agent.order_journal) == journal_before, \
-            "shadow phase touched the order journal"
+        assert len(agent.order_journal) == journal_before, "shadow phase touched the order journal"
         assert s3.ledger().open, "no shadow arm positions opened"
         events = (_P(d) / "events.jsonl").read_text().strip().splitlines()
         assert len(events) == 1, f"expected exactly 1 event, got {len(events)}"
@@ -1277,63 +1558,253 @@ def scenario_S3SH1_shadow_no_orders(h: Harness):
 ALL_SCENARIOS: list[Scenario] = [
     # Category H — happy paths
     Scenario("H1", "Paper BUY SOL/USDC -> FILLED", "H", MOCK, scenario_H1_paper_buy),
-    Scenario("H2", "Paper SELL SOL/USDC from preset position -> FILLED", "H", MOCK, scenario_H2_paper_sell_from_position),
-    Scenario("H3", "Live BUY SOL/USDC mocked -> PLACED + stream registration", "H", MOCK, scenario_H3_live_buy_mocked),
-    Scenario("H4", "Live SELL SOL/USDC mocked from preset position -> PLACED", "H", MOCK, scenario_H4_live_sell_mocked_from_position),
-    Scenario("H5", "LIVE BUY SOL/USDC real+cancel", "H", LIVE_ONLY, scenario_H5_live_buy_real_kraken),
-    Scenario("H6", "LIVE SELL without position -> engine rejection", "H", LIVE_ONLY, scenario_H6_live_sell_real_kraken),
-
+    Scenario(
+        "H2",
+        "Paper SELL SOL/USDC from preset position -> FILLED",
+        "H",
+        MOCK,
+        scenario_H2_paper_sell_from_position,
+    ),
+    Scenario(
+        "H3",
+        "Live BUY SOL/USDC mocked -> PLACED + stream registration",
+        "H",
+        MOCK,
+        scenario_H3_live_buy_mocked,
+    ),
+    Scenario(
+        "H4",
+        "Live SELL SOL/USDC mocked from preset position -> PLACED",
+        "H",
+        MOCK,
+        scenario_H4_live_sell_mocked_from_position,
+    ),
+    Scenario(
+        "H5", "LIVE BUY SOL/USDC real+cancel", "H", LIVE_ONLY, scenario_H5_live_buy_real_kraken
+    ),
+    Scenario(
+        "H6",
+        "LIVE SELL without position -> engine rejection",
+        "H",
+        LIVE_ONLY,
+        scenario_H6_live_sell_real_kraken,
+    ),
     # Category F — failure paths
-    Scenario("F1", "Ticker error -> PLACEMENT_FAILED + rollback", "F", MOCK, scenario_F1_ticker_error),
-    Scenario("F2", "Ticker missing bid/ask -> PLACEMENT_FAILED + rollback", "F", MOCK, scenario_F2_ticker_missing_fields),
-    Scenario("F3", "Validation post-only crossing -> PLACEMENT_FAILED + rollback", "F", MOCK, scenario_F3_validation_post_only_crossed),
-    Scenario("F4", "Validation insufficient funds -> PLACEMENT_FAILED + rollback", "F", MOCK, scenario_F4_validation_insufficient_funds),
-    Scenario("F5", "Execution fails after validation -> PLACEMENT_FAILED + rollback", "F", MOCK, scenario_F5_execution_fails_after_validation),
-    Scenario("F6", "Order timeout -> held as unconfirmed", "F", MOCK, scenario_F6_execution_timeout),
-    Scenario("F7", "Paper failure -> PLACEMENT_FAILED (paper)", "F", MOCK, scenario_F7_paper_failure),
-
+    Scenario(
+        "F1", "Ticker error -> PLACEMENT_FAILED + rollback", "F", MOCK, scenario_F1_ticker_error
+    ),
+    Scenario(
+        "F2",
+        "Ticker missing bid/ask -> PLACEMENT_FAILED + rollback",
+        "F",
+        MOCK,
+        scenario_F2_ticker_missing_fields,
+    ),
+    Scenario(
+        "F3",
+        "Validation post-only crossing -> PLACEMENT_FAILED + rollback",
+        "F",
+        MOCK,
+        scenario_F3_validation_post_only_crossed,
+    ),
+    Scenario(
+        "F4",
+        "Validation insufficient funds -> PLACEMENT_FAILED + rollback",
+        "F",
+        MOCK,
+        scenario_F4_validation_insufficient_funds,
+    ),
+    Scenario(
+        "F5",
+        "Execution fails after validation -> PLACEMENT_FAILED + rollback",
+        "F",
+        MOCK,
+        scenario_F5_execution_fails_after_validation,
+    ),
+    Scenario(
+        "F6", "Order timeout -> held as unconfirmed", "F", MOCK, scenario_F6_execution_timeout
+    ),
+    Scenario(
+        "F7", "Paper failure -> PLACEMENT_FAILED (paper)", "F", MOCK, scenario_F7_paper_failure
+    ),
     # Category E — edge cases
     Scenario("E1", "Txid list unwrap", "E", MOCK, scenario_E1_txid_list_unwrap),
     Scenario("E2", "Txid nested in result", "E", MOCK, scenario_E2_txid_nested_result),
     Scenario("E3", "Txid missing -> tracked by userref", "E", MOCK, scenario_E3_txid_missing),
     Scenario("E4", "Txid empty list -> tracked by userref", "E", MOCK, scenario_E4_txid_empty_list),
-    Scenario("E5", "Halted engine produces no journal entries", "E", MOCK, scenario_E5_halted_engine),
-    Scenario("E6", "Ordermin partial sell forces full close", "E", MOCK, scenario_E6_ordermin_partial_sell_forces_full_close),
-    Scenario("E7", "Unparseable CLI response -> held as unconfirmed", "E", MOCK, scenario_E7_unparseable_kraken_response),
-
+    Scenario(
+        "E5", "Halted engine produces no journal entries", "E", MOCK, scenario_E5_halted_engine
+    ),
+    Scenario(
+        "E6",
+        "Ordermin partial sell forces full close",
+        "E",
+        MOCK,
+        scenario_E6_ordermin_partial_sell_forces_full_close,
+    ),
+    Scenario(
+        "E7",
+        "Unparseable CLI response -> held as unconfirmed",
+        "E",
+        MOCK,
+        scenario_E7_unparseable_kraken_response,
+    ),
     # Category S — schema meta
-    Scenario("S0", "Schema validator rejects malformed entries", "S", MOCK, scenario_S_meta_validator_rejects_garbage),
-
+    Scenario(
+        "S0",
+        "Schema validator rejects malformed entries",
+        "S",
+        MOCK,
+        scenario_S_meta_validator_rejects_garbage,
+    ),
     # Category R — rollback meta
-    Scenario("R0", "Rollback comparator catches tampered state", "R", MOCK, scenario_R_meta_comparator_catches_tampering),
-
+    Scenario(
+        "R0",
+        "Rollback comparator catches tampered state",
+        "R",
+        MOCK,
+        scenario_R_meta_comparator_catches_tampering,
+    ),
     # Category H' — historical regression
-    Scenario("Hp1", "4effbea: falsy-zero competition_start_balance", "H_prime", MOCK, scenario_Hp1_falsy_zero_competition_start_balance),
-    Scenario("Hp2", "4effbea: _pre_trade_snapshot stripped from broadcast", "H_prime", MOCK, scenario_Hp2_pre_trade_snapshot_stripped_from_broadcast),
-    Scenario("Hp3", "88797ca: BUY does not increment total_trades", "H_prime", MOCK, scenario_Hp3_total_trades_not_incremented_on_buy),
-    Scenario("Hp4", "88797ca: break-even counts as loss", "H_prime", MOCK, scenario_Hp4_break_even_counts_as_loss),
-    Scenario("Hp5", "9e652d5: txid-as-list regression", "H_prime", MOCK, scenario_Hp5_txid_as_list_regression),
-    Scenario("Hp6", "35a134d: ordermin on sell regression", "H_prime", MOCK, scenario_Hp6_ordermin_sell_regression),
-    Scenario("Hp7", "v2.11.0: SOL/BTC info-only blocks phantom placement", "H_prime", MOCK, scenario_Hp7_sol_btc_info_only_no_placement),
-    Scenario("Hp8", "v2.11.0: tradable re-activates on BTC arrival", "H_prime", MOCK, scenario_Hp8_tradable_reactivates_on_btc_arrival),
-
+    Scenario(
+        "Hp1",
+        "4effbea: falsy-zero competition_start_balance",
+        "H_prime",
+        MOCK,
+        scenario_Hp1_falsy_zero_competition_start_balance,
+    ),
+    Scenario(
+        "Hp2",
+        "4effbea: _pre_trade_snapshot stripped from broadcast",
+        "H_prime",
+        MOCK,
+        scenario_Hp2_pre_trade_snapshot_stripped_from_broadcast,
+    ),
+    Scenario(
+        "Hp3",
+        "88797ca: BUY does not increment total_trades",
+        "H_prime",
+        MOCK,
+        scenario_Hp3_total_trades_not_incremented_on_buy,
+    ),
+    Scenario(
+        "Hp4",
+        "88797ca: break-even counts as loss",
+        "H_prime",
+        MOCK,
+        scenario_Hp4_break_even_counts_as_loss,
+    ),
+    Scenario(
+        "Hp5",
+        "9e652d5: txid-as-list regression",
+        "H_prime",
+        MOCK,
+        scenario_Hp5_txid_as_list_regression,
+    ),
+    Scenario(
+        "Hp6",
+        "35a134d: ordermin on sell regression",
+        "H_prime",
+        MOCK,
+        scenario_Hp6_ordermin_sell_regression,
+    ),
+    Scenario(
+        "Hp7",
+        "v2.11.0: SOL/BTC info-only blocks phantom placement",
+        "H_prime",
+        MOCK,
+        scenario_Hp7_sol_btc_info_only_no_placement,
+    ),
+    Scenario(
+        "Hp8",
+        "v2.11.0: tradable re-activates on BTC arrival",
+        "H_prime",
+        MOCK,
+        scenario_Hp8_tradable_reactivates_on_btc_arrival,
+    ),
     # Category W — WS execution stream lifecycle
     Scenario("W1", "WS full fill -> FILLED", "W", MOCK, scenario_W1_ws_full_fill),
-    Scenario("W2", "WS DMS cancel -> CANCELLED_UNFILLED + engine rollback", "W", MOCK, scenario_W2_ws_dms_cancel_rolls_back),
-    Scenario("W3", "WS post-only reject -> REJECTED + engine rollback", "W", MOCK, scenario_W3_ws_post_only_reject_rolls_back),
-    Scenario("W4", "WS interim partial + terminal cancel -> PARTIALLY_FILLED", "W", MOCK, scenario_W4_ws_partial_fill_then_cancel),
-    Scenario("W5", "WS event for unknown order_id is ignored", "W", MOCK, scenario_W5_ws_unknown_order_skipped),
-    Scenario("W6", "WS duplicate terminal not re-emitted", "W", MOCK, scenario_W6_ws_duplicate_terminal_not_re_emitted),
-    Scenario("W7", "_compute_pair_realized_pnl uses lifecycle.vol_exec", "W", MOCK, scenario_W7_journal_pnl_uses_vol_exec),
-
+    Scenario(
+        "W2",
+        "WS DMS cancel -> CANCELLED_UNFILLED + engine rollback",
+        "W",
+        MOCK,
+        scenario_W2_ws_dms_cancel_rolls_back,
+    ),
+    Scenario(
+        "W3",
+        "WS post-only reject -> REJECTED + engine rollback",
+        "W",
+        MOCK,
+        scenario_W3_ws_post_only_reject_rolls_back,
+    ),
+    Scenario(
+        "W4",
+        "WS interim partial + terminal cancel -> PARTIALLY_FILLED",
+        "W",
+        MOCK,
+        scenario_W4_ws_partial_fill_then_cancel,
+    ),
+    Scenario(
+        "W5",
+        "WS event for unknown order_id is ignored",
+        "W",
+        MOCK,
+        scenario_W5_ws_unknown_order_skipped,
+    ),
+    Scenario(
+        "W6",
+        "WS duplicate terminal not re-emitted",
+        "W",
+        MOCK,
+        scenario_W6_ws_duplicate_terminal_not_re_emitted,
+    ),
+    Scenario(
+        "W7",
+        "_compute_pair_realized_pnl uses lifecycle.vol_exec",
+        "W",
+        MOCK,
+        scenario_W7_journal_pnl_uses_vol_exec,
+    ),
     # Category S3 — shadow strategy surface (mock)
-    Scenario("S3SH1", "S3 shadow: gated proposal, ZERO orders", "H", MOCK,
-             scenario_S3SH1_shadow_no_orders),
+    Scenario(
+        "S3SH1",
+        "S3 shadow: gated proposal, ZERO orders",
+        "H",
+        MOCK,
+        scenario_S3SH1_shadow_no_orders,
+    ),
     # Category L — live only
     Scenario("L1", "Live ticker SOL/USDC", "L", LIVE, scenario_L1_live_ticker_SOLUSDC),
-    Scenario("L2", "Live --validate buy SOL/USDC", "L", LIVE, scenario_L2_live_validate_buy_SOLUSDC),
-    Scenario("L3", "Live post-only buy SOL/USDC + cancel", "L", LIVE_ONLY, scenario_L3_live_buy_cancel_SOLUSDC),
-    Scenario("L4", "Live post-only buy BTC/USDC + cancel", "L", LIVE_ONLY, scenario_L4_live_buy_cancel_BTCUSDC),
-    Scenario("L5", "Live post-only buy SOL/BTC + cancel", "L", LIVE_ONLY, scenario_L5_live_buy_cancel_SOLBTC),
-    Scenario("L6", "Live --validate below costmin", "L", VALIDATE_ONLY, scenario_L6_live_validate_below_costmin),
+    Scenario(
+        "L2", "Live --validate buy SOL/USDC", "L", LIVE, scenario_L2_live_validate_buy_SOLUSDC
+    ),
+    Scenario(
+        "L3",
+        "Live post-only buy SOL/USDC + cancel",
+        "L",
+        LIVE_ONLY,
+        scenario_L3_live_buy_cancel_SOLUSDC,
+    ),
+    Scenario(
+        "L4",
+        "Live post-only buy BTC/USDC + cancel",
+        "L",
+        LIVE_ONLY,
+        scenario_L4_live_buy_cancel_BTCUSDC,
+    ),
+    Scenario(
+        "L5",
+        "Live post-only buy SOL/BTC + cancel",
+        "L",
+        LIVE_ONLY,
+        scenario_L5_live_buy_cancel_SOLBTC,
+    ),
+    Scenario(
+        "L6",
+        "Live --validate below costmin",
+        "L",
+        VALIDATE_ONLY,
+        scenario_L6_live_validate_below_costmin,
+    ),
 ]

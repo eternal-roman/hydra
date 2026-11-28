@@ -1,4 +1,5 @@
 """Tests for HydraAgent's in-memory balance history buffer."""
+
 from collections import deque
 
 from hydra_agent import HydraAgent

@@ -38,18 +38,28 @@ HEARTBEAT_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(HEARTBEAT_ROOT / "src"))
 sys.path.insert(0, str(HEARTBEAT_ROOT / "tools"))
 
-from heartbeat.config import load_config                # noqa: E402
-from heartbeat.engine.posterior import sigmoid          # noqa: E402
+import paper_bounce_sim as sim  # noqa: E402
+from bakeoff_s3_daily_classifier import (  # noqa: E402
+    ASSETS,
+    DB,
+    FEATURES,
+    MIN_TRAIN,
+    YEARS,
+    build_features,
+    fit_logistic,
+    fresh_low_days,
+    shock_flags,
+    standardizer,
+    year_ts,
+    zrow,
+)
+from bounce_geometry_study import candles_from_sqlite  # noqa: E402
+from exit_layer_lab import daily_scores, score_at  # noqa: E402
 
-import paper_bounce_sim as sim                          # noqa: E402
-from bounce_geometry_study import candles_from_sqlite   # noqa: E402
-from exit_layer_lab import daily_scores, score_at       # noqa: E402
-from bakeoff_s3_daily_classifier import (               # noqa: E402
-    DB, ASSETS, FEATURES, YEARS, MIN_TRAIN,
-    shock_flags, fresh_low_days, build_features,
-    fit_logistic, standardizer, zrow, year_ts)
+from heartbeat.config import load_config  # noqa: E402
+from heartbeat.engine.posterior import sigmoid  # noqa: E402
 
-GATE_ASSETS = ["BTC/USD", "ETH/USD"]     # ZEC/USD reported, never gates
+GATE_ASSETS = ["BTC/USD", "ETH/USD"]  # ZEC/USD reported, never gates
 TIME_GRID = [5, 10, 20, 30, 50]
 CANDIDATES = ["X1_close_stop", "X2_flip", "X3_hybrid"]
 ARMS = ["X0_incumbent"] + CANDIDATES + [f"T_{k}" for k in TIME_GRID]
@@ -104,7 +114,7 @@ def simulate_exit(candles, pool, arm, scores, lo_ts, hi_ts) -> list[dict]:
                     exit_px, reason = c.close, "flip"
                 elif k - s["low_idx"] > sim.HORIZON:
                     exit_px, reason = c.close, "time"
-            else:                               # T_K blind time control
+            else:  # T_K blind time control
                 K = int(arm.split("_")[1])
                 if k - e >= K:
                     exit_px, reason = c.close, "time"
@@ -113,9 +123,15 @@ def simulate_exit(candles, pool, arm, scores, lo_ts, hi_ts) -> list[dict]:
                 break
         if exit_px is None:
             k_exit, exit_px, reason = len(candles) - 1, candles[-1].close, "eod"
-        trades.append({"entry_ts": ts, "ret": exit_px / entry - 1.0 - 2 * sim.FEE,
-                       "reason": reason, "hold": k_exit - e,
-                       "year": _dt.datetime.fromtimestamp(ts, _dt.UTC).year})
+        trades.append(
+            {
+                "entry_ts": ts,
+                "ret": exit_px / entry - 1.0 - 2 * sim.FEE,
+                "reason": reason,
+                "hold": k_exit - e,
+                "year": _dt.datetime.fromtimestamp(ts, _dt.UTC).year,
+            }
+        )
         in_pos = k_exit
     return trades
 
@@ -144,8 +160,7 @@ def run_asset(pair: str, cfg, low_days_by_pair, candles_by_pair) -> dict:
     folds_meta = []
     for y in YEARS:
         cut = year_ts(y)
-        train = [s for s in labeled
-                 if s["resolve_ts"] is not None and s["resolve_ts"] < cut]
+        train = [s for s in labeled if s["resolve_ts"] is not None and s["resolve_ts"] < cut]
         ys = [1 if s["label"] == "reversal" else 0 for s in train]
         if len(train) < MIN_TRAIN[pair] or len(set(ys)) < 2:
             continue
@@ -154,21 +169,23 @@ def run_asset(pair: str, cfg, low_days_by_pair, candles_by_pair) -> dict:
         b0, w = fit_logistic(X, ys)
 
         def prob(s):
-            return sigmoid(b0 + sum(wj * xj for wj, xj in
-                                    zip(w, zrow([s["x"][f] for f in FEATURES],
-                                                mu, sd))))
+            return sigmoid(
+                b0 + sum(wj * xj for wj, xj in zip(w, zrow([s["x"][f] for f in FEATURES], mu, sd)))
+            )
 
         thr_hi = sim.pct(sorted(prob(s) for s in train), 0.75)
         gated = [s for s in setups if prob(s) >= thr_hi]
         lo, hi = cut, year_ts(y + 1) - 1
         for arm in ARMS:
             trades[arm] += simulate_exit(candles, gated, arm, scores, lo, hi)
-        folds_meta.append({"year": y, "train_n": len(train),
-                           "thr_p75": round(thr_hi, 4)})
+        folds_meta.append({"year": y, "train_n": len(train), "thr_p75": round(thr_hi, 4)})
 
-    res = {"n_setups": len(setups), "n_labeled": len(labeled),
-           "folds_run": folds_meta,
-           "arms": {arm: ext_stats(tr) for arm, tr in trades.items()}}
+    res = {
+        "n_setups": len(setups),
+        "n_labeled": len(labeled),
+        "folds_run": folds_meta,
+        "arms": {arm: ext_stats(tr) for arm, tr in trades.items()},
+    }
     res["_trades"] = trades
     return res
 
@@ -185,25 +202,28 @@ def main() -> int:
     candles_by_pair = {p: candles_from_sqlite(DB, p, 24) for p in ASSETS}
     low_days_by_pair = {p: fresh_low_days(c) for p, c in candles_by_pair.items()}
 
-    report = {"generated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-              "registration": "heartbeat/evidence/bakeoffs/"
-                              "s3_exit_policy_REGISTRATION.md",
-              "fee_per_side": sim.FEE, "assets": {}, "verdict": {},
-              "caveats": [
-                  "Registration was NOT blind: pooled exploratory numbers for "
-                  "X1/X2 analogues were seen before criteria were frozen "
-                  "(disclosed in the registration; the deciding measurements "
-                  "— fold consistency, T_K controls, tail bounds, X3 — were "
-                  "unseen).",
-                  "Same-bar close fills on all close-decided exits, uniform "
-                  "across arms including the incumbent's stop fill.",
-                  "Yearly fold pools simulate independently; late-year "
-                  "entries hold past Jan 1 (existing convention).",
-                  "ZEC/USD reported only; its 2026 fold spans the known 1h "
-                  "gap 2026-01-01..2026-04-20.",
-                  "POWER: gated pools carry ~19-30 trades/asset over the "
-                  "full archive; the shadow window remains the final "
-                  "authority on any adopted exit."]}
+    report = {
+        "generated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "registration": "heartbeat/evidence/bakeoffs/s3_exit_policy_REGISTRATION.md",
+        "fee_per_side": sim.FEE,
+        "assets": {},
+        "verdict": {},
+        "caveats": [
+            "Registration was NOT blind: pooled exploratory numbers for "
+            "X1/X2 analogues were seen before criteria were frozen "
+            "(disclosed in the registration; the deciding measurements "
+            "— fold consistency, T_K controls, tail bounds, X3 — were "
+            "unseen).",
+            "Same-bar close fills on all close-decided exits, uniform "
+            "across arms including the incumbent's stop fill.",
+            "Yearly fold pools simulate independently; late-year "
+            "entries hold past Jan 1 (existing convention).",
+            "ZEC/USD reported only; its 2026 fold spans the known 1h gap 2026-01-01..2026-04-20.",
+            "POWER: gated pools carry ~19-30 trades/asset over the "
+            "full archive; the shadow window remains the final "
+            "authority on any adopted exit.",
+        ],
+    }
 
     all_trades = {}
     for pair in ASSETS:
@@ -215,8 +235,7 @@ def main() -> int:
             print(f"  {arm:>14}: {r['arms'][arm]}")
 
     # ---- pooled BTC+ETH arm stats -----------------------------------------
-    pooled = {arm: ext_stats(sum((all_trades[p][arm] for p in GATE_ASSETS), []))
-              for arm in ARMS}
+    pooled = {arm: ext_stats(sum((all_trades[p][arm] for p in GATE_ASSETS), [])) for arm in ARMS}
     report["pooled_btc_eth"] = pooled
 
     # ---- registered criteria ----------------------------------------------
@@ -231,10 +250,11 @@ def main() -> int:
     for arm in CANDIDATES:
         v = {"pooled_avg_pct": pooled_avg(arm)}
         # C1 expectancy
-        v["C1_expectancy"] = {"value": v["pooled_avg_pct"],
-                              "threshold": f">= X0 ({x0_avg}) + 0.5",
-                              "pass": v["pooled_avg_pct"] is not None
-                              and v["pooled_avg_pct"] >= x0_avg + 0.5}
+        v["C1_expectancy"] = {
+            "value": v["pooled_avg_pct"],
+            "threshold": f">= X0 ({x0_avg}) + 0.5",
+            "pass": v["pooled_avg_pct"] is not None and v["pooled_avg_pct"] >= x0_avg + 0.5,
+        }
         # C2 fold consistency over (asset, year) folds with >=1 trade either arm
         wins = tot = 0
         fold_detail = {}
@@ -247,23 +267,31 @@ def main() -> int:
                 wins += win
                 fold_detail[f"{p.split('/')[0]}_{y}"] = {
                     "arm": round(ft_arm.get(y, 0.0) * 100, 2),
-                    "x0": round(ft_x0.get(y, 0.0) * 100, 2), "win": win}
-        v["C2_fold_consistency"] = {"wins": wins, "folds": tot,
-                                    "share": round(wins / tot, 3) if tot else None,
-                                    "threshold": ">= 0.60",
-                                    "detail": fold_detail,
-                                    "pass": tot > 0 and wins / tot >= 0.60}
+                    "x0": round(ft_x0.get(y, 0.0) * 100, 2),
+                    "win": win,
+                }
+        v["C2_fold_consistency"] = {
+            "wins": wins,
+            "folds": tot,
+            "share": round(wins / tot, 3) if tot else None,
+            "threshold": ">= 0.60",
+            "detail": fold_detail,
+            "pass": tot > 0 and wins / tot >= 0.60,
+        }
         # C3 information-over-exposure (X2/X3 only)
         if arm in ("X2_flip", "X3_hybrid"):
             med = pooled[arm].get("median_hold")
             kstar = min(TIME_GRID, key=lambda k: (abs(k - med), k))
             ctrl_avg = pooled_avg(f"T_{kstar}")
             v["C3_info_over_exposure"] = {
-                "median_hold": med, "k_star": kstar,
+                "median_hold": med,
+                "k_star": kstar,
                 "control_avg_pct": ctrl_avg,
                 "threshold": f">= T_{kstar} ({ctrl_avg}) + 0.5",
-                "pass": v["pooled_avg_pct"] is not None and ctrl_avg is not None
-                and v["pooled_avg_pct"] >= ctrl_avg + 0.5}
+                "pass": v["pooled_avg_pct"] is not None
+                and ctrl_avg is not None
+                and v["pooled_avg_pct"] >= ctrl_avg + 0.5,
+            }
         # C4 tail bound
         v["C4_tail"] = {
             "worst_pct": pooled[arm].get("worst_trade_pct"),
@@ -271,11 +299,12 @@ def main() -> int:
             "share_le_m15": pooled[arm].get("share_le_m15"),
             "x0_share_le_m15": x0.get("share_le_m15"),
             "threshold": "worst >= X0_worst - 10pp AND share<=-15% <= X0 + 0.10",
-            "pass": (pooled[arm].get("worst_trade_pct") is not None
-                     and pooled[arm]["worst_trade_pct"]
-                     >= x0["worst_trade_pct"] - 10.0
-                     and pooled[arm]["share_le_m15"]
-                     <= x0["share_le_m15"] + 0.10)}
+            "pass": (
+                pooled[arm].get("worst_trade_pct") is not None
+                and pooled[arm]["worst_trade_pct"] >= x0["worst_trade_pct"] - 10.0
+                and pooled[arm]["share_le_m15"] <= x0["share_le_m15"] + 0.10
+            ),
+        }
         needed = ["C1_expectancy", "C2_fold_consistency", "C4_tail"]
         if arm in ("X2_flip", "X3_hybrid"):
             needed.append("C3_info_over_exposure")

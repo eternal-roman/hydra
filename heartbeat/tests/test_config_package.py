@@ -27,6 +27,15 @@ def test_default_config_path_prefers_package_resources():
 
 def test_load_config_returns_expected_keys():
     cfg = load_config()
-    for key in ("pair", "timeframe", "decay", "heartbeat", "features",
-                "scaling", "store", "feed", "api"):
+    for key in (
+        "pair",
+        "timeframe",
+        "decay",
+        "heartbeat",
+        "features",
+        "scaling",
+        "store",
+        "feed",
+        "api",
+    ):
         assert key in cfg

@@ -1,6 +1,7 @@
 """Read-only tool tests \u2014 contract + graceful degradation."""
-import sys
+
 import pathlib
+import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))

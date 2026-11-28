@@ -39,7 +39,6 @@ Usage (from heartbeat/):
 
 from __future__ import annotations
 
-import datetime as _dt
 import json
 import math
 import random
@@ -52,15 +51,25 @@ HEARTBEAT_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(HEARTBEAT_ROOT / "src"))
 sys.path.insert(0, str(HEARTBEAT_ROOT / "tools"))
 
-from heartbeat.config import load_config                # noqa: E402
-from heartbeat.engine.posterior import sigmoid          # noqa: E402
+import paper_bounce_sim as sim  # noqa: E402
+from bakeoff_s3_daily_classifier import (  # noqa: E402
+    ASSETS,
+    DB,
+    FEATURES,
+    MIN_TRAIN,
+    YEARS,
+    build_features,
+    fit_logistic,
+    fresh_low_days,
+    shock_flags,
+    standardizer,
+    year_ts,
+    zrow,
+)
+from bounce_geometry_study import candles_from_sqlite  # noqa: E402
 
-import paper_bounce_sim as sim                          # noqa: E402
-from bounce_geometry_study import candles_from_sqlite   # noqa: E402
-from bakeoff_s3_daily_classifier import (               # noqa: E402
-    DB, ASSETS, FEATURES, YEARS, MIN_TRAIN,
-    shock_flags, fresh_low_days, build_features,
-    fit_logistic, standardizer, zrow, year_ts)
+from heartbeat.config import load_config  # noqa: E402
+from heartbeat.engine.posterior import sigmoid  # noqa: E402
 
 K_MAX = 60
 K_GRID = [3, 5, 7, 10, 15, 20, 25, 30, 40, 50, 60]
@@ -80,14 +89,12 @@ def wilson95(x: int, n: int) -> tuple[float, float]:
     return (round(center - half, 4), round(center + half, 4))
 
 
-def boot_mean_lb(rets: list[float], rng: random.Random,
-                 q: float = 0.025) -> float | None:
+def boot_mean_lb(rets: list[float], rng: random.Random, q: float = 0.025) -> float | None:
     """Bootstrap q-quantile of the mean (percentile method)."""
     if not rets:
         return None
     n = len(rets)
-    means = sorted(sum(rng.choice(rets) for _ in range(n)) / n
-                   for _ in range(BOOT_N))
+    means = sorted(sum(rng.choice(rets) for _ in range(n)) / n for _ in range(BOOT_N))
     return means[int(q * BOOT_N)]
 
 
@@ -102,8 +109,7 @@ def gated_entries(pair: str, cfg, low_days_by_pair, candles_by_pair):
     out = []
     for y in YEARS:
         cut = year_ts(y)
-        train = [s for s in labeled
-                 if s["resolve_ts"] is not None and s["resolve_ts"] < cut]
+        train = [s for s in labeled if s["resolve_ts"] is not None and s["resolve_ts"] < cut]
         ys = [1 if s["label"] == "reversal" else 0 for s in train]
         if len(train) < MIN_TRAIN[pair] or len(set(ys)) < 2:
             continue
@@ -112,9 +118,9 @@ def gated_entries(pair: str, cfg, low_days_by_pair, candles_by_pair):
         b0, w = fit_logistic(X, ys)
 
         def prob(s):
-            return sigmoid(b0 + sum(wj * xj for wj, xj in
-                                    zip(w, zrow([s["x"][f] for f in FEATURES],
-                                                mu, sd))))
+            return sigmoid(
+                b0 + sum(wj * xj for wj, xj in zip(w, zrow([s["x"][f] for f in FEATURES], mu, sd)))
+            )
 
         thr_hi = sim.pct(sorted(prob(s) for s in train), 0.75)
         lo, hi = cut, year_ts(y + 1) - 1
@@ -148,12 +154,19 @@ def forward_curves(candles, entries):
             r = c.close / entry - 1.0 - 2 * sim.FEE
             pure.append(r)
             if stop_ret is None and c.close < L0:
-                stop_ret = r          # stop fills at this close; frozen after
+                stop_ret = r  # stop fills at this close; frozen after
             stopped.append(stop_ret if stop_ret is not None else r)
         if pure:
-            rows.append({"entry_idx": e, "year": y, "entry_ts": candles[e].open_ts,
-                         "pure": pure, "stopped": stopped,
-                         "stopped_out": stop_ret is not None})
+            rows.append(
+                {
+                    "entry_idx": e,
+                    "year": y,
+                    "entry_ts": candles[e].open_ts,
+                    "pure": pure,
+                    "stopped": stopped,
+                    "stopped_out": stop_ret is not None,
+                }
+            )
     return rows
 
 
@@ -167,13 +180,16 @@ def curve_table(rows, family: str) -> dict:
             continue
         x = sum(1 for r in rets if r > 0)
         lo, hi = wilson95(x, len(rets))
-        out[str(K)] = {"n": len(rets), "pos": x,
-                       "hit_rate": round(x / len(rets), 3),
-                       "wilson95": [lo, hi],
-                       "avg_ret_pct": round(statistics.mean(rets) * 100, 3),
-                       "median_ret_pct": round(statistics.median(rets) * 100, 3),
-                       "p10_pct": round(sim.pct(sorted(rets), 0.10) * 100, 3),
-                       "worst_pct": round(min(rets) * 100, 3)}
+        out[str(K)] = {
+            "n": len(rets),
+            "pos": x,
+            "hit_rate": round(x / len(rets), 3),
+            "wilson95": [lo, hi],
+            "avg_ret_pct": round(statistics.mean(rets) * 100, 3),
+            "median_ret_pct": round(statistics.median(rets) * 100, 3),
+            "p10_pct": round(sim.pct(sorted(rets), 0.10) * 100, 3),
+            "worst_pct": round(min(rets) * 100, 3),
+        }
     return out
 
 
@@ -192,8 +208,7 @@ def kstar_select(rows, rng) -> dict:
     if not lbs:
         return {"k_star": None, "boot_lb_by_k_pct": {}}
     k_star = max(lbs, key=lambda k: lbs[k])
-    return {"k_star": int(k_star), "boot_lb_by_k_pct": lbs,
-            "k_star_lb_pct": lbs[k_star]}
+    return {"k_star": int(k_star), "boot_lb_by_k_pct": lbs, "k_star_lb_pct": lbs[k_star]}
 
 
 def main() -> int:
@@ -202,33 +217,39 @@ def main() -> int:
     low_days_by_pair = {p: fresh_low_days(c) for p, c in candles_by_pair.items()}
     rng = random.Random(BOOT_SEED)
 
-    report = {"generated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-              "design_note": __doc__.split("Usage")[0],
-              "fee_per_side": sim.FEE, "k_max": K_MAX, "k_grid": K_GRID,
-              "assets": {}}
+    report = {
+        "generated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "design_note": __doc__.split("Usage")[0],
+        "fee_per_side": sim.FEE,
+        "k_max": K_MAX,
+        "k_grid": K_GRID,
+        "assets": {},
+    }
 
     for pair in ASSETS:
-        candles, entries = gated_entries(pair, cfg, low_days_by_pair,
-                                         candles_by_pair)
+        candles, entries = gated_entries(pair, cfg, low_days_by_pair, candles_by_pair)
         rows = forward_curves(candles, entries)
-        res = {"n_gated_entries": len(rows),
-               "n_stopped_out": sum(1 for r in rows if r["stopped_out"]),
-               "per_entry_pure": curve_table(rows, "pure"),
-               "per_entry_stopped": curve_table(rows, "stopped")}
+        res = {
+            "n_gated_entries": len(rows),
+            "n_stopped_out": sum(1 for r in rows if r["stopped_out"]),
+            "per_entry_pure": curve_table(rows, "pure"),
+            "per_entry_stopped": curve_table(rows, "stopped"),
+        }
 
         # optimal-hold distribution (stop-composed argmax)
         opts = []
         for r in rows:
-            best_k = max(range(len(r["stopped"])),
-                         key=lambda i: r["stopped"][i]) + 1
+            best_k = max(range(len(r["stopped"])), key=lambda i: r["stopped"][i]) + 1
             opts.append(best_k)
         if opts:
             res["optimal_hold"] = {
                 "median": statistics.median(opts),
                 "iqr": [sim.pct(sorted(opts), 0.25), sim.pct(sorted(opts), 0.75)],
-                "histogram": {f"{a}-{b}": sum(1 for o in opts if a <= o <= b)
-                              for a, b in [(1, 5), (6, 10), (11, 20), (21, 30),
-                                           (31, 45), (46, 60)]}}
+                "histogram": {
+                    f"{a}-{b}": sum(1 for o in opts if a <= o <= b)
+                    for a, b in [(1, 5), (6, 10), (11, 20), (21, 30), (31, 45), (46, 60)]
+                },
+            }
 
         # K* with LOYO stability
         sel = kstar_select(rows, rng)
@@ -259,9 +280,14 @@ def main() -> int:
                         exit_px, k_exit = candles[j].close, j
                 if exit_px is None:
                     k_exit, exit_px = len(candles) - 1, candles[-1].close
-                trades.append({"ret": exit_px / entry - 1.0 - 2 * sim.FEE,
-                               "reason": "hold", "hold": k_exit - e,
-                               "entry_ts": candles[e].open_ts})
+                trades.append(
+                    {
+                        "ret": exit_px / entry - 1.0 - 2 * sim.FEE,
+                        "reason": "hold",
+                        "hold": k_exit - e,
+                        "entry_ts": candles[e].open_ts,
+                    }
+                )
                 in_pos = k_exit
             st = sim.stats(trades)
             if trades:
@@ -271,18 +297,23 @@ def main() -> int:
         res["sequenced_stop_composed"] = seq
 
         report["assets"][pair] = res
-        print(f"\n== {pair}: {len(rows)} gated entries "
-              f"({res['n_stopped_out']} hit the L0 close-stop)")
+        print(
+            f"\n== {pair}: {len(rows)} gated entries ({res['n_stopped_out']} hit the L0 close-stop)"
+        )
         print(f"  optimal-hold: {res.get('optimal_hold')}")
-        print(f"  K*: {sel.get('k_star')} (boot 2.5% LB {sel.get('k_star_lb_pct')}%) "
-              f"LOYO {sel['loyo_k_star']} stable={sel['loyo_stable']}")
+        print(
+            f"  K*: {sel.get('k_star')} (boot 2.5% LB {sel.get('k_star_lb_pct')}%) "
+            f"LOYO {sel['loyo_k_star']} stable={sel['loyo_stable']}"
+        )
         for K in K_GRID:
             t = res["per_entry_stopped"][str(K)]
             if t.get("n"):
-                print(f"    K={K:>2}: n={t['n']:>2} hit {t['pos']}/{t['n']}"
-                      f"={t['hit_rate']:.3f} CI{t['wilson95']} "
-                      f"avg {t['avg_ret_pct']:+.2f}% med {t['median_ret_pct']:+.2f}% "
-                      f"p10 {t['p10_pct']:+.2f}% worst {t['worst_pct']:+.2f}%")
+                print(
+                    f"    K={K:>2}: n={t['n']:>2} hit {t['pos']}/{t['n']}"
+                    f"={t['hit_rate']:.3f} CI{t['wilson95']} "
+                    f"avg {t['avg_ret_pct']:+.2f}% med {t['median_ret_pct']:+.2f}% "
+                    f"p10 {t['p10_pct']:+.2f}% worst {t['worst_pct']:+.2f}%"
+                )
 
     OUT.write_text(json.dumps(report, indent=2))
     print(f"\nwrote {OUT}")

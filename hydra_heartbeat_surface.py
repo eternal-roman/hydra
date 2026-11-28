@@ -97,20 +97,24 @@ def read_status(
     try:
         raw = json.loads(Path(path).read_text(encoding="utf-8"))
     except (OSError, ValueError, TypeError, json.JSONDecodeError):
-        return {"status": "no_opinion", "why": "missing", "p_up": None,
-                "active": False}
+        return {"status": "no_opinion", "why": "missing", "p_up": None, "active": False}
 
     if raw.get("tainted"):
-        return {"status": "no_opinion", "why": "tainted", "p_up": None,
-                "active": False, "ts": raw.get("ts"), "tainted": True}
+        return {
+            "status": "no_opinion",
+            "why": "tainted",
+            "p_up": None,
+            "active": False,
+            "ts": raw.get("ts"),
+            "tainted": True,
+        }
 
     try:
         ts = float(raw.get("ts") or 0.0)
     except (TypeError, ValueError):
         ts = 0.0
     if now - ts > stale_s:
-        return {"status": "no_opinion", "why": "stale", "p_up": None,
-                "active": False, "ts": ts}
+        return {"status": "no_opinion", "why": "stale", "p_up": None, "active": False, "ts": ts}
 
     p_up = raw.get("p_up")
     try:
@@ -163,7 +167,9 @@ class HeartbeatSurface:
             return {}
         now = time.time()
         block: Dict[str, Any] = {
-            "status": "no_opinion", "why": "missing", "p_up": None,
+            "status": "no_opinion",
+            "why": "missing",
+            "p_up": None,
             "active": False,
         }
         chosen = None
@@ -190,11 +196,13 @@ class HeartbeatSurface:
             prev = self._last_ts.get(pair)
             hist = self._history.setdefault(pair, deque(maxlen=HISTORY_MAX))
             if prev is None or ts != prev:
-                hist.append({
-                    "ts": ts,
-                    "p_up": float(block["p_up"]),
-                    "L": block.get("L"),
-                })
+                hist.append(
+                    {
+                        "ts": ts,
+                        "p_up": float(block["p_up"]),
+                        "L": block.get("L"),
+                    }
+                )
                 self._last_ts[pair] = ts
             block["history"] = list(hist)
         else:

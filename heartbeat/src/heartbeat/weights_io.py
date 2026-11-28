@@ -8,15 +8,14 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Dict, List, Optional
 
 
 def weights_filename(pair: str, tf: str) -> str:
     return f"weights_{pair.replace('/', '_')}_{tf}.json"
 
 
-def default_search_roots(store_root: str | Path,
-                         package_root: Optional[Path] = None) -> List[Path]:
+def default_search_roots(store_root: str | Path, package_root: Optional[Path] = None) -> List[Path]:
     """Roots checked for weights_{PAIR}_{tf}.json (first hit wins)."""
     store_root = Path(store_root)
     pkg = package_root or Path(__file__).resolve().parents[2]  # heartbeat/
@@ -49,11 +48,13 @@ def load_weights_file(path: Path) -> Optional[Dict[str, float]]:
     return out or None
 
 
-def find_weights(pair: str, tf: str,
-                 store_root: str | Path = "data",
-                 package_root: Optional[Path] = None,
-                 extra_roots: Optional[List[Path]] = None,
-                 ) -> Optional[tuple[Dict[str, float], Path]]:
+def find_weights(
+    pair: str,
+    tf: str,
+    store_root: str | Path = "data",
+    package_root: Optional[Path] = None,
+    extra_roots: Optional[List[Path]] = None,
+) -> Optional[tuple[Dict[str, float], Path]]:
     """Return (weights, path) or None if no calibrated file found."""
     name = weights_filename(pair, tf)
     roots = list(default_search_roots(store_root, package_root))

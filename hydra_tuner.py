@@ -18,8 +18,7 @@ import math
 import os
 import time
 from collections import deque
-from typing import Dict, List, Optional, Any
-
+from typing import Any, Dict, List, Optional
 
 # ═══════════════════════════════════════════════════════════════
 # DEFAULT PARAMETERS & BOUNDS
@@ -62,6 +61,7 @@ MIN_OBSERVATIONS = 20
 # PARAMETER TRACKER
 # ═══════════════════════════════════════════════════════════════
 
+
 class ParameterTracker:
     """Tracks trade outcomes against parameter snapshots and tunes thresholds.
 
@@ -76,8 +76,9 @@ class ParameterTracker:
         defaults: Override default parameter values
     """
 
-    def __init__(self, pair: str, save_dir: str = None,
-                 defaults: Optional[Dict[str, float]] = None):
+    def __init__(
+        self, pair: str, save_dir: str = None, defaults: Optional[Dict[str, float]] = None
+    ):
         self.pair = pair
         safe_pair = pair.replace("/", "_")
         self._save_dir = save_dir or os.path.dirname(os.path.abspath(__file__))
@@ -95,8 +96,9 @@ class ParameterTracker:
         """Return a copy of the current tunable parameters."""
         return dict(self.current_params)
 
-    def record_trade(self, params_at_signal: Dict[str, float], signal: str,
-                     outcome: str, profit: float):
+    def record_trade(
+        self, params_at_signal: Dict[str, float], signal: str, outcome: str, profit: float
+    ):
         """Record a completed trade with the parameters that generated it.
 
         Args:
@@ -105,13 +107,15 @@ class ParameterTracker:
             outcome: "win" or "loss"
             profit: Realized profit/loss in quote currency
         """
-        self.observations.append({
-            "params": dict(params_at_signal),
-            "signal": signal,
-            "outcome": outcome,
-            "profit": profit,
-            "timestamp": time.time(),
-        })
+        self.observations.append(
+            {
+                "params": dict(params_at_signal),
+                "signal": signal,
+                "outcome": outcome,
+                "profit": profit,
+                "timestamp": time.time(),
+            }
+        )
 
     def update(self) -> Dict[str, float]:
         """Run exponential-smoothing update if enough observations accumulated.
@@ -149,8 +153,9 @@ class ParameterTracker:
             # this parameter (e.g. recorded before the param existed) are skipped
             # entirely rather than defaulted — defaulting would fabricate fake
             # datapoints and bias the learned mean toward the default value.
-            win_values = [o["params"][param_name]
-                          for o in wins if param_name in o.get("params", {})]
+            win_values = [
+                o["params"][param_name] for o in wins if param_name in o.get("params", {})
+            ]
 
             if not win_values:
                 continue
@@ -162,8 +167,9 @@ class ParameterTracker:
             new_val = old_val + SHIFT_RATE * (win_mean - old_val)
 
             # Also shift away from losing mean (at half rate) when loss data exists
-            loss_values = [o["params"][param_name]
-                           for o in losses if param_name in o.get("params", {})]
+            loss_values = [
+                o["params"][param_name] for o in losses if param_name in o.get("params", {})
+            ]
             if loss_values:
                 loss_mean = sum(loss_values) / len(loss_values)
                 # Push away from loss mean at half the attraction rate
@@ -380,4 +386,6 @@ class ParameterTracker:
             if os.path.exists(self.save_path):
                 os.remove(self.save_path)
         except Exception as e:
-            print(f"  [WARN] tuner reset failed to remove {self.save_path}: {type(e).__name__}: {e}")
+            print(
+                f"  [WARN] tuner reset failed to remove {self.save_path}: {type(e).__name__}: {e}"
+            )

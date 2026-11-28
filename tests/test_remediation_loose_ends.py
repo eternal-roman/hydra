@@ -6,14 +6,13 @@
 - quant kill switch skips apply_rules force_hold
 - journal persists pre_trade_snapshot key for PLACED
 """
-from __future__ import annotations
 
-import os
+from __future__ import annotations
 
 import pytest
 
-from hydra_engine import CrossPairCoordinator, HydraEngine, SIZING_COMPETITION
-from hydra_quant_rules import FUNDING_EXTREME_BPS, apply_rules
+from hydra_engine import SIZING_COMPETITION, CrossPairCoordinator, HydraEngine
+from hydra_quant_rules import apply_rules
 
 
 @pytest.fixture(autouse=True)
@@ -24,11 +23,16 @@ def _rails_off(monkeypatch):
 def _seed(eng: HydraEngine, n: int = 55, px: float = 100.0) -> None:
     for i in range(n):
         p = px * (1.0 + 0.002 * ((i % 7) - 3))
-        eng.ingest_candle({
-            "open": p, "high": p * 1.01, "low": p * 0.99,
-            "close": p, "volume": 50.0,
-            "timestamp": float(1_700_000_000 + i * 300),
-        })
+        eng.ingest_candle(
+            {
+                "open": p,
+                "high": p * 1.01,
+                "low": p * 0.99,
+                "close": p,
+                "volume": 50.0,
+                "timestamp": float(1_700_000_000 + i * 300),
+            }
+        )
 
 
 class TestTradableInBuildState:
@@ -78,6 +82,7 @@ class TestTradableInBuildState:
 class TestPortfolioHalt:
     def test_block_buy_only(self):
         from hydra_agent import HydraAgent
+
         assert HydraAgent._should_block_buy_for_portfolio_dd(True, "BUY") is True
         assert HydraAgent._should_block_buy_for_portfolio_dd(True, "SELL") is False
         assert HydraAgent._should_block_buy_for_portfolio_dd(False, "BUY") is False
@@ -94,7 +99,11 @@ class TestFilledTrueUp:
         close_px = t.price
         fill_px = close_px * 0.99
         assert eng.true_up_fill(
-            "BUY", t.amount, fill_px, pre_trade_snapshot=snap, reason="test",
+            "BUY",
+            t.amount,
+            fill_px,
+            pre_trade_snapshot=snap,
+            reason="test",
         )
         assert eng.position.avg_entry == pytest.approx(fill_px, rel=1e-9)
         assert eng.position.avg_entry != pytest.approx(close_px, rel=1e-6)
@@ -131,8 +140,10 @@ class TestQuantKillSwitch:
         state = {
             "signal": {"action": "BUY", "confidence": 0.8, "reason": "momentum"},
             "quant_indicators": {
-                "funding_bps_8h": 140.0, "oi_price_regime": "neutral",
-                "cvd_divergence_sigma": 0.1, "basis_apr_pct": 5.0,
+                "funding_bps_8h": 140.0,
+                "oi_price_regime": "neutral",
+                "cvd_divergence_sigma": 0.1,
+                "basis_apr_pct": 5.0,
                 "staleness_s": 10.0,
             },
         }
@@ -144,6 +155,7 @@ class TestQuantKillSwitch:
 class TestJournalSnapshotKey:
     def test_build_journal_can_carry_pre_trade_snapshot(self):
         from hydra_agent import HydraAgent
+
         # Lightweight: verify shape used by _place_order
         entry = {
             "lifecycle": {"state": "PLACED"},

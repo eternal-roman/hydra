@@ -23,10 +23,10 @@ if _PARENT not in sys.path:
 
 from hydra_agent import KrakenCLI  # noqa: E402
 
-
 # ─────────────────────────────────────────────────────────────────
 # StubRun — context-style monkey-patch for KrakenCLI._run
 # ─────────────────────────────────────────────────────────────────
+
 
 class StubRun:
     """Replaces KrakenCLI._run with a dispatcher that returns canned responses.
@@ -159,7 +159,7 @@ def kraken_ticker_missing_fields() -> dict:
 def kraken_order_success_scalar(txid: str) -> dict:
     """Kraken order response with a scalar txid (rare — most return a list)."""
     return {
-        "descr": {"order": f"buy 0.02 PAIR @ limit 100"},
+        "descr": {"order": "buy 0.02 PAIR @ limit 100"},
         "txid": txid,
     }
 
@@ -171,7 +171,7 @@ def kraken_order_success_list(txid: str) -> dict:
     hydra_agent.py:1192-1193 must unwrap it.
     """
     return {
-        "descr": {"order": f"buy 0.02 PAIR @ limit 100"},
+        "descr": {"order": "buy 0.02 PAIR @ limit 100"},
         "txid": [txid],
     }
 
@@ -184,7 +184,7 @@ def kraken_order_success_nested(txid: str) -> dict:
     """
     return {
         "result": {
-            "descr": {"order": f"buy 0.02 PAIR @ limit 100"},
+            "descr": {"order": "buy 0.02 PAIR @ limit 100"},
             "txid": txid,
         }
     }
@@ -216,16 +216,23 @@ def kraken_order_error(msg: str) -> dict:
 def kraken_order_timeout() -> dict:
     """Matches KrakenCLI._run_once on subprocess.TimeoutExpired (the wrapper
     always attaches error_category via _normalize_error)."""
-    return {"error": "Command timed out", "error_category": "transport_timeout",
-            "error_message": "kraken CLI exceeded 20s", "retryable": True}
+    return {
+        "error": "Command timed out",
+        "error_category": "transport_timeout",
+        "error_message": "kraken CLI exceeded 20s",
+        "retryable": True,
+    }
 
 
 def kraken_order_json_error() -> dict:
     """Matches KrakenCLI._run_once on JSONDecodeError of the CLI's stdout."""
-    return {"error": "JSON parse error: unexpected token",
-            "error_category": "transport_parse",
-            "error_message": "unparseable CLI stdout: unexpected token",
-            "retryable": False, "raw": "garbage"}
+    return {
+        "error": "JSON parse error: unexpected token",
+        "error_category": "transport_parse",
+        "error_message": "unparseable CLI stdout: unexpected token",
+        "retryable": False,
+        "raw": "garbage",
+    }
 
 
 def kraken_paper_success() -> dict:
@@ -274,6 +281,7 @@ def kraken_balance_success(balances: dict[str, float] = None) -> dict:
 # Response dispatcher builder — route by command keyword
 # ─────────────────────────────────────────────────────────────────
 
+
 def build_dispatcher(responses: dict[str, Any]) -> Callable[[list], Any]:
     """Builds a dispatcher function for StubRun that routes by command keyword.
 
@@ -304,8 +312,7 @@ def build_dispatcher(responses: dict[str, Any]) -> Callable[[list], Any]:
             key = "order"
         elif head == "paper" and len(args) >= 2:
             key = f"paper_{args[1]}"
-        elif head in ("ticker", "balance", "volume",
-                       "trades-history", "status"):
+        elif head in ("ticker", "balance", "volume", "trades-history", "status"):
             key = head.replace("-", "_")
         else:
             key = head

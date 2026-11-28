@@ -8,6 +8,7 @@ Phase 1 pins the engine+coordinator path. Phase 6 extends drift coverage to
 the modifier chain (order book / FOREX session / brain) once the live
 modifier logic is factored out of hydra_agent.py.
 """
+
 from __future__ import annotations
 
 import os
@@ -16,12 +17,12 @@ import unittest
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
-from hydra_engine import HydraEngine, SIZING_CONSERVATIVE  # noqa: E402
 from hydra_backtest import (  # noqa: E402
     BacktestRunner,
     SyntheticSource,
     make_quick_config,
 )
+from hydra_engine import SIZING_CONSERVATIVE, HydraEngine  # noqa: E402
 
 
 def _neutralize_circuit_breaker():
@@ -88,10 +89,16 @@ class TestZeroDrift(unittest.TestCase):
         )
         states = []
         for c in candles:
-            engine.ingest_candle({
-                "open": c.open, "high": c.high, "low": c.low, "close": c.close,
-                "volume": c.volume, "timestamp": c.timestamp,
-            })
+            engine.ingest_candle(
+                {
+                    "open": c.open,
+                    "high": c.high,
+                    "low": c.low,
+                    "close": c.close,
+                    "volume": c.volume,
+                    "timestamp": c.timestamp,
+                }
+            )
             s = engine.tick(generate_only=True)
             sig = s.get("signal", {})
             action = sig.get("action")
@@ -101,7 +108,9 @@ class TestZeroDrift(unittest.TestCase):
             # the comparison is two different decision surfaces.
             if c.timestamp:
                 from datetime import datetime, timezone
+
                 from hydra_engine import session_confidence_delta
+
                 mod = session_confidence_delta(
                     datetime.fromtimestamp(c.timestamp, tz=timezone.utc).hour
                 )
@@ -109,12 +118,14 @@ class TestZeroDrift(unittest.TestCase):
                     conf = max(0.0, min(1.0, conf + mod))
             if action == "BUY" and conf < engine.sizer.min_confidence:
                 action = "HOLD"
-            states.append({
-                "regime": s.get("regime"),
-                "strategy": s.get("strategy"),
-                "action": action,
-                "confidence": round(conf, 9),
-            })
+            states.append(
+                {
+                    "regime": s.get("regime"),
+                    "strategy": s.get("strategy"),
+                    "action": action,
+                    "confidence": round(conf, 9),
+                }
+            )
         return states
 
     # Pinned explicitly on BOTH the direct path and the config so the test
@@ -130,10 +141,10 @@ class TestZeroDrift(unittest.TestCase):
 
         # Same candles through the backtester — single-pair, coordinator disabled to
         # isolate pure engine behavior (coordinator requires ≥2 pairs to issue overrides)
-        cfg = make_quick_config(name="drift", pairs=(self.DRIFT_PAIR,),
-                                n_candles=250, seed=17)
+        cfg = make_quick_config(name="drift", pairs=(self.DRIFT_PAIR,), n_candles=250, seed=17)
         # Disable coordinator explicitly
         from dataclasses import replace
+
         cfg = replace(cfg, coordinator_enabled=False)
         runner = BacktestRunner(cfg)
         bt_states_collected = []
@@ -143,17 +154,22 @@ class TestZeroDrift(unittest.TestCase):
         def capture(state):
             for _pair, pair_state in state.get("pairs", {}).items():
                 sig = pair_state.get("signal", {})
-                bt_states_collected.append({
-                    "regime": pair_state.get("regime"),
-                    "strategy": pair_state.get("strategy"),
-                    "action": sig.get("action"),
-                    "confidence": round(sig.get("confidence", 0.0), 9),
-                })
+                bt_states_collected.append(
+                    {
+                        "regime": pair_state.get("regime"),
+                        "strategy": pair_state.get("strategy"),
+                        "action": sig.get("action"),
+                        "confidence": round(sig.get("confidence", 0.0), 9),
+                    }
+                )
 
         runner.run(on_tick=capture)
 
-        self.assertEqual(len(direct_states), len(bt_states_collected),
-                         "tick count mismatch — drift source of truth is broken")
+        self.assertEqual(
+            len(direct_states),
+            len(bt_states_collected),
+            "tick count mismatch — drift source of truth is broken",
+        )
 
         # Compare tick-by-tick
         divergence = []
@@ -171,6 +187,7 @@ class TestZeroDrift(unittest.TestCase):
         backtester completes without exception and fill accounting is finite.
         """
         from dataclasses import replace
+
         prev = os.environ.get("HYDRA_HOLD_THROUGH")
         try:
             os.environ.pop("HYDRA_HOLD_THROUGH", None)  # product default ON
@@ -195,25 +212,31 @@ class TestZeroDrift(unittest.TestCase):
         """A lighter drift check across 3 seeds ensures the result is seed-invariant
         with respect to drift (not just a lucky alignment for seed=17)."""
         from dataclasses import replace
+
         for seed in (1, 7, 123):
             source = SyntheticSource(kind="gbm", n_candles=150, seed=seed)
             candles = list(source.iter_candles(self.DRIFT_PAIR))
             direct = self._collect_direct(candles)
 
-            cfg = make_quick_config(name=f"drift_{seed}", pairs=(self.DRIFT_PAIR,),
-                                    n_candles=150, seed=seed)
+            cfg = make_quick_config(
+                name=f"drift_{seed}", pairs=(self.DRIFT_PAIR,), n_candles=150, seed=seed
+            )
             cfg = replace(cfg, coordinator_enabled=False)
             runner = BacktestRunner(cfg)
             captured = []
-            runner.run(on_tick=lambda st: captured.extend([
-                {
-                    "regime": ps.get("regime"),
-                    "strategy": ps.get("strategy"),
-                    "action": ps.get("signal", {}).get("action"),
-                    "confidence": round(ps.get("signal", {}).get("confidence", 0.0), 9),
-                }
-                for _p, ps in st.get("pairs", {}).items()
-            ]))
+            runner.run(
+                on_tick=lambda st: captured.extend(
+                    [
+                        {
+                            "regime": ps.get("regime"),
+                            "strategy": ps.get("strategy"),
+                            "action": ps.get("signal", {}).get("action"),
+                            "confidence": round(ps.get("signal", {}).get("confidence", 0.0), 9),
+                        }
+                        for _p, ps in st.get("pairs", {}).items()
+                    ]
+                )
+            )
             self.assertEqual(direct, captured, f"drift on seed={seed}")
 
 

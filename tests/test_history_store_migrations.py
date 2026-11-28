@@ -1,5 +1,6 @@
 import sqlite3
-from hydra_history_store import HistoryStore, SCHEMA_VERSION
+
+from hydra_history_store import SCHEMA_VERSION, HistoryStore
 
 
 def test_existing_db_with_lower_schema_version_raises(tmp_path):

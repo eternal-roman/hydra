@@ -5,9 +5,10 @@ still PLACED. A later cancel restored the engine and left that
 observation in the window. Recording happens in _apply_execution_event
 after _deduct_fill_fee, and only when the fill actually flattens the book.
 """
+
 import os
-import sys
 import pathlib
+import sys
 import tempfile
 
 import pytest
@@ -18,7 +19,6 @@ sys.path.insert(0, str(ROOT))
 from hydra_agent import HydraAgent  # noqa: E402
 from hydra_engine import HydraEngine  # noqa: E402
 from hydra_tuner import DEFAULT_PARAMS, ParameterTracker  # noqa: E402
-
 
 PAIR = "BTC/USD"
 
@@ -120,9 +120,17 @@ def test_optimistic_close_does_not_record_until_fill_and_nets_the_fee():
     assert agent.trackers[PAIR].observations == []
 
     # Confirmed at a worse price than the candle close. Gross is 0.05, not 0.10.
-    agent._apply_execution_event(_event(
-        entry, eng, snap, state="FILLED", vol=0.01, price=105.0, fee=0.02,
-    ))
+    agent._apply_execution_event(
+        _event(
+            entry,
+            eng,
+            snap,
+            state="FILLED",
+            vol=0.01,
+            price=105.0,
+            fee=0.02,
+        )
+    )
     obs = agent.trackers[PAIR].observations
     assert len(obs) == 1
     assert obs[0]["outcome"] == "win"
@@ -137,9 +145,17 @@ def test_optimistic_close_does_not_record_until_fill_and_nets_the_fee():
 
     # Replay rewrites lifecycle and re-true-ups the book. One observation,
     # and the fee is still debited exactly once against the restored book.
-    agent._apply_execution_event(_event(
-        entry, eng, snap, state="FILLED", vol=0.01, price=105.0, fee=0.02,
-    ))
+    agent._apply_execution_event(
+        _event(
+            entry,
+            eng,
+            snap,
+            state="FILLED",
+            vol=0.01,
+            price=105.0,
+            fee=0.02,
+        )
+    )
     assert len(agent.trackers[PAIR].observations) == 1
     assert agent._completed_trades_since_update == 1
     assert eng.balance == pytest.approx(10_001.03)
@@ -150,9 +166,17 @@ def test_fee_larger_than_gross_is_a_loss():
     agent = _agent(eng)
     snap, _trade, entry = _sell(eng)
     agent.order_journal.append(entry)
-    agent._apply_execution_event(_event(
-        entry, eng, snap, state="FILLED", vol=0.01, price=110.0, fee=0.15,
-    ))
+    agent._apply_execution_event(
+        _event(
+            entry,
+            eng,
+            snap,
+            state="FILLED",
+            vol=0.01,
+            price=110.0,
+            fee=0.15,
+        )
+    )
     obs = agent.trackers[PAIR].observations
     assert len(obs) == 1
     # Price P&L is +0.10; the fee turns the round trip into a loss.
@@ -167,9 +191,17 @@ def test_zero_missing_or_bad_fee_stays_gross():
         agent = _agent(eng)
         snap, _trade, entry = _sell(eng)
         agent.order_journal.append(entry)
-        agent._apply_execution_event(_event(
-            entry, eng, snap, state="FILLED", vol=0.01, price=110.0, fee=fee,
-        ))
+        agent._apply_execution_event(
+            _event(
+                entry,
+                eng,
+                snap,
+                state="FILLED",
+                vol=0.01,
+                price=110.0,
+                fee=fee,
+            )
+        )
         return agent.trackers[PAIR].observations
 
     for fee in (0.0, None, "not-a-fee"):
@@ -184,9 +216,17 @@ def test_break_even_after_fee_is_a_loss():
     agent = _agent(eng)
     snap, _trade, entry = _sell(eng)
     agent.order_journal.append(entry)
-    agent._apply_execution_event(_event(
-        entry, eng, snap, state="FILLED", vol=0.01, price=102.0, fee=0.02,
-    ))
+    agent._apply_execution_event(
+        _event(
+            entry,
+            eng,
+            snap,
+            state="FILLED",
+            vol=0.01,
+            price=102.0,
+            fee=0.02,
+        )
+    )
     obs = agent.trackers[PAIR].observations
     assert len(obs) == 1
     assert obs[0]["profit"] == pytest.approx(0.0)
@@ -200,9 +240,17 @@ def test_non_fill_does_not_record(state):
     snap, _trade, entry = _sell(eng)
     agent.order_journal.append(entry)
     assert eng.win_count == 1
-    agent._apply_execution_event(_event(
-        entry, eng, snap, state=state, vol=0.0, price=None, fee=0.0,
-    ))
+    agent._apply_execution_event(
+        _event(
+            entry,
+            eng,
+            snap,
+            state=state,
+            vol=0.0,
+            price=None,
+            fee=0.0,
+        )
+    )
     assert agent.trackers[PAIR].observations == []
     assert entry.get("tuner_recorded") is not True
     if state in ("CANCELLED_UNFILLED", "REJECTED"):
@@ -222,10 +270,18 @@ def test_buy_fill_does_not_record():
     agent = _agent(eng)
     entry = _journal(trade, snap, "OID-BUY")
     agent.order_journal.append(entry)
-    agent._apply_execution_event(_event(
-        entry, eng, snap, state="FILLED", vol=trade.amount, price=100.0,
-        fee=0.05, side="BUY",
-    ))
+    agent._apply_execution_event(
+        _event(
+            entry,
+            eng,
+            snap,
+            state="FILLED",
+            vol=trade.amount,
+            price=100.0,
+            fee=0.05,
+            side="BUY",
+        )
+    )
     assert agent.trackers[PAIR].observations == []
     assert entry.get("tuner_recorded") is not True
     assert entry["lifecycle"]["fee_applied"] is True
@@ -236,9 +292,17 @@ def test_partial_that_leaves_inventory_does_not_record():
     agent = _agent(eng)
     snap, _trade, entry = _sell(eng)
     agent.order_journal.append(entry)
-    agent._apply_execution_event(_event(
-        entry, eng, snap, state="PARTIALLY_FILLED", vol=0.004, price=110.0, fee=0.01,
-    ))
+    agent._apply_execution_event(
+        _event(
+            entry,
+            eng,
+            snap,
+            state="PARTIALLY_FILLED",
+            vol=0.004,
+            price=110.0,
+            fee=0.01,
+        )
+    )
     assert eng.position.size == pytest.approx(0.006)
     assert agent.trackers[PAIR].observations == []
     assert entry.get("tuner_recorded") is not True
@@ -252,10 +316,18 @@ def test_closing_fill_after_partial_records_accumulated_net():
     agent = _agent(eng)
     snap1, _trade, entry1 = _sell(eng, oid="OID-PARTIAL")
     agent.order_journal.append(entry1)
-    agent._apply_execution_event(_event(
-        entry1, eng, snap1, state="PARTIALLY_FILLED", vol=0.004, price=110.0,
-        fee=0.01, idx=0,
-    ))
+    agent._apply_execution_event(
+        _event(
+            entry1,
+            eng,
+            snap1,
+            state="PARTIALLY_FILLED",
+            vol=0.004,
+            price=110.0,
+            fee=0.01,
+            idx=0,
+        )
+    )
     assert agent.trackers[PAIR].observations == []
 
     snap2 = eng.snapshot_position()
@@ -263,10 +335,18 @@ def test_closing_fill_after_partial_records_accumulated_net():
     assert trade2 is not None and eng.position.size == 0.0
     entry2 = _journal(trade2, snap2, "OID-CLOSE")
     agent.order_journal.append(entry2)
-    agent._apply_execution_event(_event(
-        entry2, eng, snap2, state="FILLED", vol=trade2.amount, price=110.0,
-        fee=0.02, idx=1,
-    ))
+    agent._apply_execution_event(
+        _event(
+            entry2,
+            eng,
+            snap2,
+            state="FILLED",
+            vol=trade2.amount,
+            price=110.0,
+            fee=0.02,
+            idx=1,
+        )
+    )
     obs = agent.trackers[PAIR].observations
     assert len(obs) == 1
     # Accumulated price P&L (0.04 + 0.06) minus this fill's fee only.
@@ -281,9 +361,17 @@ def test_dust_close_partial_records_net():
     snap, _trade, entry = _sell(eng)
     agent.order_journal.append(entry)
     vol = 0.009996  # remainder 0.000004 < BTC dust threshold 0.000005
-    agent._apply_execution_event(_event(
-        entry, eng, snap, state="PARTIALLY_FILLED", vol=vol, price=110.0, fee=0.02,
-    ))
+    agent._apply_execution_event(
+        _event(
+            entry,
+            eng,
+            snap,
+            state="PARTIALLY_FILLED",
+            vol=vol,
+            price=110.0,
+            fee=0.02,
+        )
+    )
     assert eng.position.size == 0.0
     obs = agent.trackers[PAIR].observations
     assert len(obs) == 1
@@ -299,9 +387,17 @@ def test_fee_kill_switch_still_classifies_net():
         snap, _trade, entry = _sell(eng)
         balance_before = eng.balance
         agent.order_journal.append(entry)
-        agent._apply_execution_event(_event(
-            entry, eng, snap, state="FILLED", vol=0.01, price=110.0, fee=0.02,
-        ))
+        agent._apply_execution_event(
+            _event(
+                entry,
+                eng,
+                snap,
+                state="FILLED",
+                vol=0.01,
+                price=110.0,
+                fee=0.02,
+            )
+        )
         obs = agent.trackers[PAIR].observations
         assert len(obs) == 1
         assert obs[0]["profit"] == pytest.approx(0.08)
@@ -318,9 +414,17 @@ def test_fiftieth_confirmed_close_runs_tuner_update():
     agent._completed_trades_since_update = 49
     snap, _trade, entry = _sell(eng)
     agent.order_journal.append(entry)
-    agent._apply_execution_event(_event(
-        entry, eng, snap, state="FILLED", vol=0.01, price=110.0, fee=0.0,
-    ))
+    agent._apply_execution_event(
+        _event(
+            entry,
+            eng,
+            snap,
+            state="FILLED",
+            vol=0.01,
+            price=110.0,
+            fee=0.0,
+        )
+    )
     # One observation is under the tuner's own minimum, so the window stays,
     # but the every-50 cadence still fires and resets the counter.
     assert len(agent.trackers[PAIR].observations) == 1

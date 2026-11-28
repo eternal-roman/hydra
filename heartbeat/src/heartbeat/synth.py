@@ -32,13 +32,13 @@ from .feed.tape import Side, Trade
 @dataclass(frozen=True)
 class SynthSpec:
     seed: int = 7
-    start_ts: float = 1_700_000_000.0   # any fixed epoch; not "now"
+    start_ts: float = 1_700_000_000.0  # any fixed epoch; not "now"
     days: int = 90
     tf_s: int = 3600
     start_price: float = 60_000.0
-    base_vol_bps: float = 25.0          # per-candle sigma in bps
+    base_vol_bps: float = 25.0  # per-candle sigma in bps
     trades_per_candle: int = 40
-    event_every_candles: int = 24       # try to seed one event per ~day
+    event_every_candles: int = 24  # try to seed one event per ~day
     p_reversal: float = 0.45
 
 
@@ -57,14 +57,14 @@ def generate_tape(spec: SynthSpec) -> tuple[list[Trade], list[dict]]:
     drift_bps = -6.0
     i = 0
     while i < n_candles:
-        leg = rng.randint(18, 30)          # down-leg length
+        leg = rng.randint(18, 30)  # down-leg length
         # --- down-leg
         for k in range(leg):
             if i >= n_candles:
                 break
-            price = _emit_candle(trades, rng, spec, i, price,
-                                 drift_bps=drift_bps, ofi_bias=-0.25,
-                                 vol_mult=1.0)
+            price = _emit_candle(
+                trades, rng, spec, i, price, drift_bps=drift_bps, ofi_bias=-0.25, vol_mult=1.0
+            )
             i += 1
         if i >= n_candles - 12:
             break
@@ -73,16 +73,33 @@ def generate_tape(spec: SynthSpec) -> tuple[list[Trade], list[dict]]:
         injected.append({"candle_idx": i, "kind": kind})
         if kind == "reversal":
             # undercut low then persistent aggressive buying, 6-9 candles
-            price = _emit_candle(trades, rng, spec, i, price, drift_bps=-20,
-                                 ofi_bias=0.25, vol_mult=1.8, wick_reclaim=True)
+            price = _emit_candle(
+                trades,
+                rng,
+                spec,
+                i,
+                price,
+                drift_bps=-20,
+                ofi_bias=0.25,
+                vol_mult=1.8,
+                wick_reclaim=True,
+            )
             i += 1
             run = rng.randint(6, 9)
             for k in range(run):
                 if i >= n_candles:
                     break
-                price = _emit_candle(trades, rng, spec, i, price,
-                                     drift_bps=+55.0, ofi_bias=+0.70,
-                                     vol_mult=1.7, close_upper=True)
+                price = _emit_candle(
+                    trades,
+                    rng,
+                    spec,
+                    i,
+                    price,
+                    drift_bps=+55.0,
+                    ofi_bias=+0.70,
+                    vol_mult=1.7,
+                    close_upper=True,
+                )
                 i += 1
         else:
             # passive-fill pop: price up ~2 candles on NEGATIVE flow and
@@ -90,43 +107,61 @@ def generate_tape(spec: SynthSpec) -> tuple[list[Trade], list[dict]]:
             for k in range(2):
                 if i >= n_candles:
                     break
-                price = _emit_candle(trades, rng, spec, i, price,
-                                     drift_bps=+35.0, ofi_bias=-0.45,
-                                     vol_mult=0.5, close_mid=True)
+                price = _emit_candle(
+                    trades,
+                    rng,
+                    spec,
+                    i,
+                    price,
+                    drift_bps=+35.0,
+                    ofi_bias=-0.45,
+                    vol_mult=0.5,
+                    close_mid=True,
+                )
                 i += 1
             for k in range(rng.randint(3, 5)):
                 if i >= n_candles:
                     break
-                price = _emit_candle(trades, rng, spec, i, price,
-                                     drift_bps=-45.0, ofi_bias=-0.60,
-                                     vol_mult=1.1)
+                price = _emit_candle(
+                    trades, rng, spec, i, price, drift_bps=-45.0, ofi_bias=-0.60, vol_mult=1.1
+                )
                 i += 1
         # --- recovery drift so legs don't run to zero
         rec = rng.randint(8, 16)
         for k in range(rec):
             if i >= n_candles:
                 break
-            price = _emit_candle(trades, rng, spec, i, price,
-                                 drift_bps=+12.0, ofi_bias=+0.10, vol_mult=0.9)
+            price = _emit_candle(
+                trades, rng, spec, i, price, drift_bps=+12.0, ofi_bias=+0.10, vol_mult=0.9
+            )
             i += 1
 
     for j, t in enumerate(trades):  # assign monotone trade ids
-        trades[j] = Trade(ts=t.ts, price=t.price, qty=t.qty, side=t.side,
-                          ord_type=t.ord_type, trade_id=j + 1)
+        trades[j] = Trade(
+            ts=t.ts, price=t.price, qty=t.qty, side=t.side, ord_type=t.ord_type, trade_id=j + 1
+        )
     return trades, injected
 
 
-def _emit_candle(trades: list[Trade], rng: random.Random, spec: SynthSpec,
-                 idx: int, price: float, drift_bps: float, ofi_bias: float,
-                 vol_mult: float, wick_reclaim: bool = False,
-                 close_upper: bool = False, close_mid: bool = False) -> float:
+def _emit_candle(
+    trades: list[Trade],
+    rng: random.Random,
+    spec: SynthSpec,
+    idx: int,
+    price: float,
+    drift_bps: float,
+    ofi_bias: float,
+    vol_mult: float,
+    wick_reclaim: bool = False,
+    close_upper: bool = False,
+    close_mid: bool = False,
+) -> float:
     """Emit one candle's worth of trades; returns the close price.
 
     ofi_bias in [-1, 1]: probability of buy-aggressor = 0.5 + bias/2.
     """
     open_ts = spec.start_ts + idx * spec.tf_s
-    n = max(6, int(spec.trades_per_candle * vol_mult
-                   * (0.7 + 0.6 * rng.random())))
+    n = max(6, int(spec.trades_per_candle * vol_mult * (0.7 + 0.6 * rng.random())))
     sigma = price * spec.base_vol_bps / 10_000.0
     drift = price * drift_bps / 10_000.0
     p = price
@@ -155,7 +190,15 @@ def _emit_candle(trades: list[Trade], rng: random.Random, spec: SynthSpec,
         side = Side.BUY if rng.random() < p_buy else Side.SELL
         qty = abs(rng.gauss(0.5, 0.35)) + 0.01
         if side is Side.BUY and ofi_bias > 0.3:
-            qty *= 1.6   # large-trader footprint on reversals
-        trades.append(Trade(ts=ts, price=round(path[k], 1), qty=round(qty, 6),
-                            side=side, ord_type="limit", trade_id=0))
+            qty *= 1.6  # large-trader footprint on reversals
+        trades.append(
+            Trade(
+                ts=ts,
+                price=round(path[k], 1),
+                qty=round(qty, 6),
+                side=side,
+                ord_type="limit",
+                trade_id=0,
+            )
+        )
     return path[-1]

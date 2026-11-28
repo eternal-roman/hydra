@@ -1,4 +1,5 @@
 """Integration test: quant_indicators contains the six new RM features."""
+
 import os
 from collections import deque
 from unittest.mock import MagicMock
@@ -17,8 +18,7 @@ def _minimal_agent_with_engines():
         eng = MagicMock()
         eng.cvd_divergence_sigma.return_value = 0.0
         eng.get_candles.return_value = [
-            {"ts": 1_700_000_000 + i * 900, "close": 100.0 + i * 0.1}
-            for i in range(100)
+            {"ts": 1_700_000_000 + i * 900, "close": 100.0 + i * 0.1} for i in range(100)
         ]
         a.engines[pair] = eng
     return a
@@ -30,9 +30,12 @@ def test_rm_feature_keys_present_in_quant_indicators():
     a._build_quant_indicators("BTC/USDC", state)  # populates state["quant_indicators"]
     qi = state.get("quant_indicators", {})
     for key in (
-        "realized_vol_1h_pct", "realized_vol_24h_pct",
-        "drawdown_velocity_pct_per_hr", "fill_rate_24h",
-        "avg_slippage_bps_24h", "cross_pair_corr_24h",
+        "realized_vol_1h_pct",
+        "realized_vol_24h_pct",
+        "drawdown_velocity_pct_per_hr",
+        "fill_rate_24h",
+        "avg_slippage_bps_24h",
+        "cross_pair_corr_24h",
         "minutes_since_last_trade",
     ):
         assert key in qi, f"missing {key} in quant_indicators"

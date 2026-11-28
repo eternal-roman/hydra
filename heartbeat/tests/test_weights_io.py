@@ -27,8 +27,7 @@ def test_load_weights_nested_and_flat(tmp_path):
 def test_find_weights_real_tape_committed():
     """Committed real-tape weights must resolve for BTC/ETH."""
     pkg = Path(__file__).resolve().parents[1]
-    hit = find_weights("BTC/USD", "1h", store_root=pkg / "data",
-                       package_root=pkg)
+    hit = find_weights("BTC/USD", "1h", store_root=pkg / "data", package_root=pkg)
     assert hit is not None
     w, path = hit
     assert "clv" in w or "ofi_momentum" in w

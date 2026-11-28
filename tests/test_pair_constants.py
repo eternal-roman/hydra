@@ -7,19 +7,18 @@ metadata to hydra_pair_registry.PairRegistry; the legacy class-level
 PRICE_DECIMALS dict is gone. Tests now assert against the registry.
 """
 
-import sys
 import os
-import copy
+import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from hydra_engine import PositionSizer
 from hydra_kraken_cli import KrakenCLI
 from hydra_pair_registry import default_registry
-from hydra_engine import PositionSizer
-
 
 # ═══════════════════════════════════════════════════════════════
 # Stub helper
 # ═══════════════════════════════════════════════════════════════
+
 
 class _StubRun:
     def __init__(self, response):
@@ -90,6 +89,7 @@ FRIENDLY_PAIRS = ["SOL/USDC", "SOL/BTC", "BTC/USDC"]
 # Helpers — reset KrakenCLI.registry between tests for isolation
 # ═══════════════════════════════════════════════════════════════
 
+
 def _reset_registry():
     """Snapshot a fresh default registry into the class-level slot."""
     KrakenCLI.set_registry(default_registry())
@@ -110,8 +110,8 @@ def _restore_sizer(snap):
 # TESTS: load_pair_constants
 # ═══════════════════════════════════════════════════════════════
 
-class TestLoadPairConstants:
 
+class TestLoadPairConstants:
     def setup_method(self):
         _reset_registry()
 
@@ -182,10 +182,16 @@ class TestLoadPairConstants:
         btc = {"XBTUSDC": REAL_KRAKEN_RESPONSE["XBTUSDC"]}
         eth = {
             "ETHUSDC": {
-                "pair_decimals": 2, "ordermin": "0.001", "costmin": "0.5",
-                "base": "XETH", "quote": "USDC", "lot_decimals": 8,
-                "tick_size": "0.01", "wsname": "ETH/USDC",
-                "altname": "ETHUSDC", "status": "online",
+                "pair_decimals": 2,
+                "ordermin": "0.001",
+                "costmin": "0.5",
+                "base": "XETH",
+                "quote": "USDC",
+                "lot_decimals": 8,
+                "tick_size": "0.01",
+                "wsname": "ETH/USDC",
+                "altname": "ETHUSDC",
+                "status": "online",
             }
         }
         calls = []
@@ -208,17 +214,16 @@ class TestLoadPairConstants:
 
         KrakenCLI._run = staticmethod(fake)
         try:
-            result = KrakenCLI.load_pair_constants(
-                ["BTC/USDC", "ETH/USDC", "ZEC/USDC"]
-            )
+            result = KrakenCLI.load_pair_constants(["BTC/USDC", "ETH/USDC", "ZEC/USDC"])
         finally:
             KrakenCLI._run = staticmethod(original)
 
         assert "BTC/USDC" in result
         assert "ETH/USDC" in result
         assert "ZEC/USDC" not in result
-        assert any("," in (c[c.index("--pair") + 1] if "--pair" in c else "")
-                   for c in calls), "should try the batch first"
+        assert any("," in (c[c.index("--pair") + 1] if "--pair" in c else "") for c in calls), (
+            "should try the batch first"
+        )
 
     def test_non_dict_response_returns_empty(self):
         stub = _StubRun("not a dict")
@@ -242,9 +247,18 @@ class TestLoadPairConstants:
         """Kraken extra pairs that the registry cannot resolve are dropped
         unless their slashless altname matches a requested form. NIGHT/USD
         is not in the fallback catalog and is not in FRIENDLY_PAIRS."""
-        resp = {"NIGHT/USD": {"pair_decimals": 4, "ordermin": "1", "costmin": "0.5",
-                              "base": "NIGHT", "quote": "USD", "lot_decimals": 8,
-                              "wsname": "NIGHT/USD", "altname": "NIGHTUSD"}}
+        resp = {
+            "NIGHT/USD": {
+                "pair_decimals": 4,
+                "ordermin": "1",
+                "costmin": "0.5",
+                "base": "NIGHT",
+                "quote": "USD",
+                "lot_decimals": 8,
+                "wsname": "NIGHT/USD",
+                "altname": "NIGHTUSD",
+            }
+        }
         stub = _StubRun(resp)
         stub.install()
         try:
@@ -269,18 +283,25 @@ class TestLoadPairConstants:
 # TESTS: apply_pair_constants — now overlays the registry
 # ═══════════════════════════════════════════════════════════════
 
-class TestApplyPairConstants:
 
+class TestApplyPairConstants:
     def setup_method(self):
         _reset_registry()
 
     def test_overlays_precision_in_registry(self):
         """apply_pair_constants should overlay precision in the registry."""
         # Static fallback has SOL/USDC at 2 decimals; override to 3.
-        loaded = {"SOL/USDC": {
-            "price_decimals": 3, "ordermin": 0.02, "costmin": 0.5,
-            "base": "SOL", "quote": "USDC", "lot_decimals": 8, "tick_size": None,
-        }}
+        loaded = {
+            "SOL/USDC": {
+                "price_decimals": 3,
+                "ordermin": 0.02,
+                "costmin": 0.5,
+                "base": "SOL",
+                "quote": "USDC",
+                "lot_decimals": 8,
+                "tick_size": None,
+            }
+        }
         KrakenCLI.apply_pair_constants(loaded)
         assert KrakenCLI.registry.resolve("SOL/USDC").price_decimals == 3
         # The registry resolves all alias forms to the same canonical pair,
@@ -289,10 +310,17 @@ class TestApplyPairConstants:
 
     def test_overlays_btc_pair(self):
         """BTC/USDC overlay reflected in registry resolution."""
-        loaded = {"BTC/USDC": {
-            "price_decimals": 2, "ordermin": 0.0001, "costmin": 0.5,
-            "base": "BTC", "quote": "USDC", "lot_decimals": 8, "tick_size": None,
-        }}
+        loaded = {
+            "BTC/USDC": {
+                "price_decimals": 2,
+                "ordermin": 0.0001,
+                "costmin": 0.5,
+                "base": "BTC",
+                "quote": "USDC",
+                "lot_decimals": 8,
+                "tick_size": None,
+            }
+        }
         KrakenCLI.apply_pair_constants(loaded)
         assert KrakenCLI.registry.resolve("BTC/USDC").price_decimals == 2
         assert KrakenCLI.registry.resolve("BTCUSDC").price_decimals == 2
@@ -302,19 +330,33 @@ class TestApplyPairConstants:
     def test_preserves_unaffected_entries(self):
         """Existing entries for other pairs should survive."""
         original_sol_btc = KrakenCLI.registry.resolve("SOL/BTC").price_decimals
-        loaded = {"SOL/USDC": {
-            "price_decimals": 3, "ordermin": 0.02, "costmin": 0.5,
-            "base": "SOL", "quote": "USDC", "lot_decimals": 8, "tick_size": None,
-        }}
+        loaded = {
+            "SOL/USDC": {
+                "price_decimals": 3,
+                "ordermin": 0.02,
+                "costmin": 0.5,
+                "base": "SOL",
+                "quote": "USDC",
+                "lot_decimals": 8,
+                "tick_size": None,
+            }
+        }
         KrakenCLI.apply_pair_constants(loaded)
         assert KrakenCLI.registry.resolve("SOL/BTC").price_decimals == original_sol_btc
 
     def test_dynamic_overrides_in_format_price(self):
         """After apply, _format_price should use the new precision."""
-        loaded = {"SOL/USDC": {
-            "price_decimals": 3, "ordermin": 0.02, "costmin": 0.5,
-            "base": "SOL", "quote": "USDC", "lot_decimals": 8, "tick_size": None,
-        }}
+        loaded = {
+            "SOL/USDC": {
+                "price_decimals": 3,
+                "ordermin": 0.02,
+                "costmin": 0.5,
+                "base": "SOL",
+                "quote": "USDC",
+                "lot_decimals": 8,
+                "tick_size": None,
+            }
+        }
         KrakenCLI.apply_pair_constants(loaded)
         # With 2 decimals, 80.4745 → 80.47; with 3 decimals → 80.475
         # round(80.4745, 3) → 80.475 (Python banker's rounding to nearest tied even
@@ -329,13 +371,15 @@ class TestApplyPairConstants:
 # TESTS: PositionSizer.apply_pair_limits
 # ═══════════════════════════════════════════════════════════════
 
-class TestApplyPairLimits:
 
+class TestApplyPairLimits:
     def test_updates_min_order_size(self):
         snap = _snapshot_sizer()
         try:
             sizer = PositionSizer()
-            loaded = {"SOL/USDC": {"base": "SOL", "quote": "USDC", "ordermin": 0.05, "costmin": 1.0}}
+            loaded = {
+                "SOL/USDC": {"base": "SOL", "quote": "USDC", "ordermin": 0.05, "costmin": 1.0}
+            }
             sizer.apply_pair_limits(loaded)
             assert PositionSizer.MIN_ORDER_SIZE["SOL"] == 0.05
             assert PositionSizer.MIN_COST["USDC"] == 1.0
@@ -346,7 +390,9 @@ class TestApplyPairLimits:
         snap = _snapshot_sizer()
         try:
             sizer = PositionSizer()
-            loaded = {"BTC/USDC": {"base": "BTC", "quote": "USDC", "ordermin": 0.0001, "costmin": 0.75}}
+            loaded = {
+                "BTC/USDC": {"base": "BTC", "quote": "USDC", "ordermin": 0.0001, "costmin": 0.75}
+            }
             sizer.apply_pair_limits(loaded)
             assert PositionSizer.MIN_ORDER_SIZE["BTC"] == 0.0001
             assert PositionSizer.MIN_COST["USDC"] == 0.75
@@ -358,7 +404,9 @@ class TestApplyPairLimits:
         try:
             original_eth = PositionSizer.MIN_ORDER_SIZE.get("ETH")
             sizer = PositionSizer()
-            loaded = {"SOL/USDC": {"base": "SOL", "quote": "USDC", "ordermin": 0.05, "costmin": 1.0}}
+            loaded = {
+                "SOL/USDC": {"base": "SOL", "quote": "USDC", "ordermin": 0.05, "costmin": 1.0}
+            }
             sizer.apply_pair_limits(loaded)
             assert PositionSizer.MIN_ORDER_SIZE.get("ETH") == original_eth
         finally:
@@ -392,8 +440,8 @@ class TestApplyPairLimits:
 # TESTS: Fallback behavior
 # ═══════════════════════════════════════════════════════════════
 
-class TestFallbackBehavior:
 
+class TestFallbackBehavior:
     def setup_method(self):
         _reset_registry()
 
@@ -415,6 +463,7 @@ class TestFallbackBehavior:
 # ═══════════════════════════════════════════════════════════════
 # RUNNER
 # ═══════════════════════════════════════════════════════════════
+
 
 def run_tests():
     """Simple test runner — no pytest dependency needed."""
@@ -449,9 +498,9 @@ def run_tests():
                 errors.append((test_name, str(e)))
                 print(f"  FAIL  {test_name} (error): {e}")
 
-    print(f"\n  {'='*60}")
-    print(f"  Pair Constants Tests: {passed}/{passed+failed} passed, {failed} failed")
-    print(f"  {'='*60}")
+    print(f"\n  {'=' * 60}")
+    print(f"  Pair Constants Tests: {passed}/{passed + failed} passed, {failed} failed")
+    print(f"  {'=' * 60}")
 
     if errors:
         print("\n  Failures:")

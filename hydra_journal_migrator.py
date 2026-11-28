@@ -36,13 +36,13 @@ Programmatic:
         migrate_trade_log_entries,
     )
 """
+
 from __future__ import annotations
 
 import argparse
 import json
 import os
 import sys
-from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
 # ── Canonical lifecycle states (must stay in sync with hydra_agent.py) ───
@@ -353,7 +353,9 @@ def migrate_legacy_trade_log_file(
                 f"failed to read session snapshot {snap_path}: {type(e).__name__}: {e}"
             ) from e
         if not isinstance(snap, dict):
-            report["actions"].append(f"{os.path.basename(snap_path)} is not a JSON object — skipping")
+            report["actions"].append(
+                f"{os.path.basename(snap_path)} is not a JSON object — skipping"
+            )
         elif "order_journal" in snap:
             report["actions"].append(
                 f"{os.path.basename(snap_path)} already uses order_journal key — idempotent skip"
@@ -392,7 +394,8 @@ def migrate_legacy_trade_log_file(
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
-        "--dir", default=None,
+        "--dir",
+        default=None,
         help="Directory containing the legacy files (default: dir of this script)",
     )
     parser.add_argument("--dry-run", action="store_true")
@@ -406,7 +409,9 @@ def main() -> int:
 
     try:
         report = migrate_legacy_trade_log_file(
-            base_dir, dry_run=args.dry_run, verbose=not args.quiet,
+            base_dir,
+            dry_run=args.dry_run,
+            verbose=not args.quiet,
         )
     except Exception as e:
         print(f"ERROR: migration failed: {type(e).__name__}: {e}", file=sys.stderr)

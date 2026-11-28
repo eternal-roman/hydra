@@ -1,20 +1,23 @@
 """UTC-midnight rollover tests \u2014 daily trades + cost counters both
 zero out when the day key flips."""
-import sys
+
 import pathlib
+import sys
 import tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from hydra_companions.coordinator import CompanionCoordinator
-import hydra_companions.config as cfg
 import hydra_companions.companion as comp_mod
+import hydra_companions.config as cfg
+from hydra_companions.coordinator import CompanionCoordinator
 
 
 class _BC:
     latest_state = {}
-    def broadcast_message(self, *a, **kw): pass
+
+    def broadcast_message(self, *a, **kw):
+        pass
 
 
 class _Agent:

@@ -45,13 +45,13 @@ HYDRA_ROOT = HEARTBEAT_ROOT.parent
 sys.path.insert(0, str(HEARTBEAT_ROOT / "src"))
 sys.path.insert(0, str(HEARTBEAT_ROOT / "tools"))
 
-from heartbeat.config import load_config              # noqa: E402
-from heartbeat.eval.labeler import _ma, _swing_lows   # noqa: E402
-from heartbeat.features.tier0 import robust_atr       # noqa: E402
-
 from hydra_bakeoff import replay_pair, train_weights_and_series  # noqa: E402
 
-FEE = 0.0026          # taker per side (override with --fee-bps)
+from heartbeat.config import load_config  # noqa: E402
+from heartbeat.eval.labeler import _ma, _swing_lows  # noqa: E402
+from heartbeat.features.tier0 import robust_atr  # noqa: E402
+
+FEE = 0.0026  # taker per side (override with --fee-bps)
 BOUNCE_ATR = 1.0
 TARGET_ATR = 3.3
 CRASH_ATR = 3.0
@@ -85,7 +85,7 @@ def causal_setups(candles, config) -> list[dict]:
         ma_i = _ma(closes, MA_P, i)
         if lower < 2 or ma_i is None or candles[i].close >= ma_i:
             continue
-        if any(c.range > CRASH_ATR * atr for c in candles[max(0, i - 3): i + 1]):
+        if any(c.range > CRASH_ATR * atr for c in candles[max(0, i - 3) : i + 1]):
             continue
         low_px = candles[i].low
         bounce_idx = None
@@ -108,8 +108,9 @@ def causal_setups(candles, config) -> list[dict]:
             if candles[j].high >= tgt:
                 label = "reversal"
                 break
-        out.append({"low_idx": i, "low_px": low_px, "atr": atr,
-                    "bounce_idx": bounce_idx, "label": label})
+        out.append(
+            {"low_idx": i, "low_px": low_px, "atr": atr, "bounce_idx": bounce_idx, "label": label}
+        )
     return out
 
 
@@ -129,9 +130,19 @@ def entry_index(candles, s, offset: int):
     return e
 
 
-def simulate(candles, p_series, setups, entry_offset, thr_entry, thr_exit,
-             use_target, inverse=False, lo_ts=None, hi_ts=None,
-             trail_mult=None) -> list[dict]:
+def simulate(
+    candles,
+    p_series,
+    setups,
+    entry_offset,
+    thr_entry,
+    thr_exit,
+    use_target,
+    inverse=False,
+    lo_ts=None,
+    hi_ts=None,
+    trail_mult=None,
+) -> list[dict]:
     """Run the paper book over one time segment. Returns closed trades.
 
     thr_exit=None disables the flow exit; thr_entry=None takes every setup
@@ -181,14 +192,21 @@ def simulate(candles, p_series, setups, entry_offset, thr_entry, thr_exit,
                 k_exit = k
                 break
             max_high = max(max_high, c.high)
-        if exit_px is None:      # tape ended in-position: mark at last close
+        if exit_px is None:  # tape ended in-position: mark at last close
             k_exit = len(candles) - 1
             exit_px, reason = candles[-1].close, "eod"
         ret = exit_px / entry_px - 1.0 - 2 * FEE
-        trades.append({"entry_ts": ts_entry, "entry": entry_px,
-                       "exit": exit_px, "ret": ret, "reason": reason,
-                       "hold": k_exit - e,
-                       "p_entry": round(p, 4) if p is not None else None})
+        trades.append(
+            {
+                "entry_ts": ts_entry,
+                "entry": entry_px,
+                "exit": exit_px,
+                "ret": ret,
+                "reason": reason,
+                "hold": k_exit - e,
+                "p_entry": round(p, 4) if p is not None else None,
+            }
+        )
         in_pos_until = k_exit
     return trades
 
@@ -201,17 +219,21 @@ def stats(trades) -> dict:
     losses = [r for r in rets if r <= 0]
     eq = 1.0
     for r in rets:
-        eq *= (1 + r)
+        eq *= 1 + r
     reasons = {}
     for t in trades:
         reasons[t["reason"]] = reasons.get(t["reason"], 0) + 1
-    return {"n": len(trades), "win_rate": round(len(wins) / len(rets), 3),
-            "avg_ret_pct": round(sum(rets) / len(rets) * 100, 3),
-            "total_ret_pct": round((eq - 1) * 100, 2),
-            "profit_factor": round(sum(wins) / abs(sum(losses)), 2)
-            if losses and sum(losses) != 0 else None,
-            "avg_hold_h": round(sum(t["hold"] for t in trades) / len(trades), 1),
-            "exit_reasons": reasons}
+    return {
+        "n": len(trades),
+        "win_rate": round(len(wins) / len(rets), 3),
+        "avg_ret_pct": round(sum(rets) / len(rets) * 100, 3),
+        "total_ret_pct": round((eq - 1) * 100, 2),
+        "profit_factor": round(sum(wins) / abs(sum(losses)), 2)
+        if losses and sum(losses) != 0
+        else None,
+        "avg_hold_h": round(sum(t["hold"] for t in trades) / len(trades), 1),
+        "exit_reasons": reasons,
+    }
 
 
 def pct(sorted_vals, q):
@@ -227,20 +249,24 @@ def run_pair(pair: str, cfg: dict, train_frac: float) -> dict:
     hi = int(candles[-1].open_ts)
     split = int(lo + (hi - lo) * train_frac)
     info = train_weights_and_series(pair, cfg, candles, rows, split)
-    p_series = {ts: v["p_up"] for ts, v in info["series"].items()
-                if not v["tainted"]}
+    p_series = {ts: v["p_up"] for ts, v in info["series"].items() if not v["tainted"]}
     setups = causal_setups(candles, cfg)
 
     def bh(a, b):
         cs = [c for c in candles if a <= c.open_ts <= b]
         return round((cs[-1].close / cs[0].close - 1) * 100, 2) if len(cs) > 1 else None
 
-    out = {"pair": pair, "window": [lo, hi], "split": split,
-           "n_setups": len(setups),
-           "oos_auc_bounce3": info["test_auc_bounce3"],
-           "buy_hold_train_pct": bh(lo, split),
-           "buy_hold_test_pct": bh(split, hi), "arms": {},
-           "thresholds": {}}
+    out = {
+        "pair": pair,
+        "window": [lo, hi],
+        "split": split,
+        "n_setups": len(setups),
+        "oos_auc_bounce3": info["test_auc_bounce3"],
+        "buy_hold_train_pct": bh(lo, split),
+        "buy_hold_test_pct": bh(split, hi),
+        "arms": {},
+        "thresholds": {},
+    }
 
     for off in (1, 3):
         # train-segment posterior distribution at THIS entry checkpoint
@@ -253,24 +279,36 @@ def run_pair(pair: str, cfg: dict, train_frac: float) -> dict:
             if p is not None:
                 tps.append(p)
         tps.sort()
-        thr = {"p25": pct(tps, 0.25), "p50": pct(tps, 0.50),
-               "p75": pct(tps, 0.75)}
+        thr = {"p25": pct(tps, 0.25), "p50": pct(tps, 0.50), "p75": pct(tps, 0.75)}
         out["thresholds"][f"bounce+{off}"] = thr
         flow_thr = pct(tps, 0.25)
         entry_arms = [("all", None, False)]
         if thr["p50"] is not None:  # gates need a train distribution
-            entry_arms += [("gate_p50", thr["p50"], False),
-                           ("gate_p75", thr["p75"], False),
-                           ("inverse_p50", thr["p50"], True)]
-        exit_arms = [("exitA_flow", flow_thr, False),
-                     ("exitB_tgt+flow", flow_thr, True),
-                     ("exitC_tgt", None, True)]
+            entry_arms += [
+                ("gate_p50", thr["p50"], False),
+                ("gate_p75", thr["p75"], False),
+                ("inverse_p50", thr["p50"], True),
+            ]
+        exit_arms = [
+            ("exitA_flow", flow_thr, False),
+            ("exitB_tgt+flow", flow_thr, True),
+            ("exitC_tgt", None, True),
+        ]
         for seg, a, b in (("train", lo, split), ("test", split, hi)):
             for name, t_e, inv in entry_arms:
                 for ex_name, t_x, use_tgt in exit_arms:
-                    trades = simulate(candles, p_series, setups, off, t_e,
-                                      t_x, use_tgt, inverse=inv,
-                                      lo_ts=a, hi_ts=b)
+                    trades = simulate(
+                        candles,
+                        p_series,
+                        setups,
+                        off,
+                        t_e,
+                        t_x,
+                        use_tgt,
+                        inverse=inv,
+                        lo_ts=a,
+                        hi_ts=b,
+                    )
                     key = f"{seg}.b{off}.{name}.{ex_name}"
                     out["arms"][key] = stats(trades)
             # ORACLE upper bound: perfect foresight enters only labeled
@@ -279,8 +317,9 @@ def run_pair(pair: str, cfg: dict, train_frac: float) -> dict:
             # fees regardless of classifier quality.
             oracle = [s for s in setups if s["label"] == "reversal"]
             for ex_name, t_x, use_tgt in exit_arms:
-                trades = simulate(candles, p_series, oracle, off, None,
-                                  t_x, use_tgt, lo_ts=a, hi_ts=b)
+                trades = simulate(
+                    candles, p_series, oracle, off, None, t_x, use_tgt, lo_ts=a, hi_ts=b
+                )
                 out["arms"][f"{seg}.b{off}.ORACLE.{ex_name}"] = stats(trades)
 
     # Mechanical selection: best TRAIN arm (heartbeat-gated, non-inverse,
@@ -296,9 +335,12 @@ def run_pair(pair: str, cfg: dict, train_frac: float) -> dict:
             best, best_ret = key, s["total_ret_pct"]
     if best:
         test_key = best.replace("train.", "test.")
-        out["selected"] = {"train_arm": best, "train": out["arms"][best],
-                           "oos_verdict_arm": test_key,
-                           "oos_verdict": out["arms"].get(test_key)}
+        out["selected"] = {
+            "train_arm": best,
+            "train": out["arms"][best],
+            "oos_verdict_arm": test_key,
+            "oos_verdict": out["arms"].get(test_key),
+        }
     return out
 
 
@@ -306,22 +348,29 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--pairs", default="BTC/USD,ETH/USD")
     ap.add_argument("--train-frac", type=float, default=0.6)
-    ap.add_argument("--fee-bps", type=float, default=26.0,
-                    help="per-side fee in bps (26 taker default; 16 maker "
-                         "for sensitivity)")
-    ap.add_argument("--out", default=str(HEARTBEAT_ROOT / "evidence" /
-                                         "paper_bounce_sim.json"))
+    ap.add_argument(
+        "--fee-bps",
+        type=float,
+        default=26.0,
+        help="per-side fee in bps (26 taker default; 16 maker for sensitivity)",
+    )
+    ap.add_argument("--out", default=str(HEARTBEAT_ROOT / "evidence" / "paper_bounce_sim.json"))
     args = ap.parse_args()
     global FEE
     FEE = args.fee_bps / 10000.0
     cfg = load_config(None)
-    report = {"generated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-              "fee_per_side": FEE, "pairs": {}}
+    report = {
+        "generated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "fee_per_side": FEE,
+        "pairs": {},
+    }
     for pair in [p.strip() for p in args.pairs.split(",")]:
         r = run_pair(pair, cfg, args.train_frac)
         report["pairs"][pair] = r
-        print(f"\n== {pair}: {r['n_setups']} setups, OOS AUC {r['oos_auc_bounce3']}, "
-              f"B&H test {r['buy_hold_test_pct']}%")
+        print(
+            f"\n== {pair}: {r['n_setups']} setups, OOS AUC {r['oos_auc_bounce3']}, "
+            f"B&H test {r['buy_hold_test_pct']}%"
+        )
         for arm, s in r["arms"].items():
             if arm.startswith("test."):
                 print(f"  {arm:>28}: {s}")

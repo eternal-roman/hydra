@@ -24,8 +24,8 @@ class FeatureContext:
     from trades with ts <= now — nothing else is reachable from here."""
 
     forming: FormingCandle
-    closed: Sequence[ClosedCandle]   # oldest .. newest
-    atr: Optional[float]             # robust ATR frozen at candle open
+    closed: Sequence[ClosedCandle]  # oldest .. newest
+    atr: Optional[float]  # robust ATR frozen at candle open
     config: dict
 
 
@@ -36,22 +36,24 @@ FeatureFn = Callable[[FeatureContext], Optional[float]]
 class Feature:
     name: str
     tier: int
-    inputs: str          # human-readable input description
-    lookback: int        # closed candles required (0 = forming only)
-    hypothesis: str      # one-line falsifiable hypothesis
+    inputs: str  # human-readable input description
+    lookback: int  # closed candles required (0 = forming only)
+    hypothesis: str  # one-line falsifiable hypothesis
     fn: FeatureFn
 
 
 _REGISTRY: dict[str, Feature] = {}
 
 
-def register(name: str, tier: int, inputs: str, lookback: int,
-             hypothesis: str) -> Callable[[FeatureFn], FeatureFn]:
+def register(
+    name: str, tier: int, inputs: str, lookback: int, hypothesis: str
+) -> Callable[[FeatureFn], FeatureFn]:
     def deco(fn: FeatureFn) -> FeatureFn:
         if name in _REGISTRY:
             raise ValueError(f"duplicate feature {name!r}")
         _REGISTRY[name] = Feature(name, tier, inputs, lookback, hypothesis, fn)
         return fn
+
     return deco
 
 
@@ -79,6 +81,8 @@ def enabled_features(config: dict) -> list[Feature]:
 
 def _ensure_loaded() -> None:
     # Import tier modules exactly once so their @register calls run.
-    from . import tier0 as _t0  # noqa: F401
-    from . import tier1 as _t1  # noqa: F401
-    from . import tier2 as _t2  # noqa: F401
+    from . import (
+        tier0 as _t0,  # noqa: F401
+        tier1 as _t1,  # noqa: F401
+        tier2 as _t2,  # noqa: F401
+    )

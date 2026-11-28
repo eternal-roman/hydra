@@ -44,8 +44,7 @@ FEE_BPS = 26.0
 def _p_up_series(pair: str, cfg: dict, ts_start: float, ts_end: float) -> dict[int, float]:
     """Replay tape slice → map candle open_ts (int) → p_up."""
     store = Store(str(HEARTBEAT_ROOT / cfg["store"]["root"]))
-    found = find_weights(pair, TF, store_root=cfg["store"]["root"],
-                         package_root=HEARTBEAT_ROOT)
+    found = find_weights(pair, TF, store_root=cfg["store"]["root"], package_root=HEARTBEAT_ROOT)
     if found:
         apply_weights_to_config(cfg, found[0])
     trades = store.read_tape(pair, TF, ts_start=ts_start, ts_end=ts_end)
@@ -102,26 +101,37 @@ def _x1_stats(trades: list[dict]) -> dict:
 def _seed_universe(db: Path):
     """Breadth requires full universe seeded or gate never opens."""
     from bounce_geometry_study import candles_from_sqlite
+
     from s3bounce import S3Strategy, load_artifact
+
     strat = S3Strategy(load_artifact())
     daily_by = {}
     for asset in strat.universe:
         daily = candles_from_sqlite(str(db), asset, 24)
         if not daily:
             continue
-        rows = [{
-            "ts": c.open_ts, "open": c.open, "high": c.high,
-            "low": c.low, "close": c.close, "volume": getattr(c, "volume", 0.0),
-        } for c in daily]
+        rows = [
+            {
+                "ts": c.open_ts,
+                "open": c.open,
+                "high": c.high,
+                "low": c.low,
+                "close": c.close,
+                "volume": getattr(c, "volume", 0.0),
+            }
+            for c in daily
+        ]
         strat.seed(asset, rows)
         daily_by[asset] = daily
     return strat, daily_by
 
 
-def _simulate_x1_on_entries(pair: str, db: Path, start_ts: float, end_ts: float,
-                            strat=None, daily_by=None):
+def _simulate_x1_on_entries(
+    pair: str, db: Path, start_ts: float, end_ts: float, strat=None, daily_by=None
+):
     """Return list of trade dicts with entry_ts and ret using S3 gate + X1."""
     import paper_bounce_sim as sim
+
     if strat is None or daily_by is None:
         strat, daily_by = _seed_universe(db)
     daily = daily_by.get(pair)
@@ -144,14 +154,16 @@ def _simulate_x1_on_entries(pair: str, db: Path, start_ts: float, end_ts: float,
         s = sig.setup
         if s is None:
             continue
-        entries.append({
-            "entry_ts": float(getattr(daily[sig.entry_idx], "open_ts", ts)),
-            "entry_idx": sig.entry_idx,
-            "low_idx": s.low_idx,
-            "low_px": s.low_px,
-            "atr": s.atr,
-            "score": sig.score,
-        })
+        entries.append(
+            {
+                "entry_ts": float(getattr(daily[sig.entry_idx], "open_ts", ts)),
+                "entry_idx": sig.entry_idx,
+                "low_idx": s.low_idx,
+                "low_px": s.low_px,
+                "atr": s.atr,
+                "score": sig.score,
+            }
+        )
 
     trades = []
     in_pos = -1
@@ -181,15 +193,17 @@ def _simulate_x1_on_entries(pair: str, db: Path, start_ts: float, end_ts: float,
         if exit_px is None:
             continue
         ret = (exit_px / entry_px - 1.0) - 2 * fee
-        trades.append({
-            "pair": pair,
-            "entry_ts": e["entry_ts"],
-            "entry_px": entry_px,
-            "exit_px": exit_px,
-            "ret": ret,
-            "reason": reason,
-            "score": e["score"],
-        })
+        trades.append(
+            {
+                "pair": pair,
+                "entry_ts": e["entry_ts"],
+                "entry_px": entry_px,
+                "exit_px": exit_px,
+                "ret": ret,
+                "reason": reason,
+                "score": e["score"],
+            }
+        )
         in_pos = k_exit
     return trades
 
@@ -203,14 +217,14 @@ def _verdict(stats: dict) -> dict:
     if a["stop_rate"] is None or b["stop_rate"] is None:
         return {"decision": "INCONCLUSIVE", "why": "empty_arm"}
     checks["C1"] = b["stop_rate"] <= a["stop_rate"] - 0.10
-    checks["C2"] = (b["avg_pct"] is not None and a["avg_pct"] is not None
-                    and b["avg_pct"] >= a["avg_pct"] - 0.30)
-    checks["C3"] = (c["stop_rate"] is None or c["n"] == 0
-                    or c["stop_rate"] >= a["stop_rate"])
-    checks["C4"] = (
-        b["stop_rate"] <= (d["stop_rate"] or 1.0) - 0.05
-        or (b["avg_pct"] is not None and d["avg_pct"] is not None
-            and b["avg_pct"] >= d["avg_pct"])
+    checks["C2"] = (
+        b["avg_pct"] is not None
+        and a["avg_pct"] is not None
+        and b["avg_pct"] >= a["avg_pct"] - 0.30
+    )
+    checks["C3"] = c["stop_rate"] is None or c["n"] == 0 or c["stop_rate"] >= a["stop_rate"]
+    checks["C4"] = b["stop_rate"] <= (d["stop_rate"] or 1.0) - 0.05 or (
+        b["avg_pct"] is not None and d["avg_pct"] is not None and b["avg_pct"] >= d["avg_pct"]
     )
     if all(checks.values()):
         return {"decision": "PASS_SHADOW_FILTER", "checks": checks}
@@ -256,8 +270,7 @@ def main() -> int:
         print(f"== {pair}: replay tape + S3 X1 ==")
         series = _p_up_series(pair, dict(cfg), start, end)
         print(f"  posterior candles: {len(series)}")
-        trades = _simulate_x1_on_entries(
-            pair, db, start, end, strat=s3_strat, daily_by=s3_daily)
+        trades = _simulate_x1_on_entries(pair, db, start, end, strat=s3_strat, daily_by=s3_daily)
         print(f"  X1 trades (S3 gated): {len(trades)}")
         A, B, C, D = [], [], [], []
         rng = random.Random(42)
@@ -299,8 +312,7 @@ def main() -> int:
         "coverage_ok_frac": round(cov, 4),
     }
     if cov < 0.50:
-        verdict = {"decision": "INCONCLUSIVE", "why": "C5 coverage < 0.50",
-                   "coverage": cov}
+        verdict = {"decision": "INCONCLUSIVE", "why": "C5 coverage < 0.50", "coverage": cov}
     else:
         verdict = _verdict(pooled_stats)
     pooled_stats["verdict"] = verdict

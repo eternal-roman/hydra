@@ -4,8 +4,8 @@ Validates WS balance message dispatch, asset normalization, currency filtering,
 and latest_balances storage.
 """
 
-import sys
 import os
+import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -17,7 +17,6 @@ def _make_stream(paper=False):
 
 
 class TestBalanceStreamDispatch:
-
     def test_heartbeat_bumps_timestamp(self):
         bs = _make_stream()
         bs._last_heartbeat = 0.0
@@ -26,15 +25,17 @@ class TestBalanceStreamDispatch:
 
     def test_snapshot_stores_nonzero_balances(self):
         bs = _make_stream()
-        bs._on_message({
-            "channel": "balances",
-            "type": "snapshot",
-            "data": [
-                {"asset": "SOL", "balance": 1.44, "asset_class": "currency"},
-                {"asset": "USDC", "balance": 432.70, "asset_class": "currency"},
-                {"asset": "ETH", "balance": 0.0, "asset_class": "currency"},
-            ],
-        })
+        bs._on_message(
+            {
+                "channel": "balances",
+                "type": "snapshot",
+                "data": [
+                    {"asset": "SOL", "balance": 1.44, "asset_class": "currency"},
+                    {"asset": "USDC", "balance": 432.70, "asset_class": "currency"},
+                    {"asset": "ETH", "balance": 0.0, "asset_class": "currency"},
+                ],
+            }
+        )
         bal = bs.latest_balances()
         assert bal["SOL"] == 1.44
         assert bal["USDC"] == 432.70
@@ -43,11 +44,13 @@ class TestBalanceStreamDispatch:
     def test_btc_stays_btc(self):
         """WS returns 'BTC' which is now the canonical form — no normalization needed."""
         bs = _make_stream()
-        bs._on_message({
-            "channel": "balances",
-            "type": "snapshot",
-            "data": [{"asset": "BTC", "balance": 0.003, "asset_class": "currency"}],
-        })
+        bs._on_message(
+            {
+                "channel": "balances",
+                "type": "snapshot",
+                "data": [{"asset": "BTC", "balance": 0.003, "asset_class": "currency"}],
+            }
+        )
         bal = bs.latest_balances()
         assert "BTC" in bal
         assert bal["BTC"] == 0.003
@@ -55,15 +58,17 @@ class TestBalanceStreamDispatch:
     def test_equities_filtered_out(self):
         """Equity/ETF assets should not appear in balances."""
         bs = _make_stream()
-        bs._on_message({
-            "channel": "balances",
-            "type": "snapshot",
-            "data": [
-                {"asset": "USDC", "balance": 100.0, "asset_class": "currency"},
-                {"asset": "AAPL", "balance": 5.0, "asset_class": "equity"},
-                {"asset": "YBTC", "balance": 2.0, "asset_class": "equity"},
-            ],
-        })
+        bs._on_message(
+            {
+                "channel": "balances",
+                "type": "snapshot",
+                "data": [
+                    {"asset": "USDC", "balance": 100.0, "asset_class": "currency"},
+                    {"asset": "AAPL", "balance": 5.0, "asset_class": "equity"},
+                    {"asset": "YBTC", "balance": 2.0, "asset_class": "equity"},
+                ],
+            }
+        )
         bal = bs.latest_balances()
         assert "USDC" in bal
         assert "AAPL" not in bal
@@ -71,27 +76,39 @@ class TestBalanceStreamDispatch:
 
     def test_update_overwrites_balance(self):
         bs = _make_stream()
-        bs._on_message({
-            "channel": "balances", "type": "snapshot",
-            "data": [{"asset": "USDC", "balance": 100.0, "asset_class": "currency"}],
-        })
-        bs._on_message({
-            "channel": "balances", "type": "update",
-            "data": [{"asset": "USDC", "balance": 200.0, "asset_class": "currency"}],
-        })
+        bs._on_message(
+            {
+                "channel": "balances",
+                "type": "snapshot",
+                "data": [{"asset": "USDC", "balance": 100.0, "asset_class": "currency"}],
+            }
+        )
+        bs._on_message(
+            {
+                "channel": "balances",
+                "type": "update",
+                "data": [{"asset": "USDC", "balance": 200.0, "asset_class": "currency"}],
+            }
+        )
         assert bs.latest_balances()["USDC"] == 200.0
 
     def test_balance_drops_to_zero_removed(self):
         bs = _make_stream()
-        bs._on_message({
-            "channel": "balances", "type": "snapshot",
-            "data": [{"asset": "SOL", "balance": 1.0, "asset_class": "currency"}],
-        })
+        bs._on_message(
+            {
+                "channel": "balances",
+                "type": "snapshot",
+                "data": [{"asset": "SOL", "balance": 1.0, "asset_class": "currency"}],
+            }
+        )
         assert "SOL" in bs.latest_balances()
-        bs._on_message({
-            "channel": "balances", "type": "update",
-            "data": [{"asset": "SOL", "balance": 0.0, "asset_class": "currency"}],
-        })
+        bs._on_message(
+            {
+                "channel": "balances",
+                "type": "update",
+                "data": [{"asset": "SOL", "balance": 0.0, "asset_class": "currency"}],
+            }
+        )
         assert "SOL" not in bs.latest_balances()
 
     def test_status_message_ignored(self):
@@ -102,18 +119,24 @@ class TestBalanceStreamDispatch:
 
     def test_non_dict_data_entries_skipped(self):
         bs = _make_stream()
-        bs._on_message({
-            "channel": "balances", "type": "snapshot",
-            "data": ["not a dict", None, 42],
-        })
+        bs._on_message(
+            {
+                "channel": "balances",
+                "type": "snapshot",
+                "data": ["not a dict", None, 42],
+            }
+        )
         assert bs.latest_balances() == {}
 
     def test_missing_asset_skipped(self):
         bs = _make_stream()
-        bs._on_message({
-            "channel": "balances", "type": "snapshot",
-            "data": [{"balance": 100.0, "asset_class": "currency"}],  # no "asset"
-        })
+        bs._on_message(
+            {
+                "channel": "balances",
+                "type": "snapshot",
+                "data": [{"balance": 100.0, "asset_class": "currency"}],  # no "asset"
+            }
+        )
         assert bs.latest_balances() == {}
 
     def test_latest_balances_returns_empty_before_data(self):
@@ -123,31 +146,40 @@ class TestBalanceStreamDispatch:
     def test_balances_channel_bumps_heartbeat(self):
         bs = _make_stream()
         bs._last_heartbeat = 0.0
-        bs._on_message({
-            "channel": "balances", "type": "snapshot",
-            "data": [{"asset": "USDC", "balance": 100.0, "asset_class": "currency"}],
-        })
+        bs._on_message(
+            {
+                "channel": "balances",
+                "type": "snapshot",
+                "data": [{"asset": "USDC", "balance": 100.0, "asset_class": "currency"}],
+            }
+        )
         assert bs._last_heartbeat > time.monotonic() - 1.0
 
     def test_default_asset_class_is_currency(self):
         """If asset_class is missing, default to 'currency' (include it)."""
         bs = _make_stream()
-        bs._on_message({
-            "channel": "balances", "type": "snapshot",
-            "data": [{"asset": "USDC", "balance": 50.0}],  # no asset_class
-        })
+        bs._on_message(
+            {
+                "channel": "balances",
+                "type": "snapshot",
+                "data": [{"asset": "USDC", "balance": 50.0}],  # no asset_class
+            }
+        )
         assert bs.latest_balances()["USDC"] == 50.0
 
     def test_multiple_assets_independent(self):
         bs = _make_stream()
-        bs._on_message({
-            "channel": "balances", "type": "snapshot",
-            "data": [
-                {"asset": "SOL", "balance": 1.0, "asset_class": "currency"},
-                {"asset": "BTC", "balance": 0.003, "asset_class": "currency"},
-                {"asset": "USDC", "balance": 500.0, "asset_class": "currency"},
-            ],
-        })
+        bs._on_message(
+            {
+                "channel": "balances",
+                "type": "snapshot",
+                "data": [
+                    {"asset": "SOL", "balance": 1.0, "asset_class": "currency"},
+                    {"asset": "BTC", "balance": 0.003, "asset_class": "currency"},
+                    {"asset": "USDC", "balance": 500.0, "asset_class": "currency"},
+                ],
+            }
+        )
         bal = bs.latest_balances()
         assert bal["SOL"] == 1.0
         assert bal["BTC"] == 0.003
@@ -160,58 +192,87 @@ class TestBalanceStreamDispatch:
     def test_full_hold_free_is_zero_gross_remains(self):
         """Hold covers gross. Free stays 0 in the map; gross is unchanged."""
         bs = _make_stream()
-        bs._on_message({
-            "channel": "balances", "type": "snapshot",
-            "data": [{
-                "asset": "USD", "balance": 100.0, "hold_trade": 100.0,
-                "asset_class": "currency",
-            }],
-        })
+        bs._on_message(
+            {
+                "channel": "balances",
+                "type": "snapshot",
+                "data": [
+                    {
+                        "asset": "USD",
+                        "balance": 100.0,
+                        "hold_trade": 100.0,
+                        "asset_class": "currency",
+                    }
+                ],
+            }
+        )
         assert bs.latest_balances()["USD"] == 100.0
         assert bs.latest_free_balances() == {"USD": 0.0}
 
     def test_absent_hold_free_equals_gross(self):
         bs = _make_stream()
-        bs._on_message({
-            "channel": "balances", "type": "snapshot",
-            "data": [{"asset": "USD", "balance": 12.5, "asset_class": "currency"}],
-        })
+        bs._on_message(
+            {
+                "channel": "balances",
+                "type": "snapshot",
+                "data": [{"asset": "USD", "balance": 12.5, "asset_class": "currency"}],
+            }
+        )
         assert bs.latest_free_balances()["USD"] == 12.5
         assert bs.latest_balances()["USD"] == 12.5
 
     def test_partial_hold_nets_free(self):
         bs = _make_stream()
-        bs._on_message({
-            "channel": "balances", "type": "snapshot",
-            "data": [{
-                "asset": "USD", "balance": 100.0, "hold_trade": 40.0,
-                "asset_class": "currency",
-            }],
-        })
+        bs._on_message(
+            {
+                "channel": "balances",
+                "type": "snapshot",
+                "data": [
+                    {
+                        "asset": "USD",
+                        "balance": 100.0,
+                        "hold_trade": 40.0,
+                        "asset_class": "currency",
+                    }
+                ],
+            }
+        )
         assert bs.latest_balances()["USD"] == 100.0
         assert bs.latest_free_balances()["USD"] == 60.0
 
     def test_update_before_snapshot_is_partial(self):
         bs = _make_stream()
-        bs._on_message({
-            "channel": "balances", "type": "update",
-            "data": [{
-                "asset": "USD", "balance": 100.0, "hold_trade": 100.0,
-                "asset_class": "currency",
-            }],
-        })
+        bs._on_message(
+            {
+                "channel": "balances",
+                "type": "update",
+                "data": [
+                    {
+                        "asset": "USD",
+                        "balance": 100.0,
+                        "hold_trade": 100.0,
+                        "asset_class": "currency",
+                    }
+                ],
+            }
+        )
         assert bs.free_view_is_complete() is False
         assert bs.latest_free_balances()["USD"] == 0.0
-        bs._on_message({
-            "channel": "balances", "type": "snapshot",
-            "data": [
-                {
-                    "asset": "USD", "balance": 100.0, "hold_trade": 100.0,
-                    "asset_class": "currency",
-                },
-                {"asset": "BTC", "balance": 0.01, "asset_class": "currency"},
-            ],
-        })
+        bs._on_message(
+            {
+                "channel": "balances",
+                "type": "snapshot",
+                "data": [
+                    {
+                        "asset": "USD",
+                        "balance": 100.0,
+                        "hold_trade": 100.0,
+                        "asset_class": "currency",
+                    },
+                    {"asset": "BTC", "balance": 0.01, "asset_class": "currency"},
+                ],
+            }
+        )
         assert bs.free_view_is_complete() is True
         free = bs.latest_free_balances()
         assert free["USD"] == 0.0
@@ -226,7 +287,6 @@ class TestBalanceStreamDispatch:
 
 
 class TestBalanceStreamBuildCmd:
-
     def test_build_cmd(self):
         bs = _make_stream()
         cmd = bs._build_cmd()
@@ -237,7 +297,6 @@ class TestBalanceStreamBuildCmd:
 
 
 class TestBalanceStreamPaper:
-
     def test_paper_mode_healthy(self):
         bs = _make_stream(paper=True)
         bs.start()
@@ -254,7 +313,6 @@ class TestBalanceStreamPaper:
 
 
 class TestBalanceStreamLabel:
-
     def test_label(self):
         bs = _make_stream()
         assert bs._stream_label() == "BALANCE_WS"
@@ -263,6 +321,7 @@ class TestBalanceStreamLabel:
 # ═══════════════════════════════════════════════════════════════
 # RUNNER
 # ���══════════════════════════════════════════════════════════════
+
 
 def run_tests():
     passed = 0
@@ -294,9 +353,9 @@ def run_tests():
                 errors.append((test_name, str(e)))
                 print(f"  FAIL  {test_name} (error): {e}")
 
-    print(f"\n  {'='*60}")
-    print(f"  BalanceStream Tests: {passed}/{passed+failed} passed, {failed} failed")
-    print(f"  {'='*60}")
+    print(f"\n  {'=' * 60}")
+    print(f"  BalanceStream Tests: {passed}/{passed + failed} passed, {failed} failed")
+    print(f"  {'=' * 60}")
     if errors:
         print("\n  Failures:")
         for name, err in errors:
@@ -314,21 +373,35 @@ def test_reconnect_snapshot_drops_assets_absent_from_it():
     reconnect snapshot. Merging kept its stale balance (inflated equity and
     the sticky portfolio peak, phantom base for the SELL preflight)."""
     from hydra_streams import BalanceStream
+
     s = BalanceStream(paper=True)
-    s._on_message({"channel": "balances", "type": "snapshot", "data": [
-        {"asset": "USD", "balance": 1000.0}, {"asset": "BTC", "balance": 0.05}]})
+    s._on_message(
+        {
+            "channel": "balances",
+            "type": "snapshot",
+            "data": [{"asset": "USD", "balance": 1000.0}, {"asset": "BTC", "balance": 0.05}],
+        }
+    )
     assert s.latest_balances() == {"USD": 1000.0, "BTC": 0.05}
-    s._on_message({"channel": "balances", "type": "snapshot", "data": [
-        {"asset": "USD", "balance": 3100.0}]})
+    s._on_message(
+        {"channel": "balances", "type": "snapshot", "data": [{"asset": "USD", "balance": 3100.0}]}
+    )
     assert s.latest_balances() == {"USD": 3100.0}
     assert s.latest_free_balances() == {"USD": 3100.0}
 
 
 def test_update_still_merges_into_the_last_snapshot():
     from hydra_streams import BalanceStream
+
     s = BalanceStream(paper=True)
-    s._on_message({"channel": "balances", "type": "snapshot", "data": [
-        {"asset": "USD", "balance": 1000.0}, {"asset": "BTC", "balance": 0.05}]})
-    s._on_message({"channel": "balances", "type": "update", "data": [
-        {"asset": "BTC", "balance": 0.07}]})
+    s._on_message(
+        {
+            "channel": "balances",
+            "type": "snapshot",
+            "data": [{"asset": "USD", "balance": 1000.0}, {"asset": "BTC", "balance": 0.05}],
+        }
+    )
+    s._on_message(
+        {"channel": "balances", "type": "update", "data": [{"asset": "BTC", "balance": 0.07}]}
+    )
     assert s.latest_balances() == {"USD": 1000.0, "BTC": 0.07}
