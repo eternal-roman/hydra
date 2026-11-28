@@ -38,3 +38,8 @@ export function reduceAuthAck(msg) {
   if (msg && msg.success) return { authed: true, clearLive: false };
   return { authed: false, clearLive: true };
 }
+
+/** The signed-in user is gone from the auth DB. Return to the login screen. */
+export function sessionUserMissing(msg) {
+  return !!(msg && msg.code === "account_required");
+}

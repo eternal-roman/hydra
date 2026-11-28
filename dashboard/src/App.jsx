@@ -6,6 +6,7 @@ import {
   deadManCell,
   finitePct,
   reduceAuthAck,
+  sessionUserMissing,
   shouldApplyLiveState,
   TRADABLE_FALSE_TITLE,
 } from "./liveDisplay.js";
@@ -1394,7 +1395,7 @@ function LoadingScreen({ connected }) {
 
 // ─── Main App ───
 
-export function HydraDashboard({ jwtToken, onLogout }) {
+export function HydraDashboard({ jwtToken, onLogout, keysStatus = "", role = "" }) {
   const [connected, setConnected] = useState(false);
   const [state, setState] = useState(null);
   const [history, setHistory] = useState([]);
@@ -1402,7 +1403,9 @@ export function HydraDashboard({ jwtToken, onLogout }) {
   const [renderLoading, setRenderLoading] = useState(true);
   const [loadingOpacity, setLoadingOpacity] = useState(1);
   // Phase 8: tab switcher + backtest message stash
-  const [activeTab, setActiveTab] = useState("LIVE");   // LIVE | RESEARCH | SETTINGS
+  const [activeTab, setActiveTab] = useState(
+    () => (keysStatus && keysStatus !== "ready" ? "SETTINGS" : "LIVE")
+  );
   // v2.20.0 Research tab state — populated by ws.onmessage cases below.
   const [researchCoverage, setResearchCoverage] = useState(null);
   const [researchLabResult, setResearchLabResult] = useState(null);
@@ -1528,6 +1531,8 @@ export function HydraDashboard({ jwtToken, onLogout }) {
   // in StrictMode which double-mounts in dev). WS callbacks capture the
   // ref closure and bail out cleanly when the component has unmounted.
   const mountedRef = useRef(true);
+  const onLogoutRef = useRef(onLogout);
+  onLogoutRef.current = onLogout;
 
   // Shared state applier — invoked by BOTH the legacy raw-state path and
   // the new wrapped {type:"state", data:state} path.
@@ -1616,6 +1621,12 @@ export function HydraDashboard({ jwtToken, onLogout }) {
               // `connected` tracks authentication, not socket liveness.
               // A late ack from a replaced socket must not auth this one.
               if (wsRef.current !== ws) return;
+              // Users DB was reset (or this JWT names nobody). Back to login
+              // so the operator can save a new account or sign in again.
+              if (sessionUserMissing(msg)) {
+                onLogoutRef.current?.();
+                return;
+              }
               const decision = reduceAuthAck(msg);
               liveAuthedRef.current = decision.authed;
               if (decision.authed) {
@@ -1871,6 +1882,16 @@ export function HydraDashboard({ jwtToken, onLogout }) {
               // secrets only on real success (not optimistic timers).
               try {
                 window.dispatchEvent(new CustomEvent("hydra_save_keys_ack", { detail: msg }));
+              } catch { /* ignore */ }
+              return;
+            case "change_password_ack":
+              try {
+                window.dispatchEvent(new CustomEvent("hydra_change_password_ack", { detail: msg }));
+              } catch { /* ignore */ }
+              return;
+            case "add_user_ack":
+              try {
+                window.dispatchEvent(new CustomEvent("hydra_add_user_ack", { detail: msg }));
               } catch { /* ignore */ }
               return;
             case "start_agent_ack":
@@ -2273,6 +2294,46 @@ export function HydraDashboard({ jwtToken, onLogout }) {
         </div>
       </div>
 
+      {keysStatus && keysStatus !== "ready" && (
+        <div style={{
+          margin: "12px 24px 0",
+          padding: "10px 14px",
+          borderRadius: 6,
+          border: `1px solid ${COLORS.warn}55`,
+          background: `${COLORS.warn}14`,
+          color: COLORS.warn,
+          fontFamily: mono,
+          fontSize: 12,
+          display: "flex",
+          justifyContent: "space-between",
+          alignItems: "center",
+          gap: 12,
+        }}>
+          <span>
+            {keysStatus === "unreadable"
+              ? "Saved Kraken keys could not be read. Sign-in works. The agent from start_all.bat still uses KRAKEN_API_KEY and KRAKEN_API_SECRET from the environment. Settings can replace the saved copy."
+              : "No Kraken keys are saved for this account. Sign-in works. The agent from start_all.bat uses KRAKEN_API_KEY and KRAKEN_API_SECRET from the environment, not this screen. Settings has the steps."}
+          </span>
+          <button
+            type="button"
+            onClick={() => setActiveTab("SETTINGS")}
+            style={{
+              background: "transparent",
+              color: COLORS.warn,
+              border: `1px solid ${COLORS.warn}88`,
+              borderRadius: 4,
+              padding: "6px 10px",
+              fontFamily: mono,
+              fontSize: 11,
+              cursor: "pointer",
+              whiteSpace: "nowrap",
+            }}
+          >
+            Open Settings
+          </button>
+        </div>
+      )}
+
       {/* Phase 8/9: BACKTEST + COMPARE tab content. LIVE falls through to the
           existing grid below. Phase 9: observer modal is also surfaced as a
           floating right-side panel on LIVE when a run is mid-flight. */}
@@ -2298,7 +2359,7 @@ export function HydraDashboard({ jwtToken, onLogout }) {
           <>
             {activeTab === "SETTINGS" && (
               <div style={{ padding: "16px 24px" }}>
-                <SettingsSurface wsSend={sendMessage} />
+                <SettingsSurface wsSend={sendMessage} isAdmin={role === "admin"} />
               </div>
             )}
             {activeTab === "RESEARCH" && (
@@ -3220,8 +3281,14 @@ export function HydraDashboard({ jwtToken, onLogout }) {
 function AuthSurface({ onLogin }) {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [bootstrapCode, setBootstrapCode] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  // Set when the server says this name is not an account. canCreate is
+  // true only while the users table is empty. The first save also needs
+  // the one-time code printed in the agent window.
+  const [accountOffer, setAccountOffer] = useState(null);
   const loginWsRef = useRef(null);
 
   // The login socket is short-lived but was never closed on error and was
@@ -3230,17 +3297,16 @@ function AuthSurface({ onLogin }) {
     try { loginWsRef.current?.close(); } catch { /* already closed */ }
   }, []);
 
-  const handleLogin = async (e) => {
-    e.preventDefault();
-    if (loading) return;
-    setLoading(true);
-    setError("");
-
-    const finish = (ws, msg) => {
+  const openAuthSocket = (kind) => {
+    let settled = false;
+    const finish = (ws, msg, token, keysStatus, role) => {
+      if (settled) return;
+      settled = true;
       if (msg) setError(msg);
       try { ws?.close(); } catch { /* already closed */ }
       if (loginWsRef.current === ws) loginWsRef.current = null;
       setLoading(false);
+      if (token) onLogin(token, keysStatus, role);
     };
 
     try {
@@ -3248,12 +3314,15 @@ function AuthSurface({ onLogin }) {
       try { loginWsRef.current?.close(); } catch { /* already closed */ }
       const ws = new WebSocket(DEFAULT_WS_URL);
       loginWsRef.current = ws;
+      const ackType = kind === "create_account" ? "create_account_ack" : "login_ack";
       ws.onopen = () => {
-        ws.send(JSON.stringify({
-          type: "login",
+        const body = {
+          type: kind,
           username: username.trim(),
           password,
-        }));
+        };
+        if (kind === "create_account") body.bootstrap_code = bootstrapCode.trim();
+        ws.send(JSON.stringify(body));
       };
       ws.onmessage = (event) => {
         let msg;
@@ -3262,33 +3331,54 @@ function AuthSurface({ onLogin }) {
         } catch {
           return;  // ignore anything that is not JSON
         }
-        if (msg.type === "login_ack") {
-          if (msg.success) {
-            finish(ws, "");
-            onLogin(msg.token);
-          } else {
-            finish(ws, msg.error || "Login failed");
-          }
+        if (msg.type !== ackType) return;
+        if (msg.success) {
+          setAccountOffer(null);
+          finish(ws, "", msg.token, msg.keys_status || "ready", msg.user?.role || "");
+        } else if (msg.code === "account_required") {
+          setAccountOffer({ canCreate: !!msg.can_create });
+          finish(ws, msg.error || "A new account is required.");
+        } else {
+          setAccountOffer(null);
+          finish(ws, msg.error || "Login failed");
         }
       };
       ws.onerror = () => {
-        finish(ws, "WebSocket connection failed. Ensure backend is running.");
+        finish(ws, "Cannot reach the login server on port 8765. The agent must be running.");
       };
       ws.onclose = () => {
         // Server hung up before acking (e.g. the unauthenticated-socket
-        // reaper). Without this the button stays disabled forever.
-        if (loginWsRef.current === ws) {
-          loginWsRef.current = null;
-          setLoading(false);
-        }
+        // reaper, or the agent has not bound the port yet).
+        finish(ws, "Cannot reach the login server on port 8765. The agent must be running.");
       };
     } catch (err) {
       // Only a synchronous constructor failure lands here; the async paths
-      // clear `loading` themselves. The old `finally` cleared it immediately,
-      // so the submit button was never actually disabled.
+      // clear `loading` themselves.
       setError(err.message);
       setLoading(false);
     }
+  };
+
+  const handleLogin = (e) => {
+    e.preventDefault();
+    if (loading) return;
+    if (accountOffer?.canCreate) {
+      if (password.length < 8) {
+        setError("Password must be at least 8 characters.");
+        return;
+      }
+      if (password !== confirmPassword) {
+        setError("Passwords do not match.");
+        return;
+      }
+      if (!bootstrapCode.trim()) {
+        setError("Enter the code from the HYDRA Agent window.");
+        return;
+      }
+    }
+    setLoading(true);
+    setError("");
+    openAuthSocket(accountOffer?.canCreate ? "create_account" : "login");
   };
 
   return (
@@ -3303,7 +3393,7 @@ function AuthSurface({ onLogin }) {
         backdropFilter: "blur(12px)",
         border: `1px solid ${COLORS.panelBorder}`,
         borderRadius: 12,
-        width: 380,
+        width: 420,
         boxShadow: `0 8px 32px rgba(0,0,0,0.5), inset 0 0 20px ${COLORS.accent}11`,
         textAlign: "center"
       }}>
@@ -3321,8 +3411,13 @@ function AuthSurface({ onLogin }) {
             WebkitBackgroundClip: "text", WebkitTextFillColor: "transparent",
           }}>HYDRA</h1>
           <div style={{ fontSize: 12, color: COLORS.textMuted, letterSpacing: "0.1em", textTransform: "uppercase", marginTop: 4 }}>
-            Multi-Tenant Protocol
+            {accountOffer?.canCreate ? "First account on this machine" : "Local sign-in"}
           </div>
+          {accountOffer?.canCreate && (
+            <p style={{ fontSize: 12, color: COLORS.textDim, lineHeight: 1.45, margin: "12px 0 0" }}>
+              This is not a Kraken, Coinbase, or Binance login. Type the first-account code printed in the HYDRA Agent window.
+            </p>
+          )}
         </div>
 
         <form onSubmit={handleLogin} style={{ display: "flex", flexDirection: "column", gap: 16 }}>
@@ -3330,7 +3425,10 @@ function AuthSurface({ onLogin }) {
             type="text"
             placeholder="Username"
             value={username}
-            onChange={(e) => setUsername(e.target.value)}
+            onChange={(e) => {
+              setUsername(e.target.value);
+              setAccountOffer(null);
+            }}
             style={{
               padding: "12px 16px", borderRadius: 8, border: `1px solid ${COLORS.panelBorder}`,
               background: `${COLORS.bg}88`, color: COLORS.text, fontFamily: mono, fontSize: 14,
@@ -3348,7 +3446,35 @@ function AuthSurface({ onLogin }) {
               outline: "none", transition: "border-color 0.2s"
             }}
           />
-          {error && <div style={{ color: COLORS.danger, fontSize: 12, marginTop: -4 }}>{error}</div>}
+          {accountOffer?.canCreate && (
+            <>
+              <input
+                type="password"
+                placeholder="Confirm password"
+                value={confirmPassword}
+                onChange={(e) => setConfirmPassword(e.target.value)}
+                style={{
+                  padding: "12px 16px", borderRadius: 8, border: `1px solid ${COLORS.panelBorder}`,
+                  background: `${COLORS.bg}88`, color: COLORS.text, fontFamily: mono, fontSize: 14,
+                  outline: "none", transition: "border-color 0.2s"
+                }}
+              />
+              <input
+                type="text"
+                placeholder="Code from the HYDRA Agent window"
+                value={bootstrapCode}
+                onChange={(e) => setBootstrapCode(e.target.value)}
+                autoComplete="off"
+                spellCheck={false}
+                style={{
+                  padding: "12px 16px", borderRadius: 8, border: `1px solid ${COLORS.panelBorder}`,
+                  background: `${COLORS.bg}88`, color: COLORS.text, fontFamily: mono, fontSize: 14,
+                  outline: "none", transition: "border-color 0.2s"
+                }}
+              />
+            </>
+          )}
+          {error && <div style={{ color: COLORS.danger, fontSize: 12, marginTop: -4, lineHeight: 1.45, overflowWrap: "anywhere" }}>{error}</div>}
           <button
             type="submit"
             disabled={loading}
@@ -3362,7 +3488,11 @@ function AuthSurface({ onLogin }) {
               marginTop: 8
             }}
           >
-            {loading ? "Authenticating..." : "Initialize Session"}
+            {loading
+              ? "Authenticating..."
+              : accountOffer?.canCreate
+                ? "Save this account on this machine"
+                : "Initialize Session"}
           </button>
         </form>
       </div>
@@ -3370,11 +3500,17 @@ function AuthSurface({ onLogin }) {
   );
 }
 
-function SettingsSurface({ wsSend }) {
+function SettingsSurface({ wsSend, isAdmin = false }) {
   const [apiKey, setApiKey] = useState("");
   const [apiSecret, setApiSecret] = useState("");
   const [saving, setSaving] = useState(false);
   const [status, setStatus] = useState(null);
+  const [currentPassword, setCurrentPassword] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [changingPassword, setChangingPassword] = useState(false);
+  const [newUsername, setNewUsername] = useState("");
+  const [newUserPassword, setNewUserPassword] = useState("");
+  const [addingUser, setAddingUser] = useState(false);
 
   // v2.27.6: pass objects to wsSend (sendMessage JSON.stringifies + auth).
   // Double-stringify previously produced character-index payloads with no
@@ -3387,6 +3523,9 @@ function SettingsSurface({ wsSend }) {
         setStatus({ type: "success", msg: "API Keys Saved Securely" });
         setApiKey("");
         setApiSecret("");
+        try {
+          window.dispatchEvent(new CustomEvent("hydra_keys_saved"));
+        } catch { /* ignore */ }
       } else {
         setStatus({
           type: "error",
@@ -3410,11 +3549,37 @@ function SettingsSurface({ wsSend }) {
         });
       }
     };
+    const onPassword = (ev) => {
+      const msg = ev.detail || {};
+      setChangingPassword(false);
+      if (msg.success) {
+        setCurrentPassword("");
+        setNewPassword("");
+        setStatus({ type: "success", msg: "Password saved on this machine" });
+      } else {
+        setStatus({ type: "error", msg: msg.error || "Password was not changed" });
+      }
+    };
+    const onAddUser = (ev) => {
+      const msg = ev.detail || {};
+      setAddingUser(false);
+      if (msg.success) {
+        setNewUsername("");
+        setNewUserPassword("");
+        setStatus({ type: "success", msg: `Account ${msg.username || ""} saved. They sign in with that name.` });
+      } else {
+        setStatus({ type: "error", msg: msg.error || "Account was not added" });
+      }
+    };
     window.addEventListener("hydra_save_keys_ack", onSave);
     window.addEventListener("hydra_start_agent_ack", onStart);
+    window.addEventListener("hydra_change_password_ack", onPassword);
+    window.addEventListener("hydra_add_user_ack", onAddUser);
     return () => {
       window.removeEventListener("hydra_save_keys_ack", onSave);
       window.removeEventListener("hydra_start_agent_ack", onStart);
+      window.removeEventListener("hydra_change_password_ack", onPassword);
+      window.removeEventListener("hydra_add_user_ack", onAddUser);
     };
   }, []);
 
@@ -3447,6 +3612,62 @@ function SettingsSurface({ wsSend }) {
     }, 8000);
   };
 
+  const handleChangePassword = () => {
+    setChangingPassword(true);
+    setStatus(null);
+    const ok = wsSend({
+      type: "change_password",
+      current_password: currentPassword,
+      new_password: newPassword,
+    });
+    if (!ok) {
+      setChangingPassword(false);
+      setStatus({ type: "error", msg: "WebSocket not connected" });
+      return;
+    }
+    setTimeout(() => {
+      setChangingPassword((prev) => {
+        if (prev) {
+          setStatus({
+            type: "error",
+            msg: "No change_password_ack within 8s — check WS auth/server",
+          });
+        }
+        return false;
+      });
+    }, 8000);
+  };
+
+  const handleAddUser = () => {
+    if (newUserPassword.length < 8) {
+      setStatus({ type: "error", msg: "Password must be at least 8 characters." });
+      return;
+    }
+    setAddingUser(true);
+    setStatus(null);
+    const ok = wsSend({
+      type: "add_user",
+      username: newUsername.trim(),
+      password: newUserPassword,
+    });
+    if (!ok) {
+      setAddingUser(false);
+      setStatus({ type: "error", msg: "WebSocket not connected" });
+      return;
+    }
+    setTimeout(() => {
+      setAddingUser((prev) => {
+        if (prev) {
+          setStatus({
+            type: "error",
+            msg: "No add_user_ack within 8s — check WS auth/server",
+          });
+        }
+        return false;
+      });
+    }, 8000);
+  };
+
   const handleStart = () => {
     setStatus({ type: "info", msg: "Starting isolated engine instance..." });
     const jwt = localStorage.getItem("hydra_jwt");
@@ -3459,14 +3680,25 @@ function SettingsSurface({ wsSend }) {
   return (
     <div style={{
       padding: "24px", backgroundColor: COLORS.panel, borderRadius: "8px",
-      border: `1px solid ${COLORS.panelBorder}`, maxWidth: "600px", margin: "32px auto"
+      border: `1px solid ${COLORS.panelBorder}`, maxWidth: "720px", margin: "32px auto"
     }}>
       <h2 style={{ fontSize: "24px", fontWeight: "bold", color: COLORS.text, marginBottom: "24px" }}>Engine Settings</h2>
       
       <div style={{ display: "flex", flexDirection: "column", gap: "24px" }}>
         <div style={{ backgroundColor: "#0f0f11", padding: "16px", borderRadius: "6px", border: `1px solid ${COLORS.panelBorder}` }}>
-          <h3 style={{ fontSize: "18px", color: COLORS.accent, fontWeight: "600", marginBottom: "8px" }}>1. Exchange Credentials</h3>
-          <p style={{ fontSize: "14px", color: COLORS.textDim, marginBottom: "16px" }}>Hydra uses symmetric encryption to store your keys. A unique background engine process will be spawned using your keys.</p>
+          <h3 style={{ fontSize: "18px", color: COLORS.accent, fontWeight: "600", marginBottom: "8px" }}>1. Kraken spot key</h3>
+          <p style={{ fontSize: "14px", color: COLORS.textDim, marginBottom: "12px", lineHeight: 1.5 }}>
+            Hydra places Kraken spot limit orders only. It does not trade Coinbase or Binance.US, and it cannot withdraw. A Coinbase Advanced Trade key is a different credential, and this screen does not accept it. A Binance.US key is not used here either.
+          </p>
+          <ol style={{ fontSize: "13px", color: COLORS.textDim, margin: "0 0 16px", paddingLeft: 18, lineHeight: 1.5 }}>
+            <li>In Kraken Pro, open Settings, then API, and create a spot key. Do not create a Futures key.</li>
+            <li>Turn on Query Funds, Query Open Orders &amp; Trades, Query Closed Orders &amp; Trades, Create &amp; Modify Orders (the form may say Modify Orders), Cancel/Close Orders, and Access WebSocket API (the form may say WebSocket interface).</li>
+            <li>Leave off Withdraw Funds, Deposit Funds, Add Withdrawal Addresses, Earn, Export Data, and key 2FA.</li>
+            <li>Put the key and the private key in the repo .env as KRAKEN_API_KEY and KRAKEN_API_SECRET. Close the agent window and run start_all.bat again. That process is the one that can place orders.</li>
+          </ol>
+          <p style={{ fontSize: "14px", color: COLORS.textDim, marginBottom: "16px", lineHeight: 1.5 }}>
+            The form below only stores a key for an engine started with --user. start_all.bat does not read it. An agent that is already running keeps its environment keys. A broken key does not block sign-in.
+          </p>
           
           <div style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
             <div>
@@ -3487,20 +3719,58 @@ function SettingsSurface({ wsSend }) {
         </div>
 
         <div style={{ backgroundColor: "#0f0f11", padding: "16px", borderRadius: "6px", border: `1px solid ${COLORS.panelBorder}` }}>
-          <h3 style={{ fontSize: "18px", color: COLORS.blue, fontWeight: "600", marginBottom: "8px" }}>2. Launch Engine</h3>
-          <p style={{ fontSize: "14px", color: COLORS.textDim, marginBottom: "16px" }}>Start your isolated background execution engine. The dashboard will automatically reconnect to your engine's live feed.</p>
+          <h3 style={{ fontSize: "18px", color: COLORS.text, fontWeight: "600", marginBottom: "8px" }}>2. Password</h3>
+          <p style={{ fontSize: "14px", color: COLORS.textDim, marginBottom: "16px" }}>Changes the account on this machine. It does not need a working Kraken key.</p>
+          <div style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
+            <input type="password" value={currentPassword} onChange={e => setCurrentPassword(e.target.value)} placeholder="Current password" style={{ width: "100%", backgroundColor: COLORS.bg, border: `1px solid ${COLORS.panelBorder}`, borderRadius: "4px", padding: "8px 12px", color: COLORS.text, outline: "none" }} />
+            <input type="password" value={newPassword} onChange={e => setNewPassword(e.target.value)} placeholder="New password" style={{ width: "100%", backgroundColor: COLORS.bg, border: `1px solid ${COLORS.panelBorder}`, borderRadius: "4px", padding: "8px 12px", color: COLORS.text, outline: "none" }} />
+            <button onClick={handleChangePassword} disabled={changingPassword || !currentPassword || !newPassword} style={{
+              width: "100%", padding: "8px 0", backgroundColor: `${COLORS.text}22`, color: COLORS.text,
+              borderRadius: "4px", fontWeight: "500", border: "none",
+              cursor: (changingPassword || !currentPassword || !newPassword) ? "not-allowed" : "pointer",
+              opacity: (changingPassword || !currentPassword || !newPassword) ? 0.5 : 1
+            }}>
+              {changingPassword ? "Saving password..." : "Save new password"}
+            </button>
+          </div>
+        </div>
+
+        <div style={{ backgroundColor: "#0f0f11", padding: "16px", borderRadius: "6px", border: `1px solid ${COLORS.panelBorder}` }}>
+          <h3 style={{ fontSize: "18px", color: COLORS.blue, fontWeight: "600", marginBottom: "8px" }}>3. Launch Engine</h3>
+          <p style={{ fontSize: "14px", color: COLORS.textDim, marginBottom: "16px", lineHeight: 1.5 }}>Starts a second engine that reads the saved key. If start_all.bat is already running, that window keeps the environment keys. The dashboard then follows the new engine.</p>
           <button onClick={handleStart} style={{
               width: "100%", padding: "8px 0", backgroundColor: `${COLORS.blue}33`, color: COLORS.blue,
               borderRadius: "4px", fontWeight: "500", border: "none", cursor: "pointer"
             }}>Start Hydra Agent</button>
         </div>
 
+        {isAdmin && (
+          <div style={{ backgroundColor: "#0f0f11", padding: "16px", borderRadius: "6px", border: `1px solid ${COLORS.panelBorder}` }}>
+            <h3 style={{ fontSize: "18px", color: COLORS.text, fontWeight: "600", marginBottom: "8px" }}>4. Add an account</h3>
+            <p style={{ fontSize: "14px", color: COLORS.textDim, marginBottom: "16px", lineHeight: 1.5 }}>
+              Adds a person on this machine. They are a user, not an admin. They sign in with this name. You cannot set their Kraken keys or change their password from here.
+            </p>
+            <div style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
+              <input type="text" value={newUsername} onChange={e => setNewUsername(e.target.value)} placeholder="Username" style={{ width: "100%", backgroundColor: COLORS.bg, border: `1px solid ${COLORS.panelBorder}`, borderRadius: "4px", padding: "8px 12px", color: COLORS.text, outline: "none" }} />
+              <input type="password" value={newUserPassword} onChange={e => setNewUserPassword(e.target.value)} placeholder="Password (8 or more characters)" style={{ width: "100%", backgroundColor: COLORS.bg, border: `1px solid ${COLORS.panelBorder}`, borderRadius: "4px", padding: "8px 12px", color: COLORS.text, outline: "none" }} />
+              <button onClick={handleAddUser} disabled={addingUser || !newUsername.trim() || !newUserPassword} style={{
+                width: "100%", padding: "8px 0", backgroundColor: `${COLORS.text}22`, color: COLORS.text,
+                borderRadius: "4px", fontWeight: "500", border: "none",
+                cursor: (addingUser || !newUsername.trim() || !newUserPassword) ? "not-allowed" : "pointer",
+                opacity: (addingUser || !newUsername.trim() || !newUserPassword) ? 0.5 : 1
+              }}>
+                {addingUser ? "Saving account..." : "Add account"}
+              </button>
+            </div>
+          </div>
+        )}
+
         {status && (
           <div style={{
             padding: "12px", borderRadius: "4px", textAlign: "center", fontSize: "14px",
-            backgroundColor: status.type === 'success' ? `${COLORS.accent}1A` : `${COLORS.blue}1A`,
-            color: status.type === 'success' ? COLORS.accent : COLORS.blue,
-            border: `1px solid ${status.type === 'success' ? `${COLORS.accent}33` : `${COLORS.blue}33`}`
+            backgroundColor: status.type === "success" ? `${COLORS.accent}1A` : status.type === "error" ? `${COLORS.danger}1A` : `${COLORS.blue}1A`,
+            color: status.type === "success" ? COLORS.accent : status.type === "error" ? COLORS.danger : COLORS.blue,
+            border: `1px solid ${status.type === "success" ? `${COLORS.accent}33` : status.type === "error" ? `${COLORS.danger}33` : `${COLORS.blue}33`}`
           }}>
             {status.msg}
           </div>
@@ -3512,20 +3782,43 @@ function SettingsSurface({ wsSend }) {
 
 export default function App() {
   const [jwtToken, setJwtToken] = useState(() => localStorage.getItem("hydra_jwt") || "");
+  const [keysStatus, setKeysStatus] = useState(() => sessionStorage.getItem("hydra_keys_status") || "");
+  const [role, setRole] = useState(() => localStorage.getItem("hydra_role") || "");
 
-  const handleLogin = (token) => {
+  useEffect(() => {
+    const onSaved = () => {
+      sessionStorage.removeItem("hydra_keys_status");
+      setKeysStatus("");
+    };
+    window.addEventListener("hydra_keys_saved", onSaved);
+    return () => window.removeEventListener("hydra_keys_saved", onSaved);
+  }, []);
+
+  const handleLogin = (token, status, nextRole) => {
     setJwtToken(token);
     localStorage.setItem("hydra_jwt", token);
+    const next = status && status !== "ready" ? status : "";
+    if (next) sessionStorage.setItem("hydra_keys_status", next);
+    else sessionStorage.removeItem("hydra_keys_status");
+    setKeysStatus(next);
+    const roleValue = nextRole || "";
+    if (roleValue) localStorage.setItem("hydra_role", roleValue);
+    else localStorage.removeItem("hydra_role");
+    setRole(roleValue);
   };
 
   const handleLogout = () => {
     setJwtToken("");
+    setRole("");
     localStorage.removeItem("hydra_jwt");
+    localStorage.removeItem("hydra_role");
+    sessionStorage.removeItem("hydra_keys_status");
+    setKeysStatus("");
   };
 
   if (!jwtToken) {
     return <AuthSurface onLogin={handleLogin} />;
   }
 
-  return <HydraDashboard jwtToken={jwtToken} onLogout={handleLogout} />;
+  return <HydraDashboard jwtToken={jwtToken} onLogout={handleLogout} keysStatus={keysStatus} role={role} />;
 }

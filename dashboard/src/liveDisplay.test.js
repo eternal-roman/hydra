@@ -5,6 +5,7 @@ import {
   deadManCell,
   finitePct,
   reduceAuthAck,
+  sessionUserMissing,
   shouldApplyLiveState,
   TRADABLE_FALSE_TITLE,
 } from "./liveDisplay.js";
@@ -43,4 +44,7 @@ test("state frames wait for this socket's auth_ack, and failure clears live stat
   assert.deepEqual(reduceAuthAck({ success: true }), { authed: true, clearLive: false });
   assert.deepEqual(reduceAuthAck({ success: false }), { authed: false, clearLive: true });
   assert.deepEqual(reduceAuthAck({}), { authed: false, clearLive: true });
+  assert.equal(sessionUserMissing({ code: "account_required" }), true);
+  assert.equal(sessionUserMissing({ success: false, error: "auth_required" }), false);
+  assert.equal(sessionUserMissing(null), false);
 });

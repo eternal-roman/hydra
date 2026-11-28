@@ -395,6 +395,7 @@ class HydraAgent:
         reset_params: bool = False,
         resume: bool = False,
         demo: bool = False,
+        broadcaster: Optional[DashboardBroadcaster] = None,
     ):
         self.pairs = pairs
         # Derive the active TradingTriangle from the pair list. None when
@@ -560,8 +561,9 @@ class HydraAgent:
         except Exception as e:
             print(f"  [WARN] Heartbeat surface unavailable: {e}")
 
-        # Dashboard broadcaster
-        self.broadcaster = DashboardBroadcaster(port=ws_port)
+        # Dashboard broadcaster. main() may already be listening so a
+        # Kraken failure during pair discovery cannot take sign-in down.
+        self.broadcaster = broadcaster or DashboardBroadcaster(port=ws_port)
 
         # ─── Backtest subsystem (v2.10.0, Phase 6) ─────────────────────
         # Strictly additive. Kill-switchable via HYDRA_BACKTEST_DISABLED=1
@@ -6651,6 +6653,11 @@ def main():
     add_config_args(parser)
 
     args = parser.parse_args()
+    # Login, account create, and Settings live on this socket. Bind it
+    # before any Kraken call so a bad API key cannot take the UI down.
+    login_ws = DashboardBroadcaster(port=args.ws_port)
+    login_ws.start()
+    print(f"  [WS] Login server starting on ws://{login_ws.host}:{login_ws.port}")
     if args.pairs.strip().lower() == "auto":
         if args.demo:
             print("  [AUTO-PAIRS] --demo has no exchange account; using the default core pairs")
@@ -6659,7 +6666,12 @@ def main():
             _dq = args.quote
             print(f"\n  [AUTO-PAIRS] Discovering held assets (quote preference: "
                   f"USDC if funded, else {_dq})...")
-            pairs = discover_portfolio_pairs(default_quote=_dq)
+            try:
+                pairs = discover_portfolio_pairs(default_quote=_dq)
+            except Exception as e:
+                print(f"  [AUTO-PAIRS] discovery failed ({type(e).__name__}: {e}) "
+                      f"— using the default cores. Sign-in stays up.")
+                pairs = [f"BTC/{_dq}", f"ETH/{_dq}", f"ZEC/{_dq}"]
     else:
         pairs = [p.strip() for p in args.pairs.split(",")]
     candle_interval = args.candle_interval
@@ -6705,6 +6717,7 @@ def main():
         reset_params=args.reset_params,
         resume=args.resume and not args.demo,
         demo=args.demo,
+        broadcaster=login_ws,
     )
     agent.run()
 

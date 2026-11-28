@@ -124,23 +124,185 @@ class DashboardBroadcaster:
         
         # Register core auth handlers
         self.register_handler("login", self._handle_login)
+        self.register_handler("create_account", self._handle_create_account)
         self.register_handler("save_keys", self._handle_save_keys)
+        self.register_handler("change_password", self._handle_change_password)
+        self.register_handler("add_user", self._handle_add_user)
         self.register_handler("start_agent", self._handle_start_agent)
         self.register_handler("stop_agent", self._handle_stop_agent)
+        # Printed once, only while the users table is empty. Never written
+        # to the token file and never returned on the socket.
+        self.bootstrap_code = None
+        try:
+            if hydra_auth.count_users() == 0:
+                self._ensure_bootstrap_code()
+        except Exception as e:
+            print(f"[AUTH] Could not check accounts at startup: {type(e).__name__}")
+
+    def _login_ok(self, user: dict) -> dict:
+        token = hydra_auth.create_access_token(
+            {"sub": user["username"], "role": user["role"]}
+        )
+        return {
+            "success": True,
+            "token": token,
+            "user": user,
+            # Missing or unreadable Kraken keys do not fail sign-in.
+            "keys_status": hydra_auth.kraken_key_status(user["username"]),
+        }
+
+    def _ensure_bootstrap_code(self) -> str:
+        code = getattr(self, "bootstrap_code", None)
+        if isinstance(code, str) and code:
+            return code
+        code = secrets.token_hex(3)
+        self.bootstrap_code = code
+        print(
+            "[AUTH] No accounts on this machine. "
+            f"First-account code: {code}"
+        )
+        return code
+
+    def _bootstrap_matches(self, offered) -> bool:
+        expected = self._ensure_bootstrap_code()
+        given = offered.strip() if isinstance(offered, str) else ""
+        if len(given) != len(expected):
+            return False
+        return secrets.compare_digest(given, expected)
+
+    def _account_required(self, *, can_create: bool) -> dict:
+        if can_create:
+            self._ensure_bootstrap_code()
+            error = "No account on this machine. A new account is required."
+        else:
+            error = (
+                "No account for this username. A new account is required. "
+                "An admin can add one in Settings, or run: "
+                "python hydra_auth.py create-user <username>"
+            )
+        body = {
+            "success": False,
+            "error": error,
+            "code": "account_required",
+            "can_create": can_create,
+        }
+        if can_create:
+            body["bootstrap_required"] = True
+        return body
+
+    def _other_account(self, payload: dict, username: str, error: str):
+        named = payload.get("username")
+        if not isinstance(named, str):
+            return None
+        named = named.strip()
+        if named and named.lower() != (username or "").lower():
+            return {"success": False, "error": error}
+        return None
 
     def _handle_login(self, payload: dict) -> dict:
-        username = payload.get("username")
-        password = payload.get("password")
+        username = (payload.get("username") or "").strip()
+        password = payload.get("password") or ""
         if not username or not password:
             return {"success": False, "error": "Missing credentials"}
-            
+
         user = hydra_auth.authenticate_user(username, password)
         if user:
-            token = hydra_auth.create_access_token(
-                {"sub": user["username"], "role": user["role"]}
-            )
-            return {"success": True, "token": token, "user": user}
-        return {"success": False, "error": "Invalid credentials"}
+            return self._login_ok(user)
+        if hydra_auth.user_exists(username):
+            return {
+                "success": False,
+                "error": (
+                    "Invalid credentials. Reset an existing account with: "
+                    "python hydra_auth.py reset-password <username>"
+                ),
+            }
+        return self._account_required(can_create=hydra_auth.count_users() == 0)
+
+    def _handle_create_account(self, payload: dict) -> dict:
+        """First local account only, and only with the console code.
+
+        The code is compared here and never copied into the reply.
+        """
+        username = (payload.get("username") or "").strip()
+        password = payload.get("password") if isinstance(payload.get("password"), str) else ""
+        if not username or not password:
+            return {"success": False, "error": "Missing credentials"}
+        if hydra_auth.count_users() != 0:
+            return self._account_required(can_create=False)
+        if len(password) < 8:
+            return {
+                "success": False,
+                "error": "Password must be at least 8 characters",
+                "code": "account_required",
+                "can_create": True,
+                "bootstrap_required": True,
+            }
+        if not self._bootstrap_matches(payload.get("bootstrap_code")):
+            return {
+                "success": False,
+                "error": "That code does not match the one in the HYDRA Agent window.",
+                "code": "account_required",
+                "can_create": True,
+                "bootstrap_required": True,
+            }
+        if not hydra_auth.create_user(username, password, role="admin"):
+            return self._account_required(can_create=False)
+        self.bootstrap_code = None
+        user = hydra_auth.authenticate_user(username, password)
+        if not user:
+            return {
+                "success": False,
+                "error": "Account was saved but sign-in failed",
+            }
+        return self._login_ok(user)
+
+    def _handle_change_password(self, payload: dict) -> dict:
+        jwt_token = payload.get("jwt")
+        if not jwt_token:
+            return {"success": False, "error": "Unauthorized"}
+        user_info = hydra_auth.verify_token(jwt_token)
+        if not user_info:
+            return {"success": False, "error": "Invalid token"}
+        username = user_info.get("sub") or ""
+        if not hydra_auth.user_exists(username):
+            return self._account_required(can_create=hydra_auth.count_users() == 0)
+        blocked = self._other_account(
+            payload, username, "You can only change your own password",
+        )
+        if blocked:
+            return blocked
+        current = payload.get("current_password") or ""
+        new_password = payload.get("new_password") or ""
+        if not current or not new_password:
+            return {"success": False, "error": "Missing password"}
+        if not hydra_auth.authenticate_user(username, current):
+            return {"success": False, "error": "Current password is wrong"}
+        if not hydra_auth.set_password(username, new_password):
+            return {"success": False, "error": "Could not save the new password"}
+        return {"success": True}
+
+    def _handle_add_user(self, payload: dict) -> dict:
+        """Signed-in admin adds a role=user account. Not a public signup."""
+        jwt_token = payload.get("jwt")
+        if not jwt_token:
+            return {"success": False, "error": "Unauthorized"}
+        user_info = hydra_auth.verify_token(jwt_token)
+        if not user_info:
+            return {"success": False, "error": "Invalid token"}
+        caller = hydra_auth.get_user(user_info.get("sub") or "")
+        if not caller:
+            return self._account_required(can_create=hydra_auth.count_users() == 0)
+        if caller.get("role") != "admin":
+            return {"success": False, "error": "Only an admin can add an account"}
+        username = (payload.get("username") or "").strip()
+        password = payload.get("password") if isinstance(payload.get("password"), str) else ""
+        if not username or not password:
+            return {"success": False, "error": "Missing credentials"}
+        if len(password) < 8:
+            return {"success": False, "error": "Password must be at least 8 characters"}
+        if not hydra_auth.create_user(username, password, role="user"):
+            return {"success": False, "error": "That username already exists"}
+        return {"success": True, "username": username, "role": "user"}
         
     def _handle_save_keys(self, payload: dict) -> dict:
         jwt_token = payload.get("jwt")
@@ -152,7 +314,21 @@ class DashboardBroadcaster:
             return {"success": False, "error": "Invalid token"}
             
         username = user_info.get("sub")
-        conn = sqlite3.connect("hydra_users.db")
+        blocked = self._other_account(
+            payload, username or "",
+            "You can only save keys for your own account",
+        )
+        if blocked:
+            return blocked
+        if hydra_auth.fernet is None:
+            return {
+                "success": False,
+                "error": (
+                    "Encryption key is unusable. Sign-in works; "
+                    "the keys were not saved."
+                ),
+            }
+        conn = sqlite3.connect(hydra_auth.DB_PATH)
         c = conn.cursor()
         c.execute(
             "SELECT id FROM users WHERE username = ? COLLATE NOCASE",
@@ -167,13 +343,17 @@ class DashboardBroadcaster:
         user_id = row[0]
         api_key = payload.get("api_key")
         api_secret = payload.get("api_secret")
-        exchange = payload.get("exchange", "kraken")
+        exchange = payload.get("exchange") or "kraken"
+        if exchange != "kraken":
+            return {"success": False, "error": "Hydra saves Kraken spot keys only"}
         
         if not api_key or not api_secret:
             return {"success": False, "error": "Missing API key or secret"}
             
         success = hydra_auth.save_api_keys(user_id, exchange, api_key, api_secret)
-        return {"success": success}
+        if not success:
+            return {"success": False, "error": "Could not save API keys"}
+        return {"success": True}
 
     def _handle_start_agent(self, payload: dict) -> dict:
         jwt_token = payload.get("jwt")
@@ -182,6 +362,12 @@ class DashboardBroadcaster:
         if not user_info: return {"success": False, "error": "Invalid token"}
         
         username = user_info.get("sub")
+        blocked = self._other_account(
+            payload, username or "",
+            "You can only start an agent for your own account",
+        )
+        if blocked:
+            return blocked
         if username in self.active_agents:
             # Agent already running for this user
             return {"success": True, "port": self.active_agents[username]["port"]}
@@ -211,6 +397,12 @@ class DashboardBroadcaster:
         if not user_info: return {"success": False, "error": "Invalid token"}
         
         username = user_info.get("sub")
+        blocked = self._other_account(
+            payload, username or "",
+            "You can only stop an agent for your own account",
+        )
+        if blocked:
+            return blocked
         if username not in self.active_agents:
             return {"success": False, "error": "Agent not running"}
             
@@ -241,7 +433,14 @@ class DashboardBroadcaster:
                 print(f"  [WS] Failed to write token file {path}: {e}")
 
     def start(self):
-        """Start WebSocket server in a background thread."""
+        """Start WebSocket server in a background thread.
+
+        A second call while the thread is alive does nothing. `main`
+        binds this socket before any Kraken call, and `run` calls
+        `start` again once the agent exists.
+        """
+        if self._thread is not None and self._thread.is_alive():
+            return
         self._thread = threading.Thread(target=self._run_loop, daemon=True)
         self._thread.start()
 
@@ -263,6 +462,9 @@ class DashboardBroadcaster:
         except ImportError:
             print("  [WS] websockets package not installed — dashboard feed disabled")
             print("  [WS] Install with: pip install websockets")
+        except OSError as e:
+            print(f"  [WS] Dashboard server failed to bind "
+                  f"ws://{self.host}:{self.port}: {e}")
 
     def stop(self):
         """Stop the server and gracefully terminate all managed agent processes."""
@@ -397,14 +599,29 @@ class DashboardBroadcaster:
         # because it needs the websocket itself, which handlers never see.
         if msg_type == "auth":
             ok = self._client_authenticated(msg)
+            # A browser can still hold a JWT after the users DB was reset.
+            # The process token is valid, but that sign-in no longer names
+            # an account. Say so, and do not hand it account state.
+            user_missing = False
+            jwt_token = msg.get("jwt") or ""
+            if ok and isinstance(jwt_token, str) and jwt_token:
+                info = hydra_auth.verify_token(jwt_token)
+                sub = info.get("sub") if isinstance(info, dict) else None
+                if not sub or not hydra_auth.user_exists(str(sub)):
+                    user_missing = True
+                    ok = False
             if ok:
                 await self._promote_client(websocket)
             try:
-                await websocket.send(json.dumps({
-                    "type": "auth_ack",
-                    "success": ok,
-                    **({} if ok else {"error": "auth_required"}),
-                }))
+                body = {"type": "auth_ack", "success": ok}
+                if user_missing:
+                    body["code"] = "account_required"
+                    body["error"] = (
+                        "No account for this sign-in. A new account is required."
+                    )
+                elif not ok:
+                    body["error"] = "auth_required"
+                await websocket.send(json.dumps(body))
             except Exception as e:
                 import logging; logging.warning(f"Ignored exception: {e}")
             return
@@ -413,8 +630,10 @@ class DashboardBroadcaster:
         if handler is None:
             return
         # Authentication logic
-        if msg_type == "login":
-            is_authenticated = True  # Login endpoint is public
+        # Sign-in and the empty-database account create stay public.
+        # They must not wait on the per-process token or on Kraken.
+        if msg_type in ("login", "create_account"):
+            is_authenticated = True
         else:
             is_authenticated = self._client_authenticated(msg)
             # A command carrying a valid credential also promotes the socket,

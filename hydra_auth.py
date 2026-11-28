@@ -9,7 +9,11 @@ v2.17.1 hardening:
   undecryptable on the next process start.
 - No hardcoded `admin/admin` default. First-run admin creation requires
   `HYDRA_ADMIN_PASSWORD`; otherwise a bootstrap instruction is printed
-  and no user is seeded. For manual provisioning use the CLI:
+  and no user is seeded. An empty users table does not treat a typed
+  login as that account. The dashboard is told a new account is required.
+  The first account is saved only with the one-time code the agent prints.
+  A later unknown name is refused.
+  For manual provisioning use the CLI:
       python hydra_auth.py create-user <username> [--admin]
       python hydra_auth.py reset-password <username>
 """
@@ -97,8 +101,23 @@ def _resolve_secrets() -> Tuple[str, str]:
     return jwt_secret, enc_key
 
 
+def _build_fernet(key: str):
+    """None when the key cannot encrypt. Sign-in must still work."""
+    try:
+        return Fernet(key.encode() if isinstance(key, str) else key)
+    except Exception as e:
+        print(
+            "[AUTH] WARNING: encryption key is unusable "
+            f"({type(e).__name__}). Sign-in still works. Stored API secrets "
+            "cannot be read until HYDRA_ENCRYPTION_KEY or "
+            f"{AUTH_STATE_PATH} holds a valid Fernet key.",
+            file=sys.stderr,
+        )
+        return None
+
+
 SECRET_KEY, ENCRYPTION_KEY = _resolve_secrets()
-fernet = Fernet(ENCRYPTION_KEY.encode())
+fernet = _build_fernet(ENCRYPTION_KEY)
 
 pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
 
@@ -206,7 +225,17 @@ def authenticate_user(username: str, password: str) -> Optional[Dict]:
         return None
 
     user_id, u_name, p_hash, role = user
-    if pwd_context.verify(password, p_hash):
+    try:
+        verified = pwd_context.verify(password, p_hash)
+    except Exception as e:
+        import logging
+        # A reset that left a non-bcrypt hash must not take the login
+        # server down. The caller reports it as a failed sign-in.
+        logging.error(
+            "password verify failed for %s: %s", u_name, type(e).__name__,
+        )
+        return None
+    if verified:
         return {"id": user_id, "username": u_name, "role": role}
     return None
 
@@ -231,6 +260,10 @@ def verify_token(token: str) -> Optional[Dict]:
 
 def save_api_keys(user_id: int, exchange: str, api_key: str, api_secret: str) -> bool:
     """Securely encrypt and save API keys for a user/exchange."""
+    if fernet is None:
+        import logging
+        logging.error("Refusing to save API keys: encryption key is unusable")
+        return False
     encrypted_secret = fernet.encrypt(api_secret.encode()).decode()
     try:
         conn = sqlite3.connect(DB_PATH)
@@ -287,6 +320,64 @@ def get_api_keys_by_username(username: str, exchange: str) -> Optional[Dict[str,
     if not row:
         return None
     return get_api_keys(row[0], exchange)
+
+
+def count_users() -> int:
+    conn = sqlite3.connect(DB_PATH)
+    try:
+        row = conn.execute("SELECT COUNT(*) FROM users").fetchone()
+        return int(row[0] if row else 0)
+    finally:
+        conn.close()
+
+
+def user_exists(username: str) -> bool:
+    return get_user(username) is not None
+
+
+def get_user(username: str) -> Optional[Dict]:
+    """id, username, and role from the database. No password."""
+    username = (username or "").strip()
+    if not username:
+        return None
+    conn = sqlite3.connect(DB_PATH)
+    try:
+        row = conn.execute(
+            "SELECT id, username, role FROM users "
+            "WHERE username = ? COLLATE NOCASE",
+            (username,),
+        ).fetchone()
+    finally:
+        conn.close()
+    if not row:
+        return None
+    return {"id": row[0], "username": row[1], "role": row[2]}
+
+
+def kraken_key_status(username: str, exchange: str = "kraken") -> str:
+    """`ready`, `missing`, or `unreadable`. Never raises or returns secrets."""
+    if fernet is None:
+        return "unreadable"
+    username = (username or "").strip()
+    if not username:
+        return "missing"
+    conn = sqlite3.connect(DB_PATH)
+    try:
+        row = conn.execute(
+            "SELECT k.api_secret_encrypted FROM api_keys k "
+            "JOIN users u ON u.id = k.user_id "
+            "WHERE u.username = ? COLLATE NOCASE AND k.exchange = ?",
+            (username, exchange),
+        ).fetchone()
+    finally:
+        conn.close()
+    if not row or not row[0]:
+        return "missing"
+    try:
+        fernet.decrypt(str(row[0]).encode())
+    except Exception:
+        return "unreadable"
+    return "ready"
 
 
 def _read_cli_password(username: str) -> Optional[str]:

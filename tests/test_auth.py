@@ -298,5 +298,216 @@ class TestCreateUserCli(unittest.TestCase):
             self.assertEqual(r.returncode, 0, r.stderr)
 
 
+class TestEmptyDbAndBrokenKeys(unittest.TestCase):
+    """A wiped users DB or a bad encryption key must not make sign-in impossible."""
+
+    def _broadcaster(self):
+        return (
+            "b = hydra_ws_server.DashboardBroadcaster.__new__("
+            "hydra_ws_server.DashboardBroadcaster);"
+            "b.production_mode = False;"
+            "b.auth_token = 'tok';"
+            "b.bootstrap_code = 'c0de00';"
+            "b.clients = set();"
+            "b.pending = set();"
+            "b.latest_state = {};"
+            "b.active_agents = {};"
+            "b.next_agent_port = 8766;"
+            "b._handlers = {"
+            "'login': lambda p: hydra_ws_server.DashboardBroadcaster._handle_login(b, p),"
+            "'create_account': lambda p: hydra_ws_server.DashboardBroadcaster._handle_create_account(b, p),"
+            "'change_password': lambda p: hydra_ws_server.DashboardBroadcaster._handle_change_password(b, p),"
+            "'add_user': lambda p: hydra_ws_server.DashboardBroadcaster._handle_add_user(b, p),"
+            "'save_keys': lambda p: hydra_ws_server.DashboardBroadcaster._handle_save_keys(b, p),"
+            "'start_agent': lambda p: hydra_ws_server.DashboardBroadcaster._handle_start_agent(b, p),"
+            "};"
+        )
+
+    def test_empty_db_login_offers_create_and_does_not_insert(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            env = _fresh_auth_env(Path(tmp))
+            r = _run_in_subprocess(env, (
+                "import json, hydra_auth, hydra_ws_server;"
+                "from pathlib import Path;"
+                + self._broadcaster() +
+                "ack = hydra_ws_server.DashboardBroadcaster._handle_login("
+                "b, {'username': 'new-operator', 'password': 'first-pw'});"
+                "assert ack.get('code') == 'account_required', ack;"
+                "assert ack.get('can_create') is True, ack;"
+                "assert ack.get('bootstrap_required') is True, ack;"
+                "assert ack.get('success') is False;"
+                "assert 'c0de00' not in json.dumps(ack);"
+                "assert hydra_auth.count_users() == 0;"
+                "tok = Path(hydra_auth.DB_PATH).parent / 'ws_token.json';"
+                "b.TOKEN_FILES = [tok];"
+                "b.TOKEN_FILE_SENTINELS = {};"
+                "b._write_token_files();"
+                "body = tok.read_text();"
+                "assert 'c0de00' not in body and 'bootstrap' not in body, body;"
+                "print('OK')"
+            ))
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn("OK", r.stdout)
+
+    def test_create_then_unknown_name_and_bad_password_stay_distinct(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            env = _fresh_auth_env(Path(tmp))
+            script = (
+                "import asyncio, json, hydra_auth, hydra_ws_server\n"
+                + self._broadcaster().replace(";", "\n") +
+                "\n"
+                "class WS:\n"
+                "    def __init__(self):\n"
+                "        self.sent = []\n"
+                "    async def send(self, raw):\n"
+                "        self.sent.append(raw)\n"
+                "async def go():\n"
+                "    ws = WS()\n"
+                "    await b._dispatch_inbound(json.dumps({'type': 'login', 'username': 'new-operator', 'password': 'first-pw'}), ws)\n"
+                "    ack = json.loads(ws.sent[-1])\n"
+                "    assert ack['code'] == 'account_required' and ack['can_create'] is True, ack\n"
+                "    assert ack.get('bootstrap_required') is True\n"
+                "    assert 'c0de00' not in ws.sent[-1]\n"
+                "    assert hydra_auth.count_users() == 0\n"
+                "    ws = WS()\n"
+                "    await b._dispatch_inbound(json.dumps({'type': 'create_account', 'username': 'new-operator', 'password': 'first-pw'}), ws)\n"
+                "    ack = json.loads(ws.sent[-1])\n"
+                "    assert ack['success'] is False and ack['can_create'] is True, ack\n"
+                "    assert 'c0de00' not in ws.sent[-1]\n"
+                "    assert hydra_auth.count_users() == 0\n"
+                "    ws = WS()\n"
+                "    await b._dispatch_inbound(json.dumps({'type': 'create_account', 'username': 'new-operator', 'password': 'short', 'bootstrap_code': 'c0de00'}), ws)\n"
+                "    ack = json.loads(ws.sent[-1])\n"
+                "    assert ack['success'] is False and '8' in ack['error'], ack\n"
+                "    assert hydra_auth.count_users() == 0\n"
+                "    ws = WS()\n"
+                "    await b._dispatch_inbound(json.dumps({'type': 'create_account', 'username': 'new-operator', 'password': 'first-pw', 'bootstrap_code': 'ffffff'}), ws)\n"
+                "    ack = json.loads(ws.sent[-1])\n"
+                "    assert ack['success'] is False and ack['can_create'] is True, ack\n"
+                "    assert 'c0de00' not in ws.sent[-1]\n"
+                "    assert hydra_auth.count_users() == 0\n"
+                "    ws = WS()\n"
+                "    await b._dispatch_inbound(json.dumps({'type': 'create_account', 'username': 'new-operator', 'password': 'first-pw', 'bootstrap_code': 'c0de00'}), ws)\n"
+                "    ack = json.loads(ws.sent[-1])\n"
+                "    assert ack['success'] and ack['keys_status'] == 'missing', ack\n"
+                "    assert ack['user']['role'] == 'admin', ack\n"
+                "    assert 'c0de00' not in ws.sent[-1]\n"
+                "    assert b.bootstrap_code is None\n"
+                "    assert ws not in b.clients\n"
+                "    assert hydra_auth.authenticate_user('new-operator', 'first-pw')\n"
+                "    ws = WS()\n"
+                "    await b._dispatch_inbound(json.dumps({'type': 'create_account', 'username': 'other', 'password': 'first-pw'}), ws)\n"
+                "    ack = json.loads(ws.sent[-1])\n"
+                "    assert ack['success'] is False and ack['can_create'] is False, ack\n"
+                "    assert hydra_auth.count_users() == 1\n"
+                "    ws = WS()\n"
+                "    await b._dispatch_inbound(json.dumps({'type': 'login', 'username': 'new-operator', 'password': 'nope'}), ws)\n"
+                "    ack = json.loads(ws.sent[-1])\n"
+                "    assert ack['error'].startswith('Invalid credentials'), ack\n"
+                "    assert 'code' not in ack\n"
+                "    ws = WS()\n"
+                "    await b._dispatch_inbound(json.dumps({'type': 'login', 'username': 'nobody', 'password': 'nope'}), ws)\n"
+                "    ack = json.loads(ws.sent[-1])\n"
+                "    assert ack['code'] == 'account_required' and ack['can_create'] is False, ack\n"
+                "    tok = hydra_auth.create_access_token({'sub': 'new-operator', 'role': 'admin'})\n"
+                "    ws = WS()\n"
+                "    await b._dispatch_inbound(json.dumps({'type': 'change_password', 'jwt': tok, 'current_password': 'first-pw', 'new_password': 'second-pw'}), ws)\n"
+                "    ack = json.loads(ws.sent[-1])\n"
+                "    assert ack['success'] is False and ack['error'] == 'auth_required', ack\n"
+                "    ws = WS()\n"
+                "    await b._dispatch_inbound(json.dumps({'type': 'change_password', 'auth': 'tok', 'jwt': tok, 'current_password': 'first-pw', 'new_password': 'second-pw'}), ws)\n"
+                "    ack = json.loads(ws.sent[-1])\n"
+                "    assert ack['success'] is True, ack\n"
+                "    assert hydra_auth.authenticate_user('new-operator', 'second-pw')\n"
+                "    assert hydra_auth.authenticate_user('new-operator', 'first-pw') is None\n"
+                "    ws = WS()\n"
+                "    await b._dispatch_inbound(json.dumps({'type': 'add_user', 'username': 'extra', 'password': 'third-pw!'}), ws)\n"
+                "    ack = json.loads(ws.sent[-1])\n"
+                "    assert ack['success'] is False and ack['error'] == 'auth_required', ack\n"
+                "    assert hydra_auth.create_user('limited', 'limitedpw', role='user')\n"
+                "    lim = hydra_auth.create_access_token({'sub': 'limited', 'role': 'admin'})\n"
+                "    ws = WS()\n"
+                "    await b._dispatch_inbound(json.dumps({'type': 'add_user', 'auth': 'tok', 'jwt': lim, 'username': 'extra', 'password': 'third-pw!'}), ws)\n"
+                "    ack = json.loads(ws.sent[-1])\n"
+                "    assert ack['error'] == 'Only an admin can add an account', ack\n"
+                "    assert hydra_auth.get_user('extra') is None\n"
+                "    ws = WS()\n"
+                "    await b._dispatch_inbound(json.dumps({'type': 'add_user', 'auth': 'tok', 'jwt': tok, 'username': 'extra', 'password': 'third-pw!'}), ws)\n"
+                "    ack = json.loads(ws.sent[-1])\n"
+                "    assert ack['success'] is True and ack['role'] == 'user', ack\n"
+                "    assert 'token' not in ack\n"
+                "    assert hydra_auth.get_user('extra')['role'] == 'user'\n"
+                "    ws = WS()\n"
+                "    await b._dispatch_inbound(json.dumps({'type': 'add_user', 'auth': 'tok', 'jwt': tok, 'username': 'extra', 'password': 'third-pw!'}), ws)\n"
+                "    ack = json.loads(ws.sent[-1])\n"
+                "    assert ack['success'] is False and 'already exists' in ack['error'], ack\n"
+                "    ws = WS()\n"
+                "    await b._dispatch_inbound(json.dumps({'type': 'change_password', 'auth': 'tok', 'jwt': tok, 'username': 'extra', 'current_password': 'third-pw!', 'new_password': 'other-pw!!'}), ws)\n"
+                "    ack = json.loads(ws.sent[-1])\n"
+                "    assert ack['error'] == 'You can only change your own password', ack\n"
+                "    assert hydra_auth.authenticate_user('extra', 'third-pw!')\n"
+                "    ws = WS()\n"
+                "    await b._dispatch_inbound(json.dumps({'type': 'save_keys', 'auth': 'tok', 'jwt': tok, 'username': 'extra', 'api_key': 'k', 'api_secret': 's'}), ws)\n"
+                "    ack = json.loads(ws.sent[-1])\n"
+                "    assert ack['error'] == 'You can only save keys for your own account', ack\n"
+                "    assert hydra_auth.get_api_keys_by_username('extra', 'kraken') is None\n"
+                "    ws = WS()\n"
+                "    await b._dispatch_inbound(json.dumps({'type': 'save_keys', 'auth': 'tok', 'jwt': tok, 'exchange': 'coinbase', 'api_key': 'k', 'api_secret': 's'}), ws)\n"
+                "    ack = json.loads(ws.sent[-1])\n"
+                "    assert ack['error'] == 'Hydra saves Kraken spot keys only', ack\n"
+                "    ws = WS()\n"
+                "    await b._dispatch_inbound(json.dumps({'type': 'start_agent', 'auth': 'tok', 'jwt': tok, 'username': 'extra'}), ws)\n"
+                "    ack = json.loads(ws.sent[-1])\n"
+                "    assert ack['error'] == 'You can only start an agent for your own account', ack\n"
+                "    assert b.active_agents == {}\n"
+                "    print('OK')\n"
+                "asyncio.run(go())\n"
+            )
+            r = _run_in_subprocess(env, script)
+            self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+            self.assertIn("OK", r.stdout)
+
+    def test_bad_encryption_key_still_allows_login(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            env = _fresh_auth_env(Path(tmp), {
+                "HYDRA_ENCRYPTION_KEY": "not-a-valid-fernet-key",
+            })
+            r = _run_in_subprocess(env, (
+                "import hydra_auth, hydra_ws_server;"
+                "assert hydra_auth.fernet is None;"
+                "assert hydra_auth.create_user('op', 'pw', role='admin');"
+                "b = hydra_ws_server.DashboardBroadcaster.__new__("
+                "hydra_ws_server.DashboardBroadcaster);"
+                "ack = hydra_ws_server.DashboardBroadcaster._handle_login("
+                "b, {'username': 'op', 'password': 'pw'});"
+                "assert ack.get('success') and ack.get('keys_status') == 'unreadable', ack;"
+                "saved = hydra_auth.save_api_keys(ack['user']['id'], 'kraken', 'k', 's');"
+                "assert saved is False;"
+                "print('OK')"
+            ))
+            self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+            self.assertIn("unusable", r.stderr)
+            self.assertIn("OK", r.stdout)
+
+    def test_login_server_start_is_idempotent(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            env = _fresh_auth_env(Path(tmp))
+            r = _run_in_subprocess(env, (
+                "import hydra_ws_server\n"
+                "class T:\n"
+                "    def is_alive(self):\n"
+                "        return True\n"
+                "b = hydra_ws_server.DashboardBroadcaster.__new__("
+                "hydra_ws_server.DashboardBroadcaster)\n"
+                "t = T()\n"
+                "b._thread = t\n"
+                "b.start()\n"
+                "assert b._thread is t\n"
+                "print('OK')\n"
+            ))
+            self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+            self.assertIn("OK", r.stdout)
+
+
 if __name__ == "__main__":
     unittest.main()
