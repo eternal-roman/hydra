@@ -197,4 +197,4 @@ gate decision).
 
 All runners consume `hydra_history.sqlite` (refresh first:
 `python -m tools.refresh_history`). Narrative ledger of every verdict:
-`heartbeat/HONEST_FINDINGS.md`.
+`research/ORDER_FLOW_S3_RESULTS.md`.

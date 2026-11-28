@@ -23,8 +23,10 @@ from collections import deque
 from pathlib import Path
 from typing import Any, Deque, Dict, List, Optional
 
-# Assets whose flow classifier failed the real-tape promote gate
-# (HONEST_FINDINGS). Surface still shows p_up if a process is running,
+# SOL and ZEC failed the flow promote gate. BTC and ETH also miss the
+# 0.70 bar on the leak-fixed rescore and stay display-only
+# (research/ORDER_FLOW_S3_RESULTS.md). Surface still shows p_up if a
+# process is running,
 # but flags flow_gate_fail so the UI does not present them as edge.
 # Bases — quote does not change the verdict (ZEC/USDC is still ZEC flow).
 FLOW_GATE_FAIL_ASSETS = frozenset({"SOL/USD", "ZEC/USD"})

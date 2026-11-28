@@ -7,7 +7,7 @@ trades, applies calibrated weights when available, runs the same
 from ``heartbeat.dataset`` (never swallowed).
 
 Uncalibrated weights produce ``status="degraded"`` and an explicit
-warning — never a silent coin-flip without disclosure (H3 / HONEST_FINDINGS).
+warning — never a silent coin-flip without disclosure (H3 / research/ORDER_FLOW_S3_RESULTS.md).
 """
 
 from __future__ import annotations

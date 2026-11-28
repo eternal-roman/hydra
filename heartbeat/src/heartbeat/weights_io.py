@@ -1,6 +1,6 @@
 """Load calibrated posterior weights for live `heartbeat run`.
 
-Uncalibrated default weights → p_up ≈ coin flip (HONEST_FINDINGS / H3).
+Uncalibrated default weights → p_up ≈ coin flip (research/ORDER_FLOW_S3_RESULTS.md / H3).
 Search order is explicit and deterministic; first hit wins.
 """
 

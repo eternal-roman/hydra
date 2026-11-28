@@ -2,7 +2,7 @@
 trades -> pipeline -> posterior series -> labeler -> metrics.
 
 This proves the PIPELINE separates the two injected archetypes; it says
-nothing about real markets (see HONEST_FINDINGS.md).
+nothing about real markets (see research/ORDER_FLOW_S3_RESULTS.md).
 """
 
 import pytest

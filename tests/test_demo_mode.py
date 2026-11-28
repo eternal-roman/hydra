@@ -201,7 +201,11 @@ class TestDemoMode(unittest.TestCase):
         self.assertIn('if (demo) return "Offline demo — no exchange account"', src)
         self.assertIn("function heartbeatDisplayLabel", src)
         self.assertIn('if (hb.why === "missing") return "no heartbeat"', src)
-        self.assertIn("Research verdict: flow classifier FAIL", src)
+        self.assertIn(
+            "Research verdict: the order-flow classifier failed on this asset. "
+            "Display only, not a runtime crash",
+            src,
+        )
 
 
 if __name__ == "__main__":
