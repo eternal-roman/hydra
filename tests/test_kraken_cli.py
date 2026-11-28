@@ -415,11 +415,13 @@ class TestFeeTierExtraction:
 
 
 class TestShellInjection:
-    """KrakenCLI._run builds a `bash -c` string. v2.15.0 runs every
-    arg through shlex.quote so a crafted string cannot escape into
-    the shell. These tests cover the injection boundary without
-    actually invoking subprocess — they monkey-patch subprocess.run
-    and inspect the cmd vector that would have been executed."""
+    """A crafted argument must not become a shell command.
+
+    Windows still builds a ``bash -c`` string, and every arg goes
+    through ``shlex.quote``. Linux and macOS pass ``kraken`` an argv
+    list, so the payload is one element and no shell parses it.
+    These tests cover that boundary without invoking a real subprocess.
+    """
 
     def _capture_cmd(self, args):
         import subprocess as _sp
@@ -442,27 +444,34 @@ class TestShellInjection:
             _sp.run = orig
         return captured["cmd"]
 
+    def _assert_payload_cannot_escape(self, payload):
+        import hydra_platform
+
+        orig = hydra_platform.uses_wsl
+        try:
+            hydra_platform.uses_wsl = lambda host=None: False
+            cmd = self._capture_cmd(["add_order", "--pair", payload])
+            assert cmd[0] == "kraken" and "wsl" not in cmd and "bash" not in cmd
+            assert payload in cmd
+            assert not any(part != payload and payload in part for part in cmd)
+
+            hydra_platform.uses_wsl = lambda host=None: True
+            cmd = self._capture_cmd(["add_order", "--pair", payload])
+            bash_str = cmd[-1]
+            assert cmd[0] == "wsl"
+            assert f"'{payload}'" in bash_str
+            assert " kraken " in bash_str
+        finally:
+            hydra_platform.uses_wsl = orig
+
     def test_metachar_args_are_quoted(self):
-        payload = "SOL/USDC; rm -rf /tmp/pwn"
-        cmd = self._capture_cmd(["add_order", "--pair", payload])
-        bash_str = cmd[-1]
-        # The injected payload must appear wrapped in single quotes
-        # (shlex.quote form) so bash sees it as one literal token.
-        assert f"'{payload}'" in bash_str
-        # And the outer command still routes through `kraken`.
-        assert " kraken " in bash_str
+        self._assert_payload_cannot_escape("SOL/USDC; rm -rf /tmp/pwn")
 
     def test_backtick_command_substitution_quoted(self):
-        cmd = self._capture_cmd(["add_order", "--pair", "`id`"])
-        bash_str = cmd[-1]
-        # shlex.quote wraps backticks in single quotes so the shell
-        # never evaluates them
-        assert "'`id`'" in bash_str
+        self._assert_payload_cannot_escape("`id`")
 
     def test_dollar_paren_quoted(self):
-        cmd = self._capture_cmd(["add_order", "--pair", "$(cat /etc/passwd)"])
-        bash_str = cmd[-1]
-        assert "'$(cat /etc/passwd)'" in bash_str
+        self._assert_payload_cannot_escape("$(cat /etc/passwd)")
 
 
 class TestPaperArgv:
