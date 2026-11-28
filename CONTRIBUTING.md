@@ -4,22 +4,17 @@ Thanks for interest in HYDRA. This project is small and safety-sensitive (live o
 
 ## Before you change code
 
-1. Read [`CLAUDE.md`](CLAUDE.md) invariants (spot-only, limit post-only, 2s REST, 15% BUY-halt breaker).
-2. Offline smoke (no keys / no WSL): `python hydra_agent.py --demo --duration 20`.
-3. Prefer paper for exchange-shaped experiments: `python hydra_agent.py --paper` (needs kraken-cli).
-4. Never commit `.env`, keys, journals, or snapshots.
-5. Do not claim strategy “alpha” in docs without a causal historical retest and OOS note. Default engine path has **not** proven positive absolute return on the published SOL windows.
+1. Read [`CLAUDE.md`](CLAUDE.md) (spot-only, limit post-only, 2s REST, 15% BUY-halt breaker). Other homes: [`docs/INDEX.md`](docs/INDEX.md).
+2. Install, offline demo, paper, and live commands are in the README [Quick start](README.md#quick-start). Prefer paper for exchange-shaped experiments. Live is not the first check.
+3. Never commit `.env`, keys, journals, or snapshots.
+4. Do not claim strategy “alpha” in docs without a causal historical retest and an out-of-sample note. The default engine path has **not** proven positive absolute return on the published SOL windows.
 
 ## Development
 
+Test commands are in the README [Testing](README.md#testing) section (pytest, mock harness, dashboard build). When you touch hold-through, also run:
+
 ```bash
-pip install -r requirements.txt
-python hydra_agent.py --demo --duration 15          # offline agent loop
-python hydra_engine.py && python hydra_backtest.py   # pure synthetic demos
-python -m pytest tests/ -q
-python tests/live_harness/harness.py --mode mock    # if you touch execution
-python -m pytest tests/test_hold_through.py -q   # hold-through rails
-cd dashboard && npm install && npm run build
+python -m pytest tests/test_hold_through.py -q
 ```
 
 ## Pull requests
@@ -33,6 +28,4 @@ cd dashboard && npm install && npm run build
 
 ## Style
 
-- Engine / flywheel: **stdlib only** (no numpy/pandas).
-- Prefer SKIP over BLOCK for soft gates; reserve BLOCK for hard safety stops (e.g. 15% breaker).
-- Docs must match code: default-off flags, BUY-only CB halt, no absolute-profit claims without evidence.
+[`CLAUDE.md`](CLAUDE.md) is the rule text: stdlib-only engine and flywheel, SKIP for soft gates and BLOCK only for hard stops, and docs that match the code (default-off flags, BUY-only breaker, no absolute-profit claim without evidence).

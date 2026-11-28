@@ -12,7 +12,7 @@ description: >
 
 # HYDRA — Regime-Adaptive Trading Agent for Kraken CLI
 
-The trading formulas and risk rules. Invariants are in `CLAUDE.md`; module roles in `docs/REFERENCE.md`.
+The trading formulas and risk rules. Invariants are in `CLAUDE.md`; module roles in `docs/REFERENCE.md`; the map of the other docs is `docs/INDEX.md`.
 
 ## Overview
 
