@@ -49,7 +49,7 @@ sys.path.insert(0, str(ROOT))
 
 from hydra_brain import HydraBrain  # noqa: E402
 from hydra_derivatives_stream import DerivativesStream  # noqa: E402
-from hydra_engine import HydraEngine, SIZING_COMPETITION  # noqa: E402
+from hydra_engine import SIZING_COMPETITION, HydraEngine  # noqa: E402
 from hydra_kraken_cli import KrakenCLI  # noqa: E402
 from hydra_quant_rules import apply_rules, evaluate_qfe  # noqa: E402
 from hydra_rm_features import cross_pair_corr, realized_vol_pct  # noqa: E402
@@ -67,9 +67,8 @@ def _halt_flatten(state: dict) -> bool:
     sig = state.get("signal") if isinstance(state, dict) else None
     if not isinstance(sig, dict):
         return False
-    return (
-        str(sig.get("action") or "") == "SELL"
-        and str(sig.get("reason") or "").startswith("HALT FLATTEN")
+    return str(sig.get("action") or "") == "SELL" and str(sig.get("reason") or "").startswith(
+        "HALT FLATTEN"
     )
 
 
@@ -133,7 +132,9 @@ def clean_candles(rows: Sequence[dict]) -> List[dict]:
     return [by_ts[k] for k in sorted(by_ts)]
 
 
-def completed_bars(candles: Sequence[dict], now: float, interval_s: int) -> Tuple[List[dict], Optional[dict]]:
+def completed_bars(
+    candles: Sequence[dict], now: float, interval_s: int
+) -> Tuple[List[dict], Optional[dict]]:
     """Drop the forming bar. Kraken stamps a candle with its open time."""
     if not candles:
         return [], None
@@ -147,13 +148,10 @@ def completed_bars(candles: Sequence[dict], now: float, interval_s: int) -> Tupl
 def series_matches(engine_prices: Sequence[float], source_closes: Sequence[float]) -> bool:
     if not engine_prices:
         return False
-    tail = list(source_closes[-len(engine_prices):])
+    tail = list(source_closes[-len(engine_prices) :])
     if len(tail) != len(engine_prices):
         return False
-    return all(
-        math.isclose(a, b, rel_tol=1e-12, abs_tol=1e-8)
-        for a, b in zip(engine_prices, tail)
-    )
+    return all(math.isclose(a, b, rel_tol=1e-12, abs_tol=1e-8) for a, b in zip(engine_prices, tail))
 
 
 def hourly_return_map(candles: Sequence[dict]) -> List[Tuple[float, float]]:
@@ -178,7 +176,9 @@ def pearson_aligned(
     if len(use) < 12:
         return None
     return cross_pair_corr(
-        [am[k] for k in use], [bm[k] for k in use], min_samples=12,
+        [am[k] for k in use],
+        [bm[k] for k in use],
+        min_samples=12,
     )
 
 
@@ -218,7 +218,9 @@ def spread_of(ticker: dict) -> Optional[dict]:
     }
 
 
-def make_engine(pair: str, cash: float, hourly: Sequence[dict], daily: Sequence[dict]) -> HydraEngine:
+def make_engine(
+    pair: str, cash: float, hourly: Sequence[dict], daily: Sequence[dict]
+) -> HydraEngine:
     eng = HydraEngine(
         initial_balance=cash,
         asset=pair,
@@ -295,9 +297,21 @@ def build_qi(eng: HydraEngine, saved: dict) -> Dict[str, Any]:
 
 def slim_state(state: dict) -> dict:
     keep = (
-        "asset", "price", "regime", "strategy", "signal", "indicators",
-        "trend", "volatility", "volume", "position", "portfolio",
-        "halted", "halt_reason", "candle_interval", "friction_skip",
+        "asset",
+        "price",
+        "regime",
+        "strategy",
+        "signal",
+        "indicators",
+        "trend",
+        "volatility",
+        "volume",
+        "position",
+        "portfolio",
+        "halted",
+        "halt_reason",
+        "candle_interval",
+        "friction_skip",
     )
     out = {k: state.get(k) for k in keep}
     candles = state.get("candles") or []
@@ -368,17 +382,11 @@ def bind_decision(state: dict, decision: Any) -> dict:
         pass
     elif rules_force_hold:
         state["signal"]["action"] = "HOLD"
-        state["signal"]["reason"] = (
-            f"[QUANT RULES FORCE_HOLD] {rules_force_hold_reason}"
-        )
+        state["signal"]["reason"] = f"[QUANT RULES FORCE_HOLD] {rules_force_hold_reason}"
     elif decision.action == "OVERRIDE":
         state["signal"]["action"] = decision.final_signal
         state["signal"]["reason"] = f"[AI OVERRIDE] {decision.combined_summary}"
-        if (
-            not disabled
-            and decision.final_signal
-            and decision.final_signal != engine_action
-        ):
+        if not disabled and decision.final_signal and decision.final_signal != engine_action:
             rr2 = apply_rules(decision.final_signal, quant_out, qi)
             rules_size_mult = rr2.size_multiplier
             rules_triggered = _rule_rows(rr2)
@@ -396,11 +404,7 @@ def bind_decision(state: dict, decision: Any) -> dict:
 
     qfe_active = False
     qfe_reason = ""
-    if (
-        engine_action == "SELL"
-        and state["signal"]["action"] == "HOLD"
-        and not disabled
-    ):
+    if engine_action == "SELL" and state["signal"]["action"] == "HOLD" and not disabled:
         pos = state.get("position") or {}
         pos_size = float(pos.get("size") or 0)
         avg_entry = float(pos.get("avg_entry") or 0)
@@ -476,11 +480,7 @@ def validate_players(doc: dict, pairs: Sequence[str]) -> Dict[str, dict]:
             raise SystemExit(f"{pair} needs quant, risk, and strategist objects")
         scenario = quant.get("scenario") or {}
         try:
-            total = (
-                float(scenario["p_up"])
-                + float(scenario["p_flat"])
-                + float(scenario["p_down"])
-            )
+            total = float(scenario["p_up"]) + float(scenario["p_flat"]) + float(scenario["p_down"])
         except (KeyError, TypeError, ValueError) as exc:
             raise SystemExit(f"{pair} quant scenario is incomplete") from exc
         if not 0.98 <= total <= 1.02:
@@ -615,6 +615,7 @@ def _fetch_market(now: float) -> Tuple[dict, dict]:
 def _heartbeat(pairs: Sequence[str]) -> Dict[str, Any]:
     try:
         from hydra_heartbeat_surface import HeartbeatSurface
+
         surface = HeartbeatSurface(list(pairs))
         return {p: surface.indicator_block(p) for p in pairs}
     except Exception as exc:
@@ -673,7 +674,7 @@ def prepare(out_dir: Path, nav: float) -> None:
         source_closes = [float(c["close"]) for c in raw[pair]["hourly"]]
         if not series_matches(eng.prices, source_closes):
             raise SystemExit(f"{pair} engine closes are not the live tail")
-        tail = source_closes[-len(eng.prices):]
+        tail = source_closes[-len(eng.prices) :]
         v_src, _, _ = sample_variance(tail if len(tail) > MIN_RETURNS else source_closes)
         v_eng, _, _ = sample_variance(list(eng.prices) if len(eng.prices) > MIN_RETURNS else tail)
         if not math.isclose(v_src, v_eng, rel_tol=1e-9, abs_tol=0.0):
@@ -685,26 +686,28 @@ def prepare(out_dir: Path, nav: float) -> None:
         if quote:
             state["spread"] = quote
         row = slim_state(state)
-        row.update({
-            "cash": cash,
-            "weight": alloc["weights"][i],
-            "sigma_hourly": stats[pair]["sigma"],
-            "variance_hourly": stats[pair]["variance"],
-            "ann_vol_pct": stats[pair]["ann_vol_pct"],
-            "variance_contribution": alloc["contribution"][i],
-            "n_returns": stats[pair]["n_returns"],
-            "window": [stats[pair]["first_ts"], stats[pair]["last_completed_ts"]],
-            "forming_bar": stats[pair]["forming"],
-            "bars_in_engine": len(eng.prices),
-            "daily_bars": len(raw[pair]["daily"]),
-            "daily_trend_score": eng.daily_trend_score(),
-            "daily_trend_long": eng.daily_trend_long(),
-            "daily_realized_vol_pct": eng.daily_realized_vol_pct(),
-            "spread": quote,
-            "quant_indicators": qi,
-            "heartbeat": hb.get(pair),
-            "derivatives_mark": deriv["snaps"][pair].get("mark_price"),
-        })
+        row.update(
+            {
+                "cash": cash,
+                "weight": alloc["weights"][i],
+                "sigma_hourly": stats[pair]["sigma"],
+                "variance_hourly": stats[pair]["variance"],
+                "ann_vol_pct": stats[pair]["ann_vol_pct"],
+                "variance_contribution": alloc["contribution"][i],
+                "n_returns": stats[pair]["n_returns"],
+                "window": [stats[pair]["first_ts"], stats[pair]["last_completed_ts"]],
+                "forming_bar": stats[pair]["forming"],
+                "bars_in_engine": len(eng.prices),
+                "daily_bars": len(raw[pair]["daily"]),
+                "daily_trend_score": eng.daily_trend_score(),
+                "daily_trend_long": eng.daily_trend_long(),
+                "daily_realized_vol_pct": eng.daily_realized_vol_pct(),
+                "spread": quote,
+                "quant_indicators": qi,
+                "heartbeat": hb.get(pair),
+                "derivatives_mark": deriv["snaps"][pair].get("mark_price"),
+            }
+        )
         brief_pairs[pair] = row
         market_pairs[pair] = {
             "hourly": raw[pair]["hourly"],
@@ -739,9 +742,7 @@ def prepare(out_dir: Path, nav: float) -> None:
         "variance_proof": {
             "method": "w_i = (1/sigma_i) / sum(1/sigma); sigma = sqrt(sample variance of completed hourly log returns)",
             "contribution_span": alloc["contribution_span"],
-            "contributions": {
-                pair: alloc["contribution"][i] for i, pair in enumerate(PAIRS)
-            },
+            "contributions": {pair: alloc["contribution"][i] for i, pair in enumerate(PAIRS)},
             "identity": "HydraEngine.prices equals the tail of the live hourly closes",
         },
         "live_hourly_corr": corr,
@@ -875,10 +876,7 @@ def apply_cycle(out_dir: Path, decisions_path: Path) -> dict:
                     decision_cost_usd=float(binding.get("decision_cost_usd") or 0.0),
                 )
                 if trade is None:
-                    why = (
-                        f"execute_signal returned None; friction="
-                        f"{eng._last_friction_skip}"
-                    )
+                    why = f"execute_signal returned None; friction={eng._last_friction_skip}"
                 else:
                     fee = float(trade.value) * MAKER_FEE_RATE
                     eng.balance -= fee
@@ -900,31 +898,33 @@ def apply_cycle(out_dir: Path, decisions_path: Path) -> dict:
         equity = eng.balance + eng.position.size * price
         nav0 += spec["cash"]
         nav1 += equity
-        results.append({
-            "pair": pair,
-            "cash_start": spec["cash"],
-            "weight": spec["weight"],
-            "sigma_hourly": spec["sigma"],
-            "ann_vol_pct": spec["ann_vol_pct"],
-            "engine_signal": exp,
-            "regime": state["regime"],
-            "price": state["price"],
-            "spread": quote,
-            "daily_trend_long": eng.daily_trend_long(),
-            "daily_trend_score": eng.daily_trend_score(),
-            "on_order_path": engine_action != "HOLD",
-            "transcript": transcript,
-            "merge": merge,
-            "binding": binding,
-            "trade": trade_out,
-            "why": why,
-            "fee_usd": fee,
-            "position_size": eng.position.size,
-            "avg_entry": eng.position.avg_entry,
-            "balance": eng.balance,
-            "equity": equity,
-            "pnl_usd": equity - spec["cash"],
-        })
+        results.append(
+            {
+                "pair": pair,
+                "cash_start": spec["cash"],
+                "weight": spec["weight"],
+                "sigma_hourly": spec["sigma"],
+                "ann_vol_pct": spec["ann_vol_pct"],
+                "engine_signal": exp,
+                "regime": state["regime"],
+                "price": state["price"],
+                "spread": quote,
+                "daily_trend_long": eng.daily_trend_long(),
+                "daily_trend_score": eng.daily_trend_score(),
+                "on_order_path": engine_action != "HOLD",
+                "transcript": transcript,
+                "merge": merge,
+                "binding": binding,
+                "trade": trade_out,
+                "why": why,
+                "fee_usd": fee,
+                "position_size": eng.position.size,
+                "avg_entry": eng.position.avg_entry,
+                "balance": eng.balance,
+                "equity": equity,
+                "pnl_usd": equity - spec["cash"],
+            }
+        )
         print(
             f"  {pair} engine={engine_action} merge={merge['final_signal']} "
             f"escalated={merge['escalated']} "
@@ -979,20 +979,29 @@ def ledger_cmd(out_dir: Path, history_path: Path, warmup_bars: int, skip_last: i
 
     def on_opinion(ts: float, view: dict, chosen: dict) -> None:
         for pair, opinion in chosen.items():
-            opinions.append({
-                "ts": ts, "pair": pair, "view": view[pair], "opinion": opinion,
-            })
+            opinions.append(
+                {
+                    "ts": ts,
+                    "pair": pair,
+                    "view": view[pair],
+                    "opinion": opinion,
+                }
+            )
 
     result = walk_book(
-        bars, daily, {}, float(market["nav"]), score_start, score_end,
-        decider=ledger_opinion, fill_model="realistic", on_opinion=on_opinion,
+        bars,
+        daily,
+        {},
+        float(market["nav"]),
+        score_start,
+        score_end,
+        decider=ledger_opinion,
+        fill_model="realistic",
+        on_opinion=on_opinion,
     )
     if result.get("status") != "complete":
         raise SystemExit(f"ledger walk did not finish: {result.get('status')}")
-    outcomes = {
-        (float(item["decision_ts"]), item["pair"]): item
-        for item in result["intents"]
-    }
+    outcomes = {(float(item["decision_ts"]), item["pair"]): item for item in result["intents"]}
     count = write_history(history_path, opinions, outcomes)
     summary = summarize(result, opinions)
     summary["history"] = str(history_path)
@@ -1039,7 +1048,12 @@ def walk_cmd(out_dir: Path, decisions_path: Path, score_hours: int, skip_last_ho
         decisions = raw.get("bars") or {}
     os.environ["HYDRA_BRAIN_JSONL"] = str(out_dir / "walk_brain.jsonl")
     result = walk_book(
-        bars, daily, decisions, float(market["nav"]), start, end,
+        bars,
+        daily,
+        decisions,
+        float(market["nav"]),
+        start,
+        end,
         fill_model="realistic",
     )
     if result["status"] == "need_decision":
@@ -1098,7 +1112,10 @@ def main(argv: Sequence[str]) -> None:
         return
     if args.cmd == "ledger":
         ledger_cmd(
-            out_dir, Path(args.history), int(args.warmup_bars), int(args.skip_last),
+            out_dir,
+            Path(args.history),
+            int(args.warmup_bars),
+            int(args.skip_last),
         )
         return
     if args.cmd == "walk":

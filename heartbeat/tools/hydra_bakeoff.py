@@ -47,15 +47,14 @@ HYDRA_ROOT = HEARTBEAT_ROOT.parent
 sys.path.insert(0, str(HEARTBEAT_ROOT / "src"))
 sys.path.insert(0, str(HYDRA_ROOT))
 
-from heartbeat.config import load_config           # noqa: E402
+from heartbeat.config import load_config  # noqa: E402
 from heartbeat.engine.calibrate import event_vectors, fit_weights  # noqa: E402
 from heartbeat.engine.candle import candles_from_trades  # noqa: E402
-from heartbeat.engine.pipeline import run_tape     # noqa: E402
+from heartbeat.engine.pipeline import run_tape  # noqa: E402
 from heartbeat.engine.posterior import PosteriorEngine, sigmoid  # noqa: E402
 from heartbeat.eval.labeler import extract_events  # noqa: E402
-from heartbeat.eval.metrics import roc_auc         # noqa: E402
-from heartbeat.store import Store                  # noqa: E402
-
+from heartbeat.eval.metrics import roc_auc  # noqa: E402
+from heartbeat.store import Store  # noqa: E402
 from hydra_backtest import BacktestConfig, BacktestRunner  # noqa: E402
 
 PCTS = (20, 35, 50, 65)
@@ -77,13 +76,11 @@ def replay_pair(pair: str, cfg: dict) -> tuple[list, list[dict]]:
     rows = run_tape(cfg, pair, TF, trades)
     candles = candles_from_trades(trades, TF, include_final=True)
     if len(candles) != len(rows):
-        raise SystemExit(f"{pair}: candle/row misalignment "
-                         f"{len(candles)} vs {len(rows)}")
+        raise SystemExit(f"{pair}: candle/row misalignment {len(candles)} vs {len(rows)}")
     return candles, rows
 
 
-def train_weights_and_series(pair: str, cfg: dict, candles, rows,
-                             split_ts: int) -> dict:
+def train_weights_and_series(pair: str, cfg: dict, candles, rows, split_ts: int) -> dict:
     """Fit gate weights on events RESOLVED strictly before split_ts and
     rebuild the posterior series under those weights (exact, no replay).
 
@@ -109,22 +106,23 @@ def train_weights_and_series(pair: str, cfg: dict, candles, rows,
     series: dict[int, dict] = {}
     for r in rows:
         feats = json.loads(r["features_json"])
-        L = sum(weights[n] * float((feats.get(n) or {}).get("S") or 0.0)
-                for n in names)
-        series[int(r["candle_open_ts"])] = {
-            "p_up": sigmoid(L), "tainted": bool(r["tainted"])}
+        L = sum(weights[n] * float((feats.get(n) or {}).get("S") or 0.0) for n in names)
+        series[int(r["candle_open_ts"])] = {"p_up": sigmoid(L), "tainted": bool(r["tainted"])}
     # OOS classifier check on the same weights the gate will use
     vecs_test = event_vectors(test_ev, rows, names)
     pos, neg = [], []
     for v in vecs_test:
         if "bounce+3" in v.s_at:
-            score = sigmoid(sum(weights[n] * v.s_at["bounce+3"][n]
-                                for n in names))
+            score = sigmoid(sum(weights[n] * v.s_at["bounce+3"][n] for n in names))
             (pos if v.label == 1 else neg).append(score)
-    return {"series": series, "weights": weights, "weights_fitted": fitted,
-            "n_train_events": len(vecs_train),
-            "n_test_events": len(pos) + len(neg),
-            "test_auc_bounce3": roc_auc(pos, neg)}
+    return {
+        "series": series,
+        "weights": weights,
+        "weights_fitted": fitted,
+        "n_train_events": len(vecs_train),
+        "n_test_events": len(pos) + len(neg),
+        "test_auc_bounce3": roc_auc(pos, neg),
+    }
 
 
 def percentile(sorted_vals: list[float], pct: float) -> float:
@@ -139,32 +137,35 @@ def sqlite_window(db: str, pairs: list[str]) -> tuple[int, int]:
     lo, hi = 0, 1 << 62
     for p in pairs:
         row = con.execute(
-            "SELECT MIN(ts), MAX(ts) FROM ohlc WHERE pair=? AND grain_sec=?",
-            (p, GRAIN)).fetchone()
+            "SELECT MIN(ts), MAX(ts) FROM ohlc WHERE pair=? AND grain_sec=?", (p, GRAIN)
+        ).fetchone()
         if row[0] is None:
             raise SystemExit(f"no sqlite candles for {p}")
         lo, hi = max(lo, row[0]), min(hi, row[1])
     return lo, hi
 
 
-def make_runner(db: str, pairs: list[str], start_ts: int, end_ts: int,
-                name: str) -> BacktestRunner:
+def make_runner(db: str, pairs: list[str], start_ts: int, end_ts: int, name: str) -> BacktestRunner:
     cfg = BacktestConfig(
         name=name,
         pairs=tuple(pairs),
         mode="competition",
         coordinator_enabled=True,
         data_source="sqlite",
-        data_source_params_json=json.dumps({
-            "db_path": db, "grain_sec": GRAIN,
-            "start_ts": start_ts, "end_ts": end_ts}),
+        data_source_params_json=json.dumps(
+            {"db_path": db, "grain_sec": GRAIN, "start_ts": start_ts, "end_ts": end_ts}
+        ),
         max_ticks=1_000_000,
     )
     return BacktestRunner(cfg)
 
 
-def apply_gate(runner: BacktestRunner, pup: dict[str, dict[int, dict]],
-               thresholds: dict[str, float], inverse: bool) -> dict[str, int]:
+def apply_gate(
+    runner: BacktestRunner,
+    pup: dict[str, dict[int, dict]],
+    thresholds: dict[str, float],
+    inverse: bool,
+) -> dict[str, int]:
     """Wrap each engine's execute_signal with the BUY confirmation gate.
     Returns a mutable veto-counter dict updated during the run."""
     vetoes = {p: 0 for p in runner.engines}
@@ -174,8 +175,17 @@ def apply_gate(runner: BacktestRunner, pup: dict[str, dict[int, dict]],
         rows = pup.get(pair, {})
         thr = thresholds[pair]
 
-        def gated(action, confidence, *a, _orig=orig, _rows=rows, _thr=thr,
-                  _pair=pair, _engine=engine, **kw):
+        def gated(
+            action,
+            confidence,
+            *a,
+            _orig=orig,
+            _rows=rows,
+            _thr=thr,
+            _pair=pair,
+            _engine=engine,
+            **kw,
+        ):
             if action == "BUY" and _engine.candles:
                 row = _rows.get(int(_engine.candles[-1].timestamp))
                 if row is not None and not row["tainted"]:
@@ -192,9 +202,18 @@ def apply_gate(runner: BacktestRunner, pup: dict[str, dict[int, dict]],
     return vetoes
 
 
-_METRIC_KEYS = ("total_return_pct", "sharpe", "sortino", "max_drawdown_pct",
-                "profit_factor", "total_trades", "win_rate_pct", "fills",
-                "rejects", "avg_holding_ticks")
+_METRIC_KEYS = (
+    "total_return_pct",
+    "sharpe",
+    "sortino",
+    "max_drawdown_pct",
+    "profit_factor",
+    "total_trades",
+    "win_rate_pct",
+    "fills",
+    "rejects",
+    "avg_holding_ticks",
+)
 
 
 def _metric_dict(m) -> dict:
@@ -204,11 +223,11 @@ def _metric_dict(m) -> dict:
 def summarize(result, vetoes=None) -> dict:
     out = {
         "status": result.status,
-        "fills": result.fills, "rejects": result.rejects,
+        "fills": result.fills,
+        "rejects": result.rejects,
         "candles": result.candles_processed,
         "aggregate": _metric_dict(result.metrics) if result.metrics else None,
-        "per_pair": {p: _metric_dict(m)
-                     for p, m in (result.per_pair_metrics or {}).items()},
+        "per_pair": {p: _metric_dict(m) for p, m in (result.per_pair_metrics or {}).items()},
     }
     if result.errors:
         out["errors"] = [e.get("message") for e in result.errors]
@@ -223,26 +242,28 @@ def main() -> int:
     ap.add_argument("--pairs", default="SOL/USD,BTC/USD")
     ap.add_argument("--db", default=str(HYDRA_ROOT / "hydra_history.sqlite"))
     ap.add_argument("--train-frac", type=float, default=0.6)
-    ap.add_argument("--overlay", choices=["on", "off"], default="on",
-                    help="off = HYDRA_TREND_OVERLAY=0 laboratory config: the "
-                         "raw engine takes entries the production overlay "
-                         "vetoes, so the gate has something to gate. Results "
-                         "are labeled and never compare across modes.")
-    ap.add_argument("--out", default=str(HEARTBEAT_ROOT / "evidence" /
-                                         "hydra_bakeoff.json"))
+    ap.add_argument(
+        "--overlay",
+        choices=["on", "off"],
+        default="on",
+        help="off = HYDRA_TREND_OVERLAY=0 laboratory config: the "
+        "raw engine takes entries the production overlay "
+        "vetoes, so the gate has something to gate. Results "
+        "are labeled and never compare across modes.",
+    )
+    ap.add_argument("--out", default=str(HEARTBEAT_ROOT / "evidence" / "hydra_bakeoff.json"))
     args = ap.parse_args()
     if args.overlay == "off":
         import os
+
         os.environ["HYDRA_TREND_OVERLAY"] = "0"  # read at engine __init__
     pairs = [p.strip() for p in args.pairs.split(",")]
     hb_cfg = load_config(None)
 
     # 1) one replay per pair; window from candle coverage ∩ sqlite coverage
     replays = {pair: replay_pair(pair, hb_cfg) for pair in pairs}
-    tape_lo = max(min(int(r["candle_open_ts"]) for r in rows)
-                  for _, rows in replays.values())
-    tape_hi = min(max(int(r["candle_open_ts"]) for r in rows)
-                  for _, rows in replays.values())
+    tape_lo = max(min(int(r["candle_open_ts"]) for r in rows) for _, rows in replays.values())
+    tape_hi = min(max(int(r["candle_open_ts"]) for r in rows) for _, rows in replays.values())
     db_lo, db_hi = sqlite_window(args.db, pairs)
     lo, hi = max(tape_lo, db_lo), min(tape_hi, db_hi)
     if hi - lo < 30 * 86400:
@@ -257,33 +278,46 @@ def main() -> int:
         candles, rows = replays[pair]
         info = train_weights_and_series(pair, hb_cfg, candles, rows, split)
         pup[pair] = info["series"]
-        calib[pair] = {k: info[k] for k in
-                       ("weights", "weights_fitted", "n_train_events",
-                        "n_test_events", "test_auc_bounce3")}
-        print(f"{pair}: {info['n_train_events']} train events, "
-              f"{info['n_test_events']} test events, "
-              f"OOS AUC(bounce+3)={info['test_auc_bounce3']}", flush=True)
+        calib[pair] = {
+            k: info[k]
+            for k in (
+                "weights",
+                "weights_fitted",
+                "n_train_events",
+                "n_test_events",
+                "test_auc_bounce3",
+            )
+        }
+        print(
+            f"{pair}: {info['n_train_events']} train events, "
+            f"{info['n_test_events']} test events, "
+            f"OOS AUC(bounce+3)={info['test_auc_bounce3']}",
+            flush=True,
+        )
 
     # thresholds from TRAIN-segment posterior distribution (per pair)
     thresholds: dict[int, dict[str, float]] = {}
     for pct in PCTS:
         thresholds[pct] = {}
         for pair in pairs:
-            train_vals = sorted(r["p_up"] for ts, r in pup[pair].items()
-                                if lo <= ts <= split and not r["tainted"])
+            train_vals = sorted(
+                r["p_up"] for ts, r in pup[pair].items() if lo <= ts <= split and not r["tainted"]
+            )
             thresholds[pct][pair] = percentile(train_vals, pct)
 
     report: dict = {
         "generated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-        "pairs": pairs, "window": [lo, hi], "split_ts": split,
-        "train_frac": args.train_frac, "trend_overlay": args.overlay,
+        "pairs": pairs,
+        "window": [lo, hi],
+        "split_ts": split,
+        "train_frac": args.train_frac,
+        "trend_overlay": args.overlay,
         "gate_calibration": calib,
         "thresholds": {str(k): v for k, v in thresholds.items()},
         "arms": {},
     }
 
-    def run_arm(name: str, start: int, end: int, thr: dict | None,
-                inverse: bool = False):
+    def run_arm(name: str, start: int, end: int, thr: dict | None, inverse: bool = False):
         runner = make_runner(args.db, pairs, start, end, name)
         vetoes = None
         if thr is not None:
@@ -291,9 +325,12 @@ def main() -> int:
         res = runner.run()
         report["arms"][name] = summarize(res, vetoes)
         agg = report["arms"][name].get("aggregate") or {}
-        print(f"{name:>34}: ret={agg.get('total_return_pct')} "
-              f"sharpe={agg.get('sharpe')} trades={agg.get('total_trades')} "
-              f"vetoes={report['arms'][name].get('buy_vetoes')}", flush=True)
+        print(
+            f"{name:>34}: ret={agg.get('total_return_pct')} "
+            f"sharpe={agg.get('sharpe')} trades={agg.get('total_trades')} "
+            f"vetoes={report['arms'][name].get('buy_vetoes')}",
+            flush=True,
+        )
 
     # full-window arms (weights in-sample if calibrated on this window)
     run_arm("baseline_full", lo, hi, None)

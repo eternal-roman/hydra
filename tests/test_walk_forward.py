@@ -1,8 +1,8 @@
 """Tests for walk-forward runner (T13)."""
+
 import datetime as dt
-from hydra_walk_forward import (
-    run_walk_forward, WalkForwardSpec, FoldMetrics, FoldResult
-)
+
+from hydra_walk_forward import FoldMetrics, WalkForwardSpec, run_walk_forward
 
 
 def _ts(y, m, d=1):
@@ -12,6 +12,7 @@ def _ts(y, m, d=1):
 def test_runner_returns_per_fold_results_with_wilcoxon():
     """Use a deterministic fake runner: candidate always beats baseline by
     +0.1 Sharpe. Wilcoxon should call this BETTER for any n>=6."""
+
     def fake_runner(pair, params, fold):
         is_baseline = params.get("is_baseline", False)
         return FoldMetrics(

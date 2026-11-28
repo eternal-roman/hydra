@@ -6,12 +6,13 @@ default between nudges) and silenced if the user has typed within 90s.
 
 Opt-in: HYDRA_COMPANION_NUDGES=1 enables proactive messages (default OFF).
 """
+
 from __future__ import annotations
+
 import threading
 import time
 from dataclasses import dataclass, field
 from typing import Optional
-
 
 DEFAULT_MIN_INTERVAL_S = 600.0
 USER_ACTIVITY_SUPPRESSION_S = 90.0
@@ -60,7 +61,9 @@ class NudgeScheduler:
             try:
                 self._tick()
             except Exception as e:
-                import logging; logging.warning(f"Ignored exception: {e}")
+                import logging
+
+                logging.warning(f"Ignored exception: {e}")
             if self._stop.wait(POLL_INTERVAL_S):
                 return
 
@@ -106,20 +109,25 @@ class NudgeScheduler:
 
         # Broadcast as a message the UI treats like any other assistant turn.
         try:
-            self.agent.broadcaster.broadcast_message("companion.message.complete", {
-                "message_id": f"nudge-{int(now)}",
-                "companion_id": companion_id,
-                "user_id": "local",
-                "text": result.message,
-                "intent": "idle_proactive_nudge",
-                "model_used": result.model_used,
-                "tokens_in": result.tokens_in,
-                "tokens_out": result.tokens_out,
-                "cost_usd": round(result.cost_usd, 6),
-                "proactive": True,
-            })
+            self.agent.broadcaster.broadcast_message(
+                "companion.message.complete",
+                {
+                    "message_id": f"nudge-{int(now)}",
+                    "companion_id": companion_id,
+                    "user_id": "local",
+                    "text": result.message,
+                    "intent": "idle_proactive_nudge",
+                    "model_used": result.model_used,
+                    "tokens_in": result.tokens_in,
+                    "tokens_out": result.tokens_out,
+                    "cost_usd": round(result.cost_usd, 6),
+                    "proactive": True,
+                },
+            )
         except Exception as e:
-            import logging; logging.warning(f"Ignored exception: {e}")
+            import logging
+
+            logging.warning(f"Ignored exception: {e}")
 
     def _check_triggers(self) -> tuple[Optional[str], dict]:
         snap = getattr(self.agent.broadcaster, "latest_state", {}) or {}

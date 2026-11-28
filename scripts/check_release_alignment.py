@@ -110,15 +110,15 @@ def probe_gh_latest_release() -> str | None:
 
 def probe_git_tag_at_head() -> tuple[str | None, str | None]:
     try:
-        head = subprocess.check_output(
-            ["git", "rev-parse", "HEAD"], cwd=REPO, text=True
-        ).strip()
+        head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=REPO, text=True).strip()
     except subprocess.CalledProcessError:
         return None, None
     try:
-        tags = subprocess.check_output(
-            ["git", "tag", "--points-at", "HEAD"], cwd=REPO, text=True
-        ).strip().splitlines()
+        tags = (
+            subprocess.check_output(["git", "tag", "--points-at", "HEAD"], cwd=REPO, text=True)
+            .strip()
+            .splitlines()
+        )
     except subprocess.CalledProcessError:
         return head, None
     semver_tags = [t for t in tags if re.fullmatch(r"v\d+\.\d+\.\d+", t)]
@@ -177,7 +177,9 @@ def main() -> int:
     tag_ok = True
     if args.check_tag:
         head, tag_ver = probe_git_tag_at_head()
-        print(f"  git tag @ HEAD              {tag_ver or '<NONE>'}  (HEAD={head[:8] if head else '?'})")
+        print(
+            f"  git tag @ HEAD              {tag_ver or '<NONE>'}  (HEAD={head[:8] if head else '?'})"
+        )
         if tag_ver != expected:
             tag_ok = False
 

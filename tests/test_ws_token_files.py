@@ -1,6 +1,7 @@
 """Tests for WS token-file writing, including the dist/ sentinel gate
 that keeps dev-only checkouts from materializing a stray dist/ dir.
 """
+
 import json
 import os
 import sys
@@ -25,6 +26,7 @@ class TokenFileWriteTests(unittest.TestCase):
         # Best-effort cleanup; don't fail tests on Windows file locks.
         try:
             import shutil
+
             shutil.rmtree(self.tmp, ignore_errors=True)
         except Exception:
             pass
@@ -65,12 +67,15 @@ class TokenFileWriteTests(unittest.TestCase):
         Path("dashboard/dist").mkdir(parents=True, exist_ok=True)
         Path("dashboard/dist/index.html").write_text("<html></html>")
         b = self._make_broadcaster()
-        for p in ("hydra_ws_token.json",
-                  "dashboard/public/hydra_ws_token.json",
-                  "dashboard/dist/hydra_ws_token.json"):
+        for p in (
+            "hydra_ws_token.json",
+            "dashboard/public/hydra_ws_token.json",
+            "dashboard/dist/hydra_ws_token.json",
+        ):
             data = json.loads(Path(p).read_text())
             self.assertEqual(
-                data["token"], b.auth_token,
+                data["token"],
+                b.auth_token,
                 f"{p} drifted from auth_token",
             )
 

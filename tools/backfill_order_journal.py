@@ -17,6 +17,7 @@ backfill.
 
 Stdlib only.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -29,12 +30,19 @@ import sys
 import time
 from typing import Dict, List, Set, Tuple
 
-
 HYDRA_RELEVANT_PAIRS = (
-    "BTC/USD", "BTC/USDC", "BTC/USDT",
-    "ETH/USD", "ETH/USDC", "ETH/USDT",
-    "ZEC/USD", "ZEC/USDC",
-    "SOL/USD", "SOL/USDC", "SOL/USDT", "SOL/BTC",
+    "BTC/USD",
+    "BTC/USDC",
+    "BTC/USDT",
+    "ETH/USD",
+    "ETH/USDC",
+    "ETH/USDT",
+    "ZEC/USD",
+    "ZEC/USDC",
+    "SOL/USD",
+    "SOL/USDC",
+    "SOL/USDT",
+    "SOL/BTC",
 )
 
 
@@ -57,7 +65,7 @@ def _journal_known_txids(journal: List[dict]) -> Set[str]:
     seen: Set[str] = set()
     for e in journal:
         lc = e.get("lifecycle") or {}
-        for tx in (lc.get("exec_ids") or []):
+        for tx in lc.get("exec_ids") or []:
             if tx:
                 seen.add(tx)
     return seen
@@ -80,11 +88,21 @@ def _kraken_relevant_trades(db_path: str) -> List[dict]:
         conn.close()
     out = []
     for r in rows:
-        out.append({
-            "txid": r[0], "ordertxid": r[1], "pair": r[2], "side": r[3],
-            "ordertype": r[4], "price": r[5], "vol": r[6], "cost": r[7],
-            "fee": r[8], "time_unix": r[9], "raw_json": r[10],
-        })
+        out.append(
+            {
+                "txid": r[0],
+                "ordertxid": r[1],
+                "pair": r[2],
+                "side": r[3],
+                "ordertype": r[4],
+                "price": r[5],
+                "vol": r[6],
+                "cost": r[7],
+                "fee": r[8],
+                "time_unix": r[9],
+                "raw_json": r[10],
+            }
+        )
     return out
 
 
@@ -142,7 +160,9 @@ def _build_backfill_entry(t: dict, today_iso: str) -> dict:
     }
 
 
-def _diff(journal: List[dict], kraken_trades: List[dict]) -> Tuple[List[dict], Dict[str, int], List[dict]]:
+def _diff(
+    journal: List[dict], kraken_trades: List[dict]
+) -> Tuple[List[dict], Dict[str, int], List[dict]]:
     """Return (missing_trades, by_pair_count, journal_only_entries).
 
     journal_only_entries: entries with FILLED state in the journal whose
@@ -174,13 +194,21 @@ def _diff(journal: List[dict], kraken_trades: List[dict]) -> Tuple[List[dict], D
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--journal",
-                    default="C:/Users/elamj/Dev/Hydra/hydra_order_journal.json",
-                    help="Path to hydra_order_journal.json (live repo)")
-    ap.add_argument("--db", default="hydra_kraken_trades.sqlite",
-                    help="Path to hydra_kraken_trades.sqlite (this branch)")
-    ap.add_argument("--apply", action="store_true",
-                    help="Write the backfilled journal. Without this, dry-run only.")
+    ap.add_argument(
+        "--journal",
+        default="C:/Users/elamj/Dev/Hydra/hydra_order_journal.json",
+        help="Path to hydra_order_journal.json (live repo)",
+    )
+    ap.add_argument(
+        "--db",
+        default="hydra_kraken_trades.sqlite",
+        help="Path to hydra_kraken_trades.sqlite (this branch)",
+    )
+    ap.add_argument(
+        "--apply",
+        action="store_true",
+        help="Write the backfilled journal. Without this, dry-run only.",
+    )
     args = ap.parse_args()
 
     if not os.path.exists(args.journal):
@@ -205,8 +233,9 @@ def main() -> int:
     if journal_only:
         for e in journal_only[:5]:
             ids = (e.get("lifecycle") or {}).get("exec_ids") or []
-            print(f"  {e.get('placed_at','?')[:19]} {e.get('pair'):10s} "
-                  f"{e.get('side'):4s} ids={ids}")
+            print(
+                f"  {e.get('placed_at', '?')[:19]} {e.get('pair'):10s} {e.get('side'):4s} ids={ids}"
+            )
         if len(journal_only) > 5:
             print(f"  ... and {len(journal_only) - 5} more")
 
@@ -217,17 +246,23 @@ def main() -> int:
     today_iso = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d")
     backfill_entries = [_build_backfill_entry(t, today_iso) for t in missing]
 
-    print(f"\nWill build {len(backfill_entries)} backfill entries with reason "
-          f"prefix '[BACKFILL] Reconstructed from Kraken trades-history on {today_iso}'.")
+    print(
+        f"\nWill build {len(backfill_entries)} backfill entries with reason "
+        f"prefix '[BACKFILL] Reconstructed from Kraken trades-history on {today_iso}'."
+    )
     print("Sample (first 3):")
     for be in backfill_entries[:3]:
-        print(f"  {be['placed_at'][:19]} {be['pair']:10s} {be['side']:4s} "
-              f"vol={be['intent']['amount']:.6f}@${be['intent']['limit_price']:.6f} "
-              f"txid={be['lifecycle']['exec_ids'][0]}")
+        print(
+            f"  {be['placed_at'][:19]} {be['pair']:10s} {be['side']:4s} "
+            f"vol={be['intent']['amount']:.6f}@${be['intent']['limit_price']:.6f} "
+            f"txid={be['lifecycle']['exec_ids'][0]}"
+        )
 
     if not args.apply:
-        print("\nDRY RUN — no journal changes written. Re-run with --apply "
-              "after stopping the live agent (CLAUDE.md Rule 2).")
+        print(
+            "\nDRY RUN — no journal changes written. Re-run with --apply "
+            "after stopping the live agent (CLAUDE.md Rule 2)."
+        )
         return 0
 
     # Backup before write.
@@ -239,8 +274,10 @@ def main() -> int:
     new_journal = list(journal) + backfill_entries
     new_journal.sort(key=lambda e: e.get("placed_at") or "")
     _save_journal_atomic(args.journal, new_journal)
-    print(f"Wrote {len(new_journal)} entries (was {len(journal)}, +{len(backfill_entries)}) "
-          f"to {args.journal}")
+    print(
+        f"Wrote {len(new_journal)} entries (was {len(journal)}, +{len(backfill_entries)}) "
+        f"to {args.journal}"
+    )
     print("\nIMPORTANT: restart the agent to pick up the backfilled journal.")
     return 0
 

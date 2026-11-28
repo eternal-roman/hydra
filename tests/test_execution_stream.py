@@ -10,20 +10,22 @@ manipulate internal state directly. The live subprocess path is exercised by
 the live_harness in `validate` and `live` modes.
 """
 
-import sys
 import os
-import time
+import sys
 import threading
+import time
 from unittest.mock import patch
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from hydra_streams import FakeExecutionStream  # noqa: E402
-from hydra_streams import ExecutionStream
-
+from hydra_streams import (
+    ExecutionStream,
+    FakeExecutionStream,  # noqa: E402
+)
 
 # ═══════════════════════════════════════════════════════════════
 # Helpers — fake Popen object so we don't actually spawn anything
 # ═══════════════════════════════════════════════════════════════
+
 
 class _FakeProc:
     """Stand-in for subprocess.Popen with controllable poll() behavior."""
@@ -85,6 +87,7 @@ class _LiveDaemon(threading.Thread):
 
 class _DeadThread:
     """Quack-alike for a thread that has already exited."""
+
     def is_alive(self):
         return False
 
@@ -95,6 +98,7 @@ class _DeadThread:
 # ═══════════════════════════════════════════════════════════════
 # TEST: health_status — paper short-circuit
 # ═══════════════════════════════════════════════════════════════
+
 
 class TestHealthStatusPaper:
     def test_paper_always_healthy(self):
@@ -111,6 +115,7 @@ class TestHealthStatusPaper:
 # ═══════════════════════════════════════════════════════════════
 # TEST: health_status — diagnostic reasons
 # ═══════════════════════════════════════════════════════════════
+
 
 class TestHealthStatusReasons:
     def test_subprocess_not_started(self):
@@ -148,6 +153,7 @@ class TestHealthStatusReasons:
         # Public streams still require a stdout heartbeat (ticker/ohlc
         # traffic). Private streams do not — see test_exec_quiet_*.
         from hydra_streams import TickerStream
+
         ts = TickerStream(["BTC/USD"], paper=False)
         ts._proc = _FakeProc(rc=None)
         ts._last_heartbeat = time.monotonic() - 60.0
@@ -181,18 +187,21 @@ class TestHealthStatusReasons:
             ok, reason = es.health_status()
             assert ok is False
             assert "no data" in reason
-            es._on_message({
-                "channel": "executions",
-                "type": "snapshot",
-                "data": [],
-                "sequence": 1,
-            })
+            es._on_message(
+                {
+                    "channel": "executions",
+                    "type": "snapshot",
+                    "data": [],
+                    "sequence": 1,
+                }
+            )
             assert es.health_status() == (True, "")
         finally:
             es._reader_thread.stop()
 
     def test_balance_snapshot_message_marks_got_data(self):
         from hydra_streams import BalanceStream
+
         bs = BalanceStream(paper=False)
         bs._proc = _FakeProc(rc=None)
         bs._reader_thread = _LiveDaemon()
@@ -236,8 +245,10 @@ class TestHealthStatusReasons:
             def join(self, timeout=None):
                 pass
 
-        with patch("hydra_streams.subprocess.Popen", fake_popen), \
-             patch("hydra_streams.threading.Thread", _ImmediateThread):
+        with (
+            patch("hydra_streams.subprocess.Popen", fake_popen),
+            patch("hydra_streams.threading.Thread", _ImmediateThread),
+        ):
             assert es.start() is True
         assert es._got_data is True
         es.stop()
@@ -266,6 +277,7 @@ class TestHealthStatusReasons:
 # TEST: ensure_healthy — auto-restart and cooldown
 # ═══════════════════════════════════════════════════════════════
 
+
 class _RestartCounter:
     """Replaces ExecutionStream.start so tests can track invocations without
     spawning a real subprocess."""
@@ -284,6 +296,7 @@ class _RestartCounter:
                 self.es._reader_thread = _LiveDaemon()
                 self.es._last_heartbeat = time.monotonic()
             return True
+
         self.es.start = fake_start
 
     def restore(self):
@@ -390,6 +403,7 @@ class TestEnsureHealthyRestart:
 # TEST: heartbeat dispatch updates the timestamp
 # ═══════════════════════════════════════════════════════════════
 
+
 class TestDispatchHeartbeat:
     def test_heartbeat_channel_bumps_timestamp(self):
         es = ExecutionStream(paper=False)
@@ -421,6 +435,7 @@ class TestDispatchHeartbeat:
 # TEST: FakeExecutionStream parity — health_status / ensure_healthy
 # ═══════════════════════════════════════════════════════════════
 
+
 class TestFakeExecutionStreamParity:
     def test_default_healthy(self):
         f = FakeExecutionStream()
@@ -449,6 +464,7 @@ class TestFakeExecutionStreamParity:
 # TEST: restart preserves correlation maps + resets sequence
 # ═══════════════════════════════════════════════════════════════
 
+
 class TestRestartStatePreservation:
     def test_restart_preserves_known_orders(self):
         """An auto-restart in the middle of a placed-but-unfilled order must
@@ -458,9 +474,14 @@ class TestRestartStatePreservation:
         es = _make_stream_with_fake_proc(rc=137)
         # Pre-register an in-flight order
         es.register(
-            order_id="ORDER_ABC", userref=12345, journal_index=7,
-            pair="SOL/USDC", side="BUY", placed_amount=1.0,
-            engine_ref="<engine>", pre_trade_snapshot={"size": 0},
+            order_id="ORDER_ABC",
+            userref=12345,
+            journal_index=7,
+            pair="SOL/USDC",
+            side="BUY",
+            placed_amount=1.0,
+            engine_ref="<engine>",
+            pre_trade_snapshot={"size": 0},
         )
         es._last_restart_attempt = time.monotonic() - es.RESTART_COOLDOWN_S - 1
         rc = _RestartCounter(es)
@@ -488,6 +509,7 @@ class TestRestartStatePreservation:
         produce a spurious 'sequence gap' warning on the first executions
         message after restart."""
         import hydra_streams
+
         es = ExecutionStream(paper=False)
         es._last_sequence = 9999
         # Patch the subprocess module reference used inside hydra_streams so
@@ -524,6 +546,7 @@ def _make_empty_fake_proc():
 
 class _EmptyIter:
     """Behaves like an immediately-exhausted file iterator (iter() then EOF)."""
+
     def __iter__(self):
         return iter([])
 
@@ -532,13 +555,16 @@ class _EmptyIter:
 # TEST: agent tick warning rate-limit (transition only)
 # ═══════════════════════════════════════════════════════════════
 
+
 class _PrintCapture:
     """Captures stdout prints emitted during a block."""
+
     def __init__(self):
         self.lines = []
 
     def __enter__(self):
         import io
+
         self._buf = io.StringIO()
         self._sys_stdout = sys.stdout
         sys.stdout = self._buf
@@ -568,6 +594,7 @@ def _simulate_tick_health_check(agent, stream):
 
 class _MiniAgent:
     """Minimum surface area to drive _simulate_tick_health_check."""
+
     def __init__(self):
         self._exec_stream_warned_reason = None
 
@@ -642,6 +669,7 @@ class TestAgentTickWarningRateLimit:
 # Test runner
 # ═══════════════════════════════════════════════════════════════
 
+
 class TestFillTolerance:
     """_is_fully_filled tolerance (audit-2026-05-28 finding #5).
 
@@ -654,31 +682,37 @@ class TestFillTolerance:
 
     def test_exact_full_fill_is_filled(self):
         from hydra_streams import _is_fully_filled
+
         assert _is_fully_filled(1.0, 1.0) is True
 
     def test_float_noise_full_fill_is_filled(self):
         from hydra_streams import _is_fully_filled
+
         # ~1e-9 relative noise on a genuine full fill still counts as FILLED.
         assert _is_fully_filled(1.0 - 1e-9, 1.0) is True
 
     def test_near_full_fill_is_partial(self):
         from hydra_streams import _is_fully_filled
+
         # 99.5% filled must NOT be treated as fully filled (the bug case).
         assert _is_fully_filled(0.995, 1.0) is False
         assert _is_fully_filled(99.5, 100.0) is False
 
     def test_clear_partial_is_partial(self):
         from hydra_streams import _is_fully_filled
+
         assert _is_fully_filled(0.4, 1.0) is False
 
     def test_tolerance_boundary(self):
-        from hydra_streams import _is_fully_filled, FILL_TOLERANCE
+        from hydra_streams import FILL_TOLERANCE, _is_fully_filled
+
         assert FILL_TOLERANCE == 1e-6
-        assert _is_fully_filled(1.0 - 5e-7, 1.0) is True    # inside dust band
-        assert _is_fully_filled(1.0 - 2e-6, 1.0) is False   # outside dust band
+        assert _is_fully_filled(1.0 - 5e-7, 1.0) is True  # inside dust band
+        assert _is_fully_filled(1.0 - 2e-6, 1.0) is False  # outside dust band
 
     def test_zero_placed_is_not_filled(self):
         from hydra_streams import _is_fully_filled
+
         assert _is_fully_filled(0.0, 0.0) is False
 
 
@@ -716,9 +750,9 @@ def run_tests():
                 errors.append((test_name, str(e)))
                 print(f"  FAIL  {test_name} (error): {e}")
 
-    print(f"\n  {'='*60}")
-    print(f"  ExecutionStream Tests: {passed}/{passed+failed} passed, {failed} failed")
-    print(f"  {'='*60}")
+    print(f"\n  {'=' * 60}")
+    print(f"  ExecutionStream Tests: {passed}/{passed + failed} passed, {failed} failed")
+    print(f"  {'=' * 60}")
 
     if errors:
         print("\n  Failures:")

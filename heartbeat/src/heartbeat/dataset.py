@@ -42,9 +42,18 @@ _OHLCV_HINT = (
     "(side|aggressor = buy/sell/b/s/1/-1). "
     "Synthetic mid-side policy is not implemented (YAGNI)."
 )
-_OHLCV_COL_HINTS = frozenset({
-    "open", "high", "low", "close", "ohlc", "ohlcv", "bar", "candle",
-})
+_OHLCV_COL_HINTS = frozenset(
+    {
+        "open",
+        "high",
+        "low",
+        "close",
+        "ohlc",
+        "ohlcv",
+        "bar",
+        "candle",
+    }
+)
 
 PathOrRows = Union[str, Path, Iterable[Any]]
 
@@ -151,8 +160,10 @@ def load_trades(
         )
 
     # Existing list[Trade] (or any sequence of Trade)
-    if isinstance(path_or_rows, list) and path_or_rows and all(
-        isinstance(x, Trade) for x in path_or_rows
+    if (
+        isinstance(path_or_rows, list)
+        and path_or_rows
+        and all(isinstance(x, Trade) for x in path_or_rows)
     ):
         return path_or_rows
 
@@ -210,6 +221,7 @@ def load_trades(
 # File readers
 # ---------------------------------------------------------------------------
 
+
 def _read_file_rows(path: Path) -> list[Mapping[str, Any]]:
     suffix = path.suffix.lower()
     try:
@@ -227,8 +239,7 @@ def _read_file_rows(path: Path) -> list[Mapping[str, Any]]:
     if suffix == ".json":
         return _parse_json(text, source=str(path))
     raise InvalidDatasetError(
-        f"unsupported dataset format {suffix!r} for {path}; "
-        f"use .csv, .jsonl, or .json",
+        f"unsupported dataset format {suffix!r} for {path}; use .csv, .jsonl, or .json",
         hint=_REQUIRED_HINT,
     )
 
@@ -306,6 +317,7 @@ def _parse_json(text: str, *, source: str) -> list[Mapping[str, Any]]:
 # Row → Trade
 # ---------------------------------------------------------------------------
 
+
 def _rows_to_trades(rows: Sequence[Mapping[str, Any]]) -> list[Trade]:
     trades: list[Trade] = []
     for i, row in enumerate(rows):
@@ -327,9 +339,7 @@ def _pick(norm: Mapping[str, Any], aliases: Sequence[str]) -> Any:
 def _looks_like_ohlcv(norm: Mapping[str, Any]) -> bool:
     """True when the row has OHLCV-ish columns and no aggressor side."""
     keys = set(norm.keys())
-    has_ohlc = bool(keys & _OHLCV_COL_HINTS) or (
-        "open" in keys and "close" in keys
-    )
+    has_ohlc = bool(keys & _OHLCV_COL_HINTS) or ("open" in keys and "close" in keys)
     # Common candle CSVs: open,high,low,close,volume without side.
     candle_core = {"open", "high", "low", "close"}
     if candle_core.issubset(keys):
@@ -365,9 +375,7 @@ def _row_to_trade(row: Mapping[str, Any], *, index: int) -> Trade:
         # Prefer OHLCV-specific hint when side is the only/main gap and
         # volume/close-style keys suggest candle data.
         hint = _REQUIRED_HINT
-        if side_raw is None and any(
-            k in norm for k in ("close", "open", "high", "low", "volume")
-        ):
+        if side_raw is None and any(k in norm for k in ("close", "open", "high", "low", "volume")):
             hint = _OHLCV_HINT
         raise InvalidDatasetError(
             f"row {index}: missing required column(s): {', '.join(missing)}",

@@ -22,30 +22,36 @@ from __future__ import annotations
 from collections import deque
 from typing import Callable, Optional, Sequence
 
-from ..feed.tape import TapeMonitor, Trade
 from ..features.registry import FeatureContext
 from ..features.tier0 import robust_atr
+from ..feed.tape import TapeMonitor, Trade
 from .candle import CandleBuilder, ClosedCandle
 from .posterior import HeartbeatOutput, PosteriorEngine
 
 HeartbeatSink = Callable[[HeartbeatOutput, float], None]  # (out, candle_progress)
-CandleSink = Callable[[dict], None]                       # posterior row
+CandleSink = Callable[[dict], None]  # posterior row
 
 
 class HeartbeatPipeline:
     HISTORY_MAX = 700  # closed candles kept for feature lookbacks
 
-    def __init__(self, config: dict, pair: str, tf: str,
-                 engine: Optional[PosteriorEngine] = None,
-                 monitor: Optional[TapeMonitor] = None,
-                 on_heartbeat: Optional[HeartbeatSink] = None,
-                 on_candle: Optional[CandleSink] = None) -> None:
+    def __init__(
+        self,
+        config: dict,
+        pair: str,
+        tf: str,
+        engine: Optional[PosteriorEngine] = None,
+        monitor: Optional[TapeMonitor] = None,
+        on_heartbeat: Optional[HeartbeatSink] = None,
+        on_candle: Optional[CandleSink] = None,
+    ) -> None:
         self.config = config
         self.pair = pair
         self.tf = tf
         self.engine = engine or PosteriorEngine(config)
         self.monitor = monitor or TapeMonitor(
-            float(config.get("feed", {}).get("clock_skew_alert_s", 2.0)))
+            float(config.get("feed", {}).get("clock_skew_alert_s", 2.0))
+        )
         self.builder = CandleBuilder(tf)
         self.history: deque[ClosedCandle] = deque(maxlen=self.HISTORY_MAX)
         # Immutable snapshot of `history`, rebuilt ONLY at candle close.
@@ -85,9 +91,9 @@ class HeartbeatPipeline:
 
     # -- main entry ---------------------------------------------------------------
 
-    def feed_trade(self, trade: Trade,
-                   local_ts: Optional[float] = None,
-                   observe: bool = True) -> Optional[HeartbeatOutput]:
+    def feed_trade(
+        self, trade: Trade, local_ts: Optional[float] = None, observe: bool = True
+    ) -> Optional[HeartbeatOutput]:
         """Push one trade. Returns the HeartbeatOutput if a heartbeat fired
         (None when the trade folded into a micro-bucket)."""
         if observe:
@@ -103,8 +109,9 @@ class HeartbeatPipeline:
             return None
         forming = self.builder.forming
         tainted = self.monitor.taint.overlaps(forming.open_ts, trade.ts)
-        ctx = FeatureContext(forming=forming, closed=self._closed_tuple,
-                             atr=self._atr_frozen, config=self.config)
+        ctx = FeatureContext(
+            forming=forming, closed=self._closed_tuple, atr=self._atr_frozen, config=self.config
+        )
         out = self.engine.heartbeat(ctx, ts=trade.ts, tainted=tainted)
         self.last_output = out
         if self.on_heartbeat:
@@ -122,8 +129,7 @@ class HeartbeatPipeline:
 
     def _open_candle(self) -> None:
         self._cur_open_ts = self.builder.forming.open_ts
-        self._atr_frozen = robust_atr(tuple(self.history), self._atr_period,
-                                      self._atr_outlier)
+        self._atr_frozen = robust_atr(tuple(self.history), self._atr_period, self._atr_outlier)
         self.engine.on_candle_open()
         self._last_hb_bucket = None
 
@@ -137,13 +143,17 @@ class HeartbeatPipeline:
         row = {
             "ts": candle.close_ts,
             "candle_open_ts": candle.open_ts,
-            "open": candle.open, "high": candle.high,
-            "low": candle.low, "close": candle.close,
+            "open": candle.open,
+            "high": candle.high,
+            "low": candle.low,
+            "close": candle.close,
             "volume": candle.volume,
-            "buy_vol": candle.buy_vol, "sell_vol": candle.sell_vol,
+            "buy_vol": candle.buy_vol,
+            "sell_vol": candle.sell_vol,
             "trade_count": candle.trade_count,
             "vwap": candle.vwap,
-            "L": snap["L"], "p_up": snap["p_up"],
+            "L": snap["L"],
+            "p_up": snap["p_up"],
             "tainted": tainted,
             "features_json": _stable_json(snap["features"]),
         }
@@ -165,31 +175,46 @@ class HeartbeatPipeline:
 
 def _candle_fields(c: ClosedCandle) -> dict:
     return {
-        "open_ts": c.open_ts, "close_ts": c.close_ts, "open": c.open,
-        "high": c.high, "low": c.low, "close": c.close, "volume": c.volume,
-        "buy_vol": c.buy_vol, "sell_vol": c.sell_vol,
-        "trade_count": c.trade_count, "vwap": c.vwap,
-        "buy_size_sum": c.buy_size_sum, "buy_count": c.buy_count,
-        "sell_size_sum": c.sell_size_sum, "sell_count": c.sell_count,
+        "open_ts": c.open_ts,
+        "close_ts": c.close_ts,
+        "open": c.open,
+        "high": c.high,
+        "low": c.low,
+        "close": c.close,
+        "volume": c.volume,
+        "buy_vol": c.buy_vol,
+        "sell_vol": c.sell_vol,
+        "trade_count": c.trade_count,
+        "vwap": c.vwap,
+        "buy_size_sum": c.buy_size_sum,
+        "buy_count": c.buy_count,
+        "sell_size_sum": c.sell_size_sum,
+        "sell_count": c.sell_count,
         "max_buy_streak": c.max_buy_streak,
         "max_sell_streak": c.max_sell_streak,
-        "vol_bottom_third": c.vol_bottom_third, "tainted": c.tainted,
+        "vol_bottom_third": c.vol_bottom_third,
+        "tainted": c.tainted,
     }
 
 
 def _stable_json(obj) -> str:
     import json
+
     return json.dumps(obj, sort_keys=True, separators=(",", ":"))
 
 
-def run_tape(config: dict, pair: str, tf: str, trades: Sequence[Trade],
-             bootstrap_candles: Sequence[ClosedCandle] = (),
-             on_heartbeat: Optional[HeartbeatSink] = None,
-             engine: Optional[PosteriorEngine] = None,
-             flush_final: bool = True) -> list[dict]:
+def run_tape(
+    config: dict,
+    pair: str,
+    tf: str,
+    trades: Sequence[Trade],
+    bootstrap_candles: Sequence[ClosedCandle] = (),
+    on_heartbeat: Optional[HeartbeatSink] = None,
+    engine: Optional[PosteriorEngine] = None,
+    flush_final: bool = True,
+) -> list[dict]:
     """Deterministic batch replay: same tape + config -> bit-identical rows."""
-    pipe = HeartbeatPipeline(config, pair, tf, engine=engine,
-                             on_heartbeat=on_heartbeat)
+    pipe = HeartbeatPipeline(config, pair, tf, engine=engine, on_heartbeat=on_heartbeat)
     rows: list[dict] = []
     pipe.on_candle = rows.append
     if bootstrap_candles:

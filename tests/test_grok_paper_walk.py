@@ -1,4 +1,5 @@
 """Causal Grok paper walk: no same-bar fill, no future bars in the packet."""
+
 import os
 
 from tools.grok_paper_walk import completed_daily, score_window, walk_book
@@ -65,26 +66,45 @@ def test_opinion_sees_only_the_current_hour_and_fill_is_next_bar():
         assert row["history_through"] == ts
         assert all(t <= ts for t in row["prior_times"])
         if row["price"] == 100.0:
-            return {"BTC/USD": {
-                "action": "BUY", "confidence": 0.85,
-                "size_multiplier": 1.0, "reason": "buy the test hour",
-            }}
+            return {
+                "BTC/USD": {
+                    "action": "BUY",
+                    "confidence": 0.85,
+                    "size_multiplier": 1.0,
+                    "reason": "buy the test hour",
+                }
+            }
         if row["price"] == 110.0:
-            return {"BTC/USD": {
-                "action": "SELL", "confidence": 0.85,
-                "size_multiplier": 1.0, "reason": "sell the test hour",
-            }}
-        return {"BTC/USD": {
-            "action": "HOLD", "confidence": 0.5,
-            "size_multiplier": 1.0, "reason": "flat",
-        }}
+            return {
+                "BTC/USD": {
+                    "action": "SELL",
+                    "confidence": 0.85,
+                    "size_multiplier": 1.0,
+                    "reason": "sell the test hour",
+                }
+            }
+        return {
+            "BTC/USD": {
+                "action": "HOLD",
+                "confidence": 0.5,
+                "size_multiplier": 1.0,
+                "reason": "flat",
+            }
+        }
 
     old = os.environ.get("HYDRA_FRICTION_GATE_DISABLED")
     os.environ["HYDRA_FRICTION_GATE_DISABLED"] = "1"
     try:
         report = walk_book(
-            bars, {}, None, 10_000.0, start, end,
-            decider=decider, fill_model="optimistic", hold_through=False,
+            bars,
+            {},
+            None,
+            10_000.0,
+            start,
+            end,
+            decider=decider,
+            fill_model="optimistic",
+            hold_through=False,
         )
     finally:
         if old is None:
@@ -104,9 +124,13 @@ def test_opinion_sees_only_the_current_hour_and_fill_is_next_bar():
     assert trade["net_usd"] > 0
     assert report["before_usd"] == 10_000.0
     assert report["after_usd"] > report["before_usd"]
-    assert abs(
-        report["accumulated_roi"] - (report["after_usd"] - report["before_usd"]) / report["before_usd"]
-    ) < 1e-12
+    assert (
+        abs(
+            report["accumulated_roi"]
+            - (report["after_usd"] - report["before_usd"]) / report["before_usd"]
+        )
+        < 1e-12
+    )
     assert abs(report["net_usd"] - (report["after_usd"] - report["before_usd"])) < 1e-8
 
 
@@ -123,17 +147,28 @@ def test_same_bar_cannot_fill_and_a_miss_does_not_change_cash():
     end = start + 3600
 
     def decider(ts, view):
-        return {"BTC/USD": {
-            "action": "BUY", "confidence": 0.85,
-            "size_multiplier": 1.0, "reason": "buy",
-        }}
+        return {
+            "BTC/USD": {
+                "action": "BUY",
+                "confidence": 0.85,
+                "size_multiplier": 1.0,
+                "reason": "buy",
+            }
+        }
 
     old = os.environ.get("HYDRA_FRICTION_GATE_DISABLED")
     os.environ["HYDRA_FRICTION_GATE_DISABLED"] = "1"
     try:
         report = walk_book(
-            {"BTC/USD": base_bars}, {}, None, 10_000.0, start, end,
-            decider=decider, fill_model="optimistic", hold_through=False,
+            {"BTC/USD": base_bars},
+            {},
+            None,
+            10_000.0,
+            start,
+            end,
+            decider=decider,
+            fill_model="optimistic",
+            hold_through=False,
         )
     finally:
         if old is None:
@@ -150,7 +185,14 @@ def test_same_bar_cannot_fill_and_a_miss_does_not_change_cash():
 def test_missing_opinion_stops_before_using_a_later_hour():
     bars, start, end = _series()
     report = walk_book(
-        bars, {}, {}, 10_000.0, start, end, fill_model="optimistic", hold_through=False,
+        bars,
+        {},
+        {},
+        10_000.0,
+        start,
+        end,
+        fill_model="optimistic",
+        hold_through=False,
     )
     assert report["status"] == "need_decision"
     assert report["timestamp"] == start

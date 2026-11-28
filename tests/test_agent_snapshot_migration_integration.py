@@ -14,17 +14,16 @@ pattern in tests/test_balance.py and tests/test_resume_reconcile.py.
 
 Audit P7-2.
 """
+
 import json
 import os
 import sys
 
-import pytest
-
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from hydra_agent import HydraAgent
-from hydra_engine import HydraEngine, CrossPairCoordinator
 from hydra_config import HydraConfig
+from hydra_engine import CrossPairCoordinator, HydraEngine
 
 
 def _build_test_agent(tmp_path, quote: str) -> HydraAgent:
@@ -35,9 +34,7 @@ def _build_test_agent(tmp_path, quote: str) -> HydraAgent:
     agent.triangle = cfg.triangle
     agent._snapshot_dir = str(tmp_path)
     # Engines keyed by the active triangle's pair names.
-    agent.engines = {
-        p: HydraEngine(initial_balance=100.0, asset=p) for p in agent.pairs
-    }
+    agent.engines = {p: HydraEngine(initial_balance=100.0, asset=p) for p in agent.pairs}
     agent.coordinator = CrossPairCoordinator(agent.pairs)
     agent.order_journal = []
     agent._competition_start_balance = None
@@ -58,24 +55,54 @@ def _write_legacy_usdc_snapshot(path: str) -> dict:
         "competition_start_balance": 100.0,
         "engines": {
             "SOL/USDC": {
-                "candles": [{"open": 150, "high": 151, "low": 149, "close": 150, "volume": 1000, "timestamp": 1.0}],
+                "candles": [
+                    {
+                        "open": 150,
+                        "high": 151,
+                        "low": 149,
+                        "close": 150,
+                        "volume": 1000,
+                        "timestamp": 1.0,
+                    }
+                ],
                 "trades": [],
-                "win_count": 0, "loss_count": 0,
+                "win_count": 0,
+                "loss_count": 0,
             },
             "SOL/BTC": {
-                "candles": [{"open": 0.0015, "high": 0.0016, "low": 0.0014, "close": 0.00155, "volume": 5, "timestamp": 1.0}],
+                "candles": [
+                    {
+                        "open": 0.0015,
+                        "high": 0.0016,
+                        "low": 0.0014,
+                        "close": 0.00155,
+                        "volume": 5,
+                        "timestamp": 1.0,
+                    }
+                ],
                 "trades": [],
-                "win_count": 0, "loss_count": 0,
+                "win_count": 0,
+                "loss_count": 0,
             },
             "BTC/USDC": {
-                "candles": [{"open": 95000, "high": 95100, "low": 94900, "close": 95050, "volume": 0.5, "timestamp": 1.0}],
+                "candles": [
+                    {
+                        "open": 95000,
+                        "high": 95100,
+                        "low": 94900,
+                        "close": 95050,
+                        "volume": 0.5,
+                        "timestamp": 1.0,
+                    }
+                ],
                 "trades": [],
-                "win_count": 0, "loss_count": 0,
+                "win_count": 0,
+                "loss_count": 0,
             },
         },
         "coordinator_regime_history": {
             "SOL/USDC": ["TREND_UP", "TREND_UP"],
-            "SOL/BTC":  ["RANGING"],
+            "SOL/BTC": ["RANGING"],
             "BTC/USDC": ["TREND_UP"],
         },
         "order_journal": [
@@ -161,8 +188,12 @@ def test_load_snapshot_keeps_engine_book_peak_and_halt_across_quote_migration(tm
     agent = _build_test_agent(tmp_path, quote="USD")
     snap_path = os.path.join(str(tmp_path), "hydra_session_snapshot.json")
     snap = _write_legacy_usdc_snapshot(snap_path)
-    snap["portfolio_drawdown"] = {"peak_usd": 110.0, "max_pct": 16.5,
-                                  "buy_halted": True, "basis": "engine_books"}
+    snap["portfolio_drawdown"] = {
+        "peak_usd": 110.0,
+        "max_pct": 16.5,
+        "buy_halted": True,
+        "basis": "engine_books",
+    }
     with open(snap_path, "w") as f:
         json.dump(snap, f)
 
@@ -196,7 +227,7 @@ def test_load_snapshot_no_migration_when_quote_matches(tmp_path):
     """USDC-default agent + USDC snapshot — no migration. No marker set."""
     agent = _build_test_agent(tmp_path, quote="USDC")
     snap_path = os.path.join(str(tmp_path), "hydra_session_snapshot.json")
-    snap_before = _write_legacy_usdc_snapshot(snap_path)
+    _snap_before = _write_legacy_usdc_snapshot(snap_path)
 
     agent._load_snapshot()
 
@@ -235,9 +266,7 @@ def _build_core_agent(tmp_path, pairs):
     agent.triangle = None
     agent.candle_interval = 60
     agent._snapshot_dir = str(tmp_path)
-    agent.engines = {
-        p: HydraEngine(initial_balance=100.0, asset=p) for p in pairs
-    }
+    agent.engines = {p: HydraEngine(initial_balance=100.0, asset=p) for p in pairs}
     agent.coordinator = CrossPairCoordinator(pairs)
     agent.order_journal = []
     agent._competition_start_balance = None
@@ -262,29 +291,61 @@ def test_load_snapshot_same_base_remap_when_triangle_is_none(tmp_path):
         "pairs": ["BTC/USD", "ETH/USD", "ZEC/USD"],
         "engines": {
             "BTC/USD": {
-                "candles": [{"open": 95000, "high": 95100, "low": 94900,
-                             "close": 95050, "volume": 0.5, "timestamp": 1.0}],
+                "candles": [
+                    {
+                        "open": 95000,
+                        "high": 95100,
+                        "low": 94900,
+                        "close": 95050,
+                        "volume": 0.5,
+                        "timestamp": 1.0,
+                    }
+                ],
                 "trades": [],
                 "balance": 13534.0,
                 "peak_equity": 14000.0,
                 "max_drawdown": 0.03,
-                "position": {"asset": "BTC/USD", "size": 0.085,
-                             "avg_entry": 94000.0, "unrealized_pnl": 0.0,
-                             "realized_pnl": 12.0},
-                "win_count": 2, "loss_count": 1, "halted": False,
+                "position": {
+                    "asset": "BTC/USD",
+                    "size": 0.085,
+                    "avg_entry": 94000.0,
+                    "unrealized_pnl": 0.0,
+                    "realized_pnl": 12.0,
+                },
+                "win_count": 2,
+                "loss_count": 1,
+                "halted": False,
             },
             "ETH/USD": {
-                "candles": [{"open": 3200, "high": 3210, "low": 3190,
-                             "close": 3205, "volume": 2.0, "timestamp": 1.0}],
+                "candles": [
+                    {
+                        "open": 3200,
+                        "high": 3210,
+                        "low": 3190,
+                        "close": 3205,
+                        "volume": 2.0,
+                        "timestamp": 1.0,
+                    }
+                ],
                 "trades": [],
                 "balance": 13534.0,
-                "win_count": 0, "loss_count": 0,
+                "win_count": 0,
+                "loss_count": 0,
             },
             "ZEC/USD": {
-                "candles": [{"open": 40, "high": 41, "low": 39,
-                             "close": 40.5, "volume": 10.0, "timestamp": 1.0}],
+                "candles": [
+                    {
+                        "open": 40,
+                        "high": 41,
+                        "low": 39,
+                        "close": 40.5,
+                        "volume": 10.0,
+                        "timestamp": 1.0,
+                    }
+                ],
                 "trades": [],
-                "win_count": 0, "loss_count": 0,
+                "win_count": 0,
+                "loss_count": 0,
             },
         },
         "coordinator_regime_history": {
@@ -293,8 +354,7 @@ def test_load_snapshot_same_base_remap_when_triangle_is_none(tmp_path):
             "ZEC/USD": ["VOLATILE"],
         },
         "order_journal": [
-            {"pair": "BTC/USD", "side": "BUY",
-             "lifecycle": {"state": "FILLED"}},
+            {"pair": "BTC/USD", "side": "BUY", "lifecycle": {"state": "FILLED"}},
         ],
         "portfolio_drawdown": {"peak_usd": 28000.0, "max_pct": 0.03},
     }
@@ -329,13 +389,8 @@ def test_load_snapshot_same_base_remap_when_triangle_is_none(tmp_path):
 
 
 def test_same_base_stable_key_exact_wins_and_ambiguous_skips():
-    assert HydraAgent._same_base_stable_key(
-        {"BTC/USDC": 1}, "BTC/USDC") == "BTC/USDC"
-    assert HydraAgent._same_base_stable_key(
-        {"BTC/USD": 1}, "BTC/USDC") == "BTC/USD"
-    assert HydraAgent._same_base_stable_key(
-        {"BTC/USD": 1, "BTC/USDT": 1}, "BTC/USDC") is None
-    assert HydraAgent._same_base_stable_key(
-        {"SOL/BTC": 1}, "SOL/USDC") is None
-    assert HydraAgent._same_base_stable_key(
-        {"SOL/BTC": 1}, "SOL/BTC") == "SOL/BTC"
+    assert HydraAgent._same_base_stable_key({"BTC/USDC": 1}, "BTC/USDC") == "BTC/USDC"
+    assert HydraAgent._same_base_stable_key({"BTC/USD": 1}, "BTC/USDC") == "BTC/USD"
+    assert HydraAgent._same_base_stable_key({"BTC/USD": 1, "BTC/USDT": 1}, "BTC/USDC") is None
+    assert HydraAgent._same_base_stable_key({"SOL/BTC": 1}, "SOL/USDC") is None
+    assert HydraAgent._same_base_stable_key({"SOL/BTC": 1}, "SOL/BTC") == "SOL/BTC"

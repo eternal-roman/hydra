@@ -32,6 +32,7 @@ Design invariants
 - Live-state safe: consumes only completed BacktestResult / trade_log data;
   never holds refs to live agent state (I2).
 """
+
 from __future__ import annotations
 
 import dataclasses
@@ -42,7 +43,6 @@ import statistics
 from dataclasses import dataclass, field
 from typing import Any, Dict, Iterator, List, Optional, Sequence, Tuple
 
-from hydra_engine import Candle
 from hydra_backtest import (
     BacktestConfig,
     BacktestResult,
@@ -50,11 +50,12 @@ from hydra_backtest import (
     CandleSource,
     make_candle_source,
 )
-
+from hydra_engine import Candle
 
 # ═══════════════════════════════════════════════════════════════
 # Reports
 # ═══════════════════════════════════════════════════════════════
+
 
 @dataclass
 class WalkForwardSlice:
@@ -84,7 +85,7 @@ class WalkForwardReport:
     mean_sharpe: float = 0.0
     std_sharpe: float = 0.0
     sharpe_stability: float = 0.0  # std / |mean| — lower is more stable
-    improved_slices: int = 0       # count where sharpe > 0
+    improved_slices: int = 0  # count where sharpe > 0
     improvement_pct_per_slice: List[float] = field(default_factory=list)
 
 
@@ -109,6 +110,7 @@ class MonteCarloReport:
 # ═══════════════════════════════════════════════════════════════
 # Helpers
 # ═══════════════════════════════════════════════════════════════
+
 
 def annualization_factor(candle_interval_min: int) -> float:
     """sqrt(365·24·60 / interval_min). Same formula used in live Sharpe/Sortino."""
@@ -158,7 +160,9 @@ def bootstrap_ci(
     return (_percentile(means, alpha), _percentile(means, 1 - alpha))
 
 
-def _returns_from_profits(profits: Sequence[float], starting_equity: float) -> Tuple[List[float], List[float]]:
+def _returns_from_profits(
+    profits: Sequence[float], starting_equity: float
+) -> Tuple[List[float], List[float]]:
     """Convert a sequence of per-trade profit dollars into (equity_curve, returns).
 
     Returns are relative per-trade increments (trade_pnl / prior_equity). Equity
@@ -249,6 +253,7 @@ def _block_bootstrap_sample(
 # Monte Carlo resampling
 # ═══════════════════════════════════════════════════════════════
 
+
 def monte_carlo_resample(
     trade_profits: Sequence[float],
     n_iter: int = 500,
@@ -283,9 +288,12 @@ def monte_carlo_resample(
     if not trade_profits:
         empty = MonteCarloCI(0.0, 0.0, 0.0, 0.0)
         return MonteCarloReport(
-            n_iter=0, block_len=block_len,
-            total_return_ci=empty, sharpe_ci=empty,
-            max_drawdown_ci=empty, profit_factor_ci=empty,
+            n_iter=0,
+            block_len=block_len,
+            total_return_ci=empty,
+            sharpe_ci=empty,
+            max_drawdown_ci=empty,
+            profit_factor_ci=empty,
         )
 
     rng = random.Random(seed)
@@ -331,6 +339,7 @@ def monte_carlo_resample(
 # ═══════════════════════════════════════════════════════════════
 # Walk-forward
 # ═══════════════════════════════════════════════════════════════
+
 
 class ListCandleSource(CandleSource):
     """In-memory candle source. Yields a pre-materialized list per pair.
@@ -452,27 +461,28 @@ def walk_forward(
 
         t_lo, t_hi = timeline[test_start], timeline[end - 1]
         sliced_by_pair = {
-            p: [c for c in full[p] if t_lo <= c.timestamp <= t_hi]
-            for p in base_config.pairs
+            p: [c for c in full[p] if t_lo <= c.timestamp <= t_hi] for p in base_config.pairs
         }
         sources_override = {
-            p: ListCandleSource({p: sliced_by_pair[p]}, label=f"wf_{i}")
-            for p in base_config.pairs
+            p: ListCandleSource({p: sliced_by_pair[p]}, label=f"wf_{i}") for p in base_config.pairs
         }
-        runner = BacktestRunner(_slice_config(base_config, t_lo, t_hi),
-                                sources_override=sources_override)
+        runner = BacktestRunner(
+            _slice_config(base_config, t_lo, t_hi), sources_override=sources_override
+        )
         result = runner.run()
-        slices.append(WalkForwardSlice(
-            window_index=i,
-            candles_start=test_start,
-            candles_end=end,
-            total_trades=result.metrics.total_trades,
-            total_return_pct=result.metrics.total_return_pct,
-            sharpe=result.metrics.sharpe,
-            sortino=result.metrics.sortino,
-            max_drawdown_pct=result.metrics.max_drawdown_pct,
-            final_equity=_final_equity(result),
-        ))
+        slices.append(
+            WalkForwardSlice(
+                window_index=i,
+                candles_start=test_start,
+                candles_end=end,
+                total_trades=result.metrics.total_trades,
+                total_return_pct=result.metrics.total_return_pct,
+                sharpe=result.metrics.sharpe,
+                sortino=result.metrics.sortino,
+                max_drawdown_pct=result.metrics.max_drawdown_pct,
+                final_equity=_final_equity(result),
+            )
+        )
 
     # Aggregate
     sharpes = [s.sharpe for s in slices if math.isfinite(s.sharpe)]
@@ -505,7 +515,9 @@ if __name__ == "__main__":  # pragma: no cover
     cfg = make_quick_config(name="metrics-smoke", n_candles=300, seed=7)
     print("[metrics smoke] walk_forward…")
     wf = walk_forward(cfg, train_pct=0.6, test_pct=0.4, n_windows=3)
-    print(f"  n={wf.n_windows} mean_sharpe={wf.mean_sharpe:.3f} stability={wf.sharpe_stability:.3f}")
+    print(
+        f"  n={wf.n_windows} mean_sharpe={wf.mean_sharpe:.3f} stability={wf.sharpe_stability:.3f}"
+    )
     print("[metrics smoke] bootstrap_ci on synthetic returns…")
     vals = [0.01, -0.005, 0.02, -0.01, 0.015, 0.008, -0.003, 0.012, 0.0, 0.005]
     lo, hi = bootstrap_ci(vals, n_iter=500, seed=1)

@@ -8,20 +8,21 @@ implementation AND prove their own sensitivity: the same series pushed
 through an SMA-smoothed variant must disagree, so a regression cannot
 hide behind two-implementations-same-bug.
 """
+
+import pathlib
 import random
 import sys
-import pathlib
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from hydra_engine import Candle, Indicators
 
-
 # ---------------------------------------------------------------------------
 # Independent textbook reference (deliberately different code shape from
 # hydra_engine: explicit gain/loss lists + incremental-EMA form).
 # ---------------------------------------------------------------------------
+
 
 def _wilder_smooth(values, period):
     """Seed = SMA of first `period` values, then x += (v - x)/period."""
@@ -47,9 +48,7 @@ def _ref_rsi(prices, period=14):
 def _true_ranges(candles):
     out = []
     for prev, cur in zip(candles, candles[1:]):
-        out.append(max(cur.high - cur.low,
-                       abs(cur.high - prev.close),
-                       abs(cur.low - prev.close)))
+        out.append(max(cur.high - cur.low, abs(cur.high - prev.close), abs(cur.low - prev.close)))
     return out
 
 
@@ -84,14 +83,18 @@ def _candles_from(prices, seed):
     out = []
     for i, c in enumerate(prices):
         spread = rng.uniform(0.1, 1.2)
-        out.append(Candle(open=c, high=c + spread, low=c - spread,
-                          close=c, volume=10.0, timestamp=float(i)))
+        out.append(
+            Candle(
+                open=c, high=c + spread, low=c - spread, close=c, volume=10.0, timestamp=float(i)
+            )
+        )
     return out
 
 
 # ---------------------------------------------------------------------------
 # Tests
 # ---------------------------------------------------------------------------
+
 
 def test_rsi_matches_independent_wilder_reference():
     for seed in (7, 42, 1337):
@@ -100,7 +103,8 @@ def test_rsi_matches_independent_wilder_reference():
             got = Indicators.rsi(prices, period=14)
             want = _ref_rsi(prices, period=14)
             assert abs(got - want) < 1e-9, (
-                f"seed={seed} n={n}: engine {got} != Wilder reference {want}")
+                f"seed={seed} n={n}: engine {got} != Wilder reference {want}"
+            )
 
 
 def test_rsi_test_is_sensitive_to_sma_swap():
@@ -133,7 +137,8 @@ def test_atr_matches_independent_wilder_reference():
             got = Indicators.atr(candles, period=14)
             want = _ref_atr(candles, period=14)
             assert abs(got - want) < 1e-9, (
-                f"seed={seed} n={n}: engine {got} != Wilder reference {want}")
+                f"seed={seed} n={n}: engine {got} != Wilder reference {want}"
+            )
 
 
 def test_atr_pct_series_last_value_matches_atr():

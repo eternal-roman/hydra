@@ -21,24 +21,25 @@ import os
 import statistics
 import sys
 import time
-from enum import Enum
 from dataclasses import dataclass, field
-from typing import List, Optional, Dict, Any, Tuple
+from enum import Enum
+from typing import Any, Dict, List, Optional, Tuple
 
 # pair_registry is pure stdlib (dataclasses/typing only); importing it
 # does NOT violate the engine's "no numpy/pandas" isolation rule.
 from hydra_pair_registry import STABLE_QUOTES, default_registry
 
-
 # ═══════════════════════════════════════════════════════════════
 # ENUMS
 # ═══════════════════════════════════════════════════════════════
+
 
 class Regime(str, Enum):
     TREND_UP = "TREND_UP"
     TREND_DOWN = "TREND_DOWN"
     RANGING = "RANGING"
     VOLATILE = "VOLATILE"
+
 
 class Strategy(str, Enum):
     MOMENTUM = "MOMENTUM"
@@ -48,6 +49,7 @@ class Strategy(str, Enum):
     # Daily trend sleeve (HYDRA_TREND_SLEEVE=1): entries and exits on
     # completed daily closes only, never on 1h signals or 1h rails.
     TREND = "TREND"
+
 
 class SignalAction(str, Enum):
     BUY = "BUY"
@@ -59,6 +61,7 @@ class SignalAction(str, Enum):
 # DATA CLASSES
 # ═══════════════════════════════════════════════════════════════
 
+
 @dataclass
 class Candle:
     open: float
@@ -68,6 +71,7 @@ class Candle:
     volume: float
     timestamp: float = field(default_factory=time.time)
 
+
 @dataclass
 class Signal:
     action: SignalAction
@@ -75,6 +79,7 @@ class Signal:
     reason: str
     strategy: Strategy
     indicators: Dict[str, float] = field(default_factory=dict)
+
 
 @dataclass
 class Trade:
@@ -89,6 +94,7 @@ class Trade:
     timestamp: float = field(default_factory=time.time)
     profit: Optional[float] = None
     params_at_entry: Optional[Dict[str, float]] = None
+
 
 @dataclass
 class Position:
@@ -109,6 +115,7 @@ class Position:
 # ═══════════════════════════════════════════════════════════════
 # INDICATORS (Pure Python, no pandas/numpy)
 # ═══════════════════════════════════════════════════════════════
+
 
 class Indicators:
     """All indicator calculations. Input: list of floats. Output: float."""
@@ -230,7 +237,7 @@ class Indicators:
             return []
         series: List[float] = []
         for end in range(period, n + 1):
-            sl = prices[end - period:end]
+            sl = prices[end - period : end]
             mean = sum(sl) / period
             if mean <= 0:
                 series.append(0.0)
@@ -297,15 +304,20 @@ class Indicators:
 # REGIME DETECTOR
 # ═══════════════════════════════════════════════════════════════
 
+
 class RegimeDetector:
     """Detects market regime from indicator values."""
 
     @staticmethod
-    def detect(candles: List[Candle], prices: List[float],
-               volatile_atr_mult: float = 1.8, volatile_bb_mult: float = 1.8,
-               trend_ema_ratio: float = 1.005,
-               volatile_atr_floor: float = 1.5,
-               volatile_bb_floor: float = 0.03) -> Regime:
+    def detect(
+        candles: List[Candle],
+        prices: List[float],
+        volatile_atr_mult: float = 1.8,
+        volatile_bb_mult: float = 1.8,
+        trend_ema_ratio: float = 1.005,
+        volatile_atr_floor: float = 1.5,
+        volatile_bb_floor: float = 0.03,
+    ) -> Regime:
         if not prices:
             return Regime.RANGING
 
@@ -378,6 +390,7 @@ REGIME_STRATEGY_MAP = {
 # SIGNAL GENERATOR
 # ═══════════════════════════════════════════════════════════════
 
+
 def _env_default_on(name: str) -> bool:
     """A default-ON switch is off only for an explicit off value.
 
@@ -446,13 +459,15 @@ def is_entry_veto(action: str, reason: str) -> bool:
     if str(action or "").upper() != "HOLD":
         return False
     text = str(reason or "")
-    return text.startswith((
-        "[QUANT RULES FORCE_HOLD]",
-        "[API DOWN BLOCK]",
-        "[AI OVERRIDE]",
-        "[BRAIN CACHE]",
-        "[CONFIDENCE]",
-    ))
+    return text.startswith(
+        (
+            "[QUANT RULES FORCE_HOLD]",
+            "[API DOWN BLOCK]",
+            "[AI OVERRIDE]",
+            "[BRAIN CACHE]",
+            "[CONFIDENCE]",
+        )
+    )
 
 
 def session_confidence_delta(hour: int) -> float:
@@ -528,9 +543,13 @@ class SignalGenerator:
 
     @staticmethod
     def generate(
-        strategy: Strategy, prices: List[float], candles: List[Candle],
-        momentum_rsi_lower: float = 30.0, momentum_rsi_upper: float = 70.0,
-        mean_reversion_rsi_buy: float = 35.0, mean_reversion_rsi_sell: float = 65.0,
+        strategy: Strategy,
+        prices: List[float],
+        candles: List[Candle],
+        momentum_rsi_lower: float = 30.0,
+        momentum_rsi_upper: float = 70.0,
+        mean_reversion_rsi_buy: float = 35.0,
+        mean_reversion_rsi_sell: float = 65.0,
     ) -> Signal:
         if not prices:
             return Signal(
@@ -562,7 +581,9 @@ class SignalGenerator:
         # BB = 2*std above + 2*std below = 4*std.  ATR approximates std for typical
         # candle distributions.  Reference bb_width = 4 * ATR / price = 4 * atr_pct/100.
         ref_bb_width = 4.0 * atr_pct / 100.0 if atr_pct > 0 else bb["width"]
-        bb_width_factor = min(1.25, max(0.75, bb["width"] / ref_bb_width)) if ref_bb_width > 0 else 1.0
+        bb_width_factor = (
+            min(1.25, max(0.75, bb["width"] / ref_bb_width)) if ref_bb_width > 0 else 1.0
+        )
 
         # Previous MACD histogram for momentum direction detection (crossover/acceleration).
         # Avoids signaling on steady-state histogram — only signals fresh moves.
@@ -593,13 +614,26 @@ class SignalGenerator:
         }
 
         if strategy == Strategy.MOMENTUM:
-            return SignalGenerator._momentum(rsi, macd, bb, current, indicators, ctx,
-                                             rsi_lower=momentum_rsi_lower,
-                                             rsi_upper=momentum_rsi_upper)
+            return SignalGenerator._momentum(
+                rsi,
+                macd,
+                bb,
+                current,
+                indicators,
+                ctx,
+                rsi_lower=momentum_rsi_lower,
+                rsi_upper=momentum_rsi_upper,
+            )
         elif strategy == Strategy.MEAN_REVERSION:
-            return SignalGenerator._mean_reversion(rsi, bb, current, indicators, ctx,
-                                                   rsi_buy=mean_reversion_rsi_buy,
-                                                   rsi_sell=mean_reversion_rsi_sell)
+            return SignalGenerator._mean_reversion(
+                rsi,
+                bb,
+                current,
+                indicators,
+                ctx,
+                rsi_buy=mean_reversion_rsi_buy,
+                rsi_sell=mean_reversion_rsi_sell,
+            )
         elif strategy == Strategy.GRID:
             return SignalGenerator._grid(bb, current, indicators, ctx)
         elif strategy == Strategy.DEFENSIVE:
@@ -620,8 +654,9 @@ class SignalGenerator:
         return min(1.0, excess) * SignalGenerator.VOLUME_WEIGHT
 
     @staticmethod
-    def _momentum(rsi, macd, bb, price, indicators, ctx,
-                  rsi_lower: float = 30.0, rsi_upper: float = 70.0) -> Signal:
+    def _momentum(
+        rsi, macd, bb, price, indicators, ctx, rsi_lower: float = 30.0, rsi_upper: float = 70.0
+    ) -> Signal:
         BASE = SignalGenerator.BASE
         hist = macd["histogram"]
         prev = ctx["prev_histogram"]
@@ -632,10 +667,12 @@ class SignalGenerator:
 
         # BUY: meaningful positive momentum that is building or a fresh crossover.
         # "Building" = histogram increasing; "fresh" = previous was at/below zero.
-        if (rsi_lower < rsi < rsi_upper
-                and hist > noise_floor
-                and price > bb["middle"]
-                and (hist > prev or prev <= 0)):
+        if (
+            rsi_lower < rsi < rsi_upper
+            and hist > noise_floor
+            and price > bb["middle"]
+            and (hist > prev or prev <= 0)
+        ):
             macd_strength = min(1.0, abs(hist) / ctx["atr"]) if ctx["atr"] > 0 else 0.0
             vol = SignalGenerator._vol_bonus(ctx)
             # Cap 0.95: 3 entry conditions + direction confirmed
@@ -644,7 +681,7 @@ class SignalGenerator:
                 action=SignalAction.BUY,
                 confidence=conf,
                 reason=f"Momentum confirmed: MACD hist {hist:.2f} > 0, "
-                       f"price {_fmt_price(price)} > BB mid {_fmt_price(bb['middle'])}, RSI {rsi:.1f}",
+                f"price {_fmt_price(price)} > BB mid {_fmt_price(bb['middle'])}, RSI {rsi:.1f}",
                 strategy=Strategy.MOMENTUM,
                 indicators=indicators,
             )
@@ -674,7 +711,9 @@ class SignalGenerator:
         else:
             extreme_overbought = rsi > panic_line
         if symmetric_sell or extreme_overbought:
-            rsi_strength = max(0.0, rsi - rsi_upper) / (100.0 - rsi_upper) if rsi_upper < 100 else 0.0
+            rsi_strength = (
+                max(0.0, rsi - rsi_upper) / (100.0 - rsi_upper) if rsi_upper < 100 else 0.0
+            )
             macd_strength = min(1.0, abs(hist) / ctx["atr"]) if hist < 0 and ctx["atr"] > 0 else 0.0
             primary = max(rsi_strength, macd_strength)
             vol = SignalGenerator._vol_bonus(ctx)
@@ -682,13 +721,12 @@ class SignalGenerator:
             if extreme_overbought and not symmetric_sell:
                 shown = 100.0 if panic_line >= 100.0 else panic_line
                 op = ">=" if panic_line >= 100.0 else ">"
-                reason = (
-                    f"Momentum fading: RSI {rsi:.1f} {op} {shown:.0f} "
-                    f"extreme overbought"
-                )
+                reason = f"Momentum fading: RSI {rsi:.1f} {op} {shown:.0f} extreme overbought"
             else:
-                reason = (f"Momentum fading: MACD hist {hist:.2f} < 0, "
-                          f"price {_fmt_price(price)} < BB mid {_fmt_price(bb['middle'])}, RSI {rsi:.1f}")
+                reason = (
+                    f"Momentum fading: MACD hist {hist:.2f} < 0, "
+                    f"price {_fmt_price(price)} < BB mid {_fmt_price(bb['middle'])}, RSI {rsi:.1f}"
+                )
             return Signal(
                 action=SignalAction.SELL,
                 confidence=conf,
@@ -705,8 +743,9 @@ class SignalGenerator:
         )
 
     @staticmethod
-    def _mean_reversion(rsi, bb, price, indicators, ctx,
-                        rsi_buy: float = 35.0, rsi_sell: float = 65.0) -> Signal:
+    def _mean_reversion(
+        rsi, bb, price, indicators, ctx, rsi_buy: float = 35.0, rsi_sell: float = 65.0
+    ) -> Signal:
         BASE = SignalGenerator.BASE
         wf = ctx["bb_width_factor"]
         vol = SignalGenerator._vol_bonus(ctx)
@@ -859,15 +898,15 @@ class SignalGenerator:
 # ─── Sizing Presets ───
 
 SIZING_CONSERVATIVE = {
-    "kelly_multiplier": 0.25,   # Quarter-Kelly
+    "kelly_multiplier": 0.25,  # Quarter-Kelly
     "min_confidence": 0.65,
     "max_position_pct": 0.30,
 }
 
 SIZING_COMPETITION = {
-    "kelly_multiplier": 0.50,   # Half-Kelly — more aggressive
-    "min_confidence": 0.65,     # Quality filter — only ≥15% Kelly edge
-    "max_position_pct": 0.40,   # Larger positions allowed
+    "kelly_multiplier": 0.50,  # Half-Kelly — more aggressive
+    "min_confidence": 0.65,  # Quality filter — only ≥15% Kelly edge
+    "max_position_pct": 0.40,  # Larger positions allowed
 }
 
 
@@ -895,9 +934,12 @@ class PositionSizer:
         "BTC": 0.00002,
     }
 
-    def __init__(self, kelly_multiplier: float = 0.25,
-                 min_confidence: float = 0.65,
-                 max_position_pct: float = 0.30):
+    def __init__(
+        self,
+        kelly_multiplier: float = 0.25,
+        min_confidence: float = 0.65,
+        max_position_pct: float = 0.30,
+    ):
         self.kelly_multiplier = kelly_multiplier
         self.min_confidence = min_confidence
         self.max_position_pct = max_position_pct
@@ -946,8 +988,7 @@ class PositionSizer:
             return None
         return float(pair.costmin)
 
-    def calculate(self, confidence: float, balance: float, price: float,
-                  asset: str = "") -> float:
+    def calculate(self, confidence: float, balance: float, price: float, asset: str = "") -> float:
         """Returns position size in asset units using Kelly criterion."""
         # Pair-aware costmin: use quote currency's minimum (e.g. 0.5 USD, 0.00002 BTC).
         # The fallback "USD" applies only when an asset is passed without
@@ -993,6 +1034,7 @@ class PositionSizer:
 # ORDER BOOK ANALYZER
 # ═══════════════════════════════════════════════════════════════
 
+
 class OrderBookAnalyzer:
     """Analyzes order book depth to generate confidence modifiers.
 
@@ -1001,9 +1043,9 @@ class OrderBookAnalyzer:
     """
 
     # Imbalance thresholds
-    BULLISH_THRESHOLD = 1.5   # bid/ask ratio above this = bullish pressure
+    BULLISH_THRESHOLD = 1.5  # bid/ask ratio above this = bullish pressure
     BEARISH_THRESHOLD = 0.67  # bid/ask ratio below this = bearish pressure
-    WALL_MULTIPLIER = 3.0     # single level > 3x average = wall detected
+    WALL_MULTIPLIER = 3.0  # single level > 3x average = wall detected
     MAX_BOOK_MODIFIER = 0.07  # max confidence adjustment from order book
 
     @staticmethod
@@ -1088,8 +1130,16 @@ class OrderBookAnalyzer:
         # Wall detection: any single level > 3x the average
         avg_bid = bid_volume / len(bid_volumes) if bid_volumes else 0
         avg_ask = ask_volume / len(ask_volumes) if ask_volumes else 0
-        result["bid_wall"] = any(v > avg_bid * OrderBookAnalyzer.WALL_MULTIPLIER for v in bid_volumes) if avg_bid > 0 else False
-        result["ask_wall"] = any(v > avg_ask * OrderBookAnalyzer.WALL_MULTIPLIER for v in ask_volumes) if avg_ask > 0 else False
+        result["bid_wall"] = (
+            any(v > avg_bid * OrderBookAnalyzer.WALL_MULTIPLIER for v in bid_volumes)
+            if avg_bid > 0
+            else False
+        )
+        result["ask_wall"] = (
+            any(v > avg_ask * OrderBookAnalyzer.WALL_MULTIPLIER for v in ask_volumes)
+            if avg_ask > 0
+            else False
+        )
 
         # Confidence modifier based on imbalance and signal direction
         # Scales linearly: half of MAX at threshold, full MAX at extreme (ratio 3.0+ / 0.33-)
@@ -1097,7 +1147,7 @@ class OrderBookAnalyzer:
         modifier = 0.0
         cap = OrderBookAnalyzer.MAX_BOOK_MODIFIER
         half = cap / 2.0
-        bull_range = 3.0 - OrderBookAnalyzer.BULLISH_THRESHOLD   # 1.5
+        bull_range = 3.0 - OrderBookAnalyzer.BULLISH_THRESHOLD  # 1.5
         bear_range = OrderBookAnalyzer.BEARISH_THRESHOLD - 0.33  # 0.34
 
         if signal_action == "BUY":
@@ -1126,6 +1176,7 @@ class OrderBookAnalyzer:
 # ═══════════════════════════════════════════════════════════════
 # CROSS-PAIR REGIME COORDINATOR
 # ═══════════════════════════════════════════════════════════════
+
 
 class CrossPairCoordinator:
     """Detects cross-pair regime divergences and generates coordinated signals.
@@ -1199,8 +1250,8 @@ class CrossPairCoordinator:
         present and quotes match, else None.
         """
         try:
-            from hydra_pair_registry import default_registry
             from hydra_config import TradingTriangle
+            from hydra_pair_registry import default_registry
         except Exception:
             return None
         reg = default_registry()
@@ -1217,9 +1268,12 @@ class CrossPairCoordinator:
                 btc_stable = p
             elif p.base == "SOL" and p.quote == "BTC":
                 bridge = p
-        if (sol_stable is not None and btc_stable is not None
-                and bridge is not None
-                and sol_stable.quote == btc_stable.quote):
+        if (
+            sol_stable is not None
+            and btc_stable is not None
+            and bridge is not None
+            and sol_stable.quote == btc_stable.quote
+        ):
             try:
                 return TradingTriangle(
                     stable_sol=sol_stable,
@@ -1236,11 +1290,13 @@ class CrossPairCoordinator:
         history = self.regime_history.setdefault(pair, [])
         history.append(regime)
         if len(history) > self.HISTORY_SIZE:
-            self.regime_history[pair] = history[-self.HISTORY_SIZE:]
+            self.regime_history[pair] = history[-self.HISTORY_SIZE :]
 
-    def get_overrides(self, all_states: Dict[str, dict],
-                      price_series: Optional[Dict[str, List[float]]] = None,
-                      ) -> Dict[str, dict]:
+    def get_overrides(
+        self,
+        all_states: Dict[str, dict],
+        price_series: Optional[Dict[str, List[float]]] = None,
+    ) -> Dict[str, dict]:
         """Return signal overrides where cross-pair evidence contradicts single-pair signals.
 
         Rules (all defined in role terms; literal pair names depend on
@@ -1305,9 +1361,7 @@ class CrossPairCoordinator:
 
         # Rule 2: BTC recovery boost
         # stable_btc trending up while stable_sol is still down — recovery likely
-        rule2_recovery = (
-            btc_regime == "TREND_UP" and sol_regime == "TREND_DOWN"
-        )
+        rule2_recovery = btc_regime == "TREND_UP" and sol_regime == "TREND_DOWN"
         if rule2_recovery and sol_state and sol_state.get("signal"):
             # Confidence only. Forcing BUY overwrote a defensive sell and
             # could replace a halt-flatten reason.
@@ -1347,8 +1401,7 @@ class CrossPairCoordinator:
                         "sell_pair": sol_key,
                         "buy_pair": bridge_key,
                         "reason": (
-                            f"{sol_key} TREND_DOWN + {bridge_key} TREND_UP "
-                            "— coordinated rotation"
+                            f"{sol_key} TREND_DOWN + {bridge_key} TREND_UP — coordinated rotation"
                         ),
                     },
                 }
@@ -1364,11 +1417,10 @@ class CrossPairCoordinator:
         # by tradable=False whenever we hold no BTC). Rule 4 does not
         # override an action — it only ADJUSTs an existing BUY/SELL
         # confidence upward.
-        rule3_active = (sol_key in overrides
-                        and overrides[sol_key].get("action") == "OVERRIDE")
-        if (not rule3_active and sol_state and bridge_state and price_series):
-            sol_sig = (sol_state.get("signal") or {})
-            bridge_sig = (bridge_state.get("signal") or {})
+        rule3_active = sol_key in overrides and overrides[sol_key].get("action") == "OVERRIDE"
+        if not rule3_active and sol_state and bridge_state and price_series:
+            sol_sig = sol_state.get("signal") or {}
+            bridge_sig = bridge_state.get("signal") or {}
             sol_action = sol_sig.get("action")
             bridge_action = bridge_sig.get("action")
             if sol_action in ("BUY", "SELL") and sol_action == bridge_action:
@@ -1383,14 +1435,16 @@ class CrossPairCoordinator:
                     prices_stable = price_series.get(sol_key) or []
                     prices_bridge = price_series.get(bridge_key) or []
                     rho = CrossPairCoordinator.pair_correlation(
-                        prices_stable, prices_bridge,
+                        prices_stable,
+                        prices_bridge,
                         window=self.CONFLUENCE_WINDOW,
                     )
                     if rho > self.CO_MOVE_THRESHOLD:
                         bridge_conf = float(bridge_sig.get("confidence") or 0.0)
                         sol_conf = float(sol_sig.get("confidence") or 0.0)
                         bonus = CrossPairCoordinator.confluence_bonus(
-                            rho, bridge_conf,
+                            rho,
+                            bridge_conf,
                             max_bonus=self.CONFLUENCE_MAX_BONUS,
                         )
                         if bonus > 0.0:
@@ -1435,8 +1489,7 @@ class CrossPairCoordinator:
         return out
 
     @staticmethod
-    def pair_correlation(prices_a: List[float], prices_b: List[float],
-                         window: int = 60) -> float:
+    def pair_correlation(prices_a: List[float], prices_b: List[float], window: int = 60) -> float:
         """Pearson correlation of log-returns over the last `window`
         aligned observations. Returns 0.0 when either series has fewer
         than `window + 1` points (insufficient data) or when either
@@ -1465,8 +1518,7 @@ class CrossPairCoordinator:
         return cov / math.sqrt(var_a * var_b)
 
     @staticmethod
-    def confluence_bonus(rho: float, other_conf: float,
-                         max_bonus: float = 0.10) -> float:
+    def confluence_bonus(rho: float, other_conf: float, max_bonus: float = 0.10) -> float:
         """Deterministic confidence bonus from a confluence signal.
 
         Scales linearly with ρ (how strongly the pairs co-move) and with
@@ -1487,6 +1539,7 @@ class CrossPairCoordinator:
 # ═══════════════════════════════════════════════════════════════
 # HYDRA ENGINE (Main orchestrator)
 # ═══════════════════════════════════════════════════════════════
+
 
 class HydraEngine:
     """
@@ -1515,7 +1568,7 @@ class HydraEngine:
     TREND_EMA_SLOW_DAYS = 100
     TREND_DON_ENTRY_DAYS = 55
     TREND_DON_EXIT_DAYS = 20
-    TREND_SCORE_LONG = 0.6      # ensemble score ≥ this ⇒ daily trend long
+    TREND_SCORE_LONG = 0.6  # ensemble score ≥ this ⇒ daily trend long
     TREND_VOL_LOOKBACK_DAYS = 21
     # Daily sleeve re-sizing. Sizing once and holding the units let a rally
     # drift exposure to ~0.9 of equity: on independent monthly BTC
@@ -1524,22 +1577,26 @@ class HydraEngine:
     # re-setting to cap x vm every month kept the drawdown at 14.3%.
     SLEEVE_RESIZE_DAYS = 30
     SLEEVE_RESIZE_TOL = 0.10  # no trade when within 10% of the target
-    MAX_DAILY_CLOSES = 420      # ~14 months; sma200 + headroom
+    MAX_DAILY_CLOSES = 420  # ~14 months; sma200 + headroom
     HOLD_THROUGH_FLATTEN_CONF = 0.65
 
-    def __init__(self, initial_balance: float = 10000.0, asset: str = "BTC/USD",
-                 sizing: Optional[Dict[str, float]] = None,
-                 candle_interval: int = 60,
-                 volatile_atr_mult: float = 1.8,
-                 volatile_bb_mult: float = 1.8,
-                 trend_ema_ratio: float = 1.005,
-                 momentum_rsi_lower: float = 30.0,
-                 momentum_rsi_upper: float = 70.0,
-                 mean_reversion_rsi_buy: float = 35.0,
-                 mean_reversion_rsi_sell: float = 65.0,
-                 tradable: bool = True,
-                 hold_through: Optional[bool] = None,
-                 trend_sleeve: Optional[bool] = None):
+    def __init__(
+        self,
+        initial_balance: float = 10000.0,
+        asset: str = "BTC/USD",
+        sizing: Optional[Dict[str, float]] = None,
+        candle_interval: int = 60,
+        volatile_atr_mult: float = 1.8,
+        volatile_bb_mult: float = 1.8,
+        trend_ema_ratio: float = 1.005,
+        momentum_rsi_lower: float = 30.0,
+        momentum_rsi_upper: float = 70.0,
+        mean_reversion_rsi_buy: float = 35.0,
+        mean_reversion_rsi_sell: float = 65.0,
+        tradable: bool = True,
+        hold_through: Optional[bool] = None,
+        trend_sleeve: Optional[bool] = None,
+    ):
         self.asset = asset
         self.initial_balance = initial_balance
         self.balance = initial_balance
@@ -1590,8 +1647,9 @@ class HydraEngine:
         # (daily entry with 1h exits was tested and rejected:
         # trend_entry_gate.json). Evidence gate:
         # tools/trend_sleeve_gate.py, research/data/trend_sleeve_REGISTRATION.md.
-        self.trend_sleeve = (_env_flag_on("HYDRA_TREND_SLEEVE")
-                             if trend_sleeve is None else bool(trend_sleeve))
+        self.trend_sleeve = (
+            _env_flag_on("HYDRA_TREND_SLEEVE") if trend_sleeve is None else bool(trend_sleeve)
+        )
         self._daily_closes: List[Tuple[int, float]] = []  # (utc_day, close)
         self._don_state = 0  # 1 = long regime per Donchian channel state
         # UTC day of the sleeve's last sizing (entry, trim, top-up or a
@@ -1663,9 +1721,15 @@ class HydraEngine:
         # A missing close arrives as 0 (`or 0`), and NaN is finite-false.
         # Either one is a real price to the SELL path, which would liquidate
         # the position for no cash and print a 100% drawdown.
-        if not all(math.isfinite(v) and v > 0 for v in (
-            candle.open, candle.high, candle.low, candle.close,
-        )):
+        if not all(
+            math.isfinite(v) and v > 0
+            for v in (
+                candle.open,
+                candle.high,
+                candle.low,
+                candle.close,
+            )
+        ):
             return
         signed = _chaikin_signed_volume(candle)
         # A delayed frame must not become the mark. The daily series already
@@ -1687,9 +1751,9 @@ class HydraEngine:
         self._update_daily_close(candle.timestamp, candle.close)
         # Keep memory bounded
         if len(self.candles) > self.MAX_CANDLES:
-            self.candles = self.candles[-self.MAX_CANDLES:]
-            self.prices = self.prices[-self.MAX_CANDLES:]
-            self.signed_volumes = self.signed_volumes[-self.MAX_CANDLES:]
+            self.candles = self.candles[-self.MAX_CANDLES :]
+            self.prices = self.prices[-self.MAX_CANDLES :]
+            self.signed_volumes = self.signed_volumes[-self.MAX_CANDLES :]
 
     def _update_daily_close(self, ts: float, close: float) -> None:
         """Maintain the daily-close series that feeds the trend overlay.
@@ -1725,10 +1789,10 @@ class HydraEngine:
         if len(prior) < self.TREND_DON_ENTRY_DAYS:
             return
         if self._don_state == 0:
-            if completed_close > max(prior[-self.TREND_DON_ENTRY_DAYS:]):
+            if completed_close > max(prior[-self.TREND_DON_ENTRY_DAYS :]):
                 self._don_state = 1
         else:
-            if completed_close < min(prior[-self.TREND_DON_EXIT_DAYS:]):
+            if completed_close < min(prior[-self.TREND_DON_EXIT_DAYS :]):
                 self._don_state = 0
 
     def seed_daily_closes(self, daily_candles: List[Dict[str, Any]]) -> None:
@@ -1747,7 +1811,7 @@ class HydraEngine:
             if ts <= 0 or close <= 0:
                 continue
             merged[int(ts // 86400)] = close
-        series = sorted(merged.items())[-self.MAX_DAILY_CLOSES:]
+        series = sorted(merged.items())[-self.MAX_DAILY_CLOSES :]
         self._daily_closes = []
         self._don_state = 0
         for day, close in series:
@@ -1767,7 +1831,7 @@ class HydraEngine:
         if len(closes) < self.TREND_SMA_DAYS + 10:
             return None
         current = closes[-1]
-        sma = sum(closes[-self.TREND_SMA_DAYS:]) / float(self.TREND_SMA_DAYS)
+        sma = sum(closes[-self.TREND_SMA_DAYS :]) / float(self.TREND_SMA_DAYS)
         ema_fast = Indicators.ema(closes, self.TREND_EMA_FAST_DAYS)
         ema_slow = Indicators.ema(closes, self.TREND_EMA_SLOW_DAYS)
         score = 0.0
@@ -1795,7 +1859,7 @@ class HydraEngine:
         closes = [c for _, c in self._daily_closes]
         if len(closes) < self.TREND_VOL_LOOKBACK_DAYS + 1:
             return None
-        window = closes[-(self.TREND_VOL_LOOKBACK_DAYS + 1):]
+        window = closes[-(self.TREND_VOL_LOOKBACK_DAYS + 1) :]
         rets = []
         for a, b in zip(window, window[1:]):
             if a > 0 and b > 0:
@@ -1846,12 +1910,13 @@ class HydraEngine:
         closes = self._completed_daily_closes()
         if len(closes) < self.TREND_SMA_DAYS + 10:
             return None
-        sma = sum(closes[-self.TREND_SMA_DAYS:]) / float(self.TREND_SMA_DAYS)
+        sma = sum(closes[-self.TREND_SMA_DAYS :]) / float(self.TREND_SMA_DAYS)
         score = 0.0
         if closes[-1] > sma:
             score += 0.4
-        if (Indicators.ema(closes, self.TREND_EMA_FAST_DAYS)
-                > Indicators.ema(closes, self.TREND_EMA_SLOW_DAYS)):
+        if Indicators.ema(closes, self.TREND_EMA_FAST_DAYS) > Indicators.ema(
+            closes, self.TREND_EMA_SLOW_DAYS
+        ):
             score += 0.4
         if self._don_state == 1:  # advanced on completed days only
             score += 0.2
@@ -1866,7 +1931,7 @@ class HydraEngine:
         closes = self._completed_daily_closes()
         if len(closes) < self.TREND_VOL_LOOKBACK_DAYS + 1 or self.trend_target_vol <= 0:
             return 1.0
-        window = closes[-(self.TREND_VOL_LOOKBACK_DAYS + 1):]
+        window = closes[-(self.TREND_VOL_LOOKBACK_DAYS + 1) :]
         rets = [math.log(b / a) for a, b in zip(window, window[1:]) if a > 0 and b > 0]
         if len(rets) < 2:
             return 1.0
@@ -1890,8 +1955,7 @@ class HydraEngine:
 
     def _sleeve_target_notional(self, price: float, mult: float = 1.0) -> float:
         equity = self.balance + self.position.size * price
-        return max(0.0, equity * self.sizer.max_position_pct
-                   * self._sleeve_vol_multiplier() * mult)
+        return max(0.0, equity * self.sizer.max_position_pct * self._sleeve_vol_multiplier() * mult)
 
     def _sleeve_rebalance(self, price: float) -> Optional[Tuple[str, float]]:
         """('trim' | 'topup', units) when a due re-size is outside the
@@ -1910,8 +1974,7 @@ class HydraEngine:
             return None
         min_size = self.sizer.min_order_size(self.asset)
         costmin = self.sizer.min_cost(self.asset)
-        if (min_size is None or costmin is None
-                or units < min_size or units * price < costmin):
+        if min_size is None or costmin is None or units < min_size or units * price < costmin:
             return None
         return side, units
 
@@ -1919,27 +1982,50 @@ class HydraEngine:
         score = self.sleeve_trend_score()
         indicators = {"trend_sleeve_score": score}
         if score is None:
-            return Signal(SignalAction.HOLD, 0.0,
-                          f"TREND_SLEEVE:warming (needs {self.TREND_SMA_DAYS + 10} "
-                          f"completed daily closes)",
-                          Strategy.TREND, indicators)
+            return Signal(
+                SignalAction.HOLD,
+                0.0,
+                f"TREND_SLEEVE:warming (needs {self.TREND_SMA_DAYS + 10} completed daily closes)",
+                Strategy.TREND,
+                indicators,
+            )
         want = score >= self.TREND_SCORE_LONG
         if want and self.position.size <= 0:
-            return Signal(SignalAction.BUY, 1.0, f"TREND_SLEEVE:enter|score={score:.1f}",
-                          Strategy.TREND, indicators)
+            return Signal(
+                SignalAction.BUY,
+                1.0,
+                f"TREND_SLEEVE:enter|score={score:.1f}",
+                Strategy.TREND,
+                indicators,
+            )
         if not want and self.position.size > 0:
-            return Signal(SignalAction.SELL, 1.0, f"TREND_SLEEVE:exit|score={score:.1f}",
-                          Strategy.TREND, indicators)
+            return Signal(
+                SignalAction.SELL,
+                1.0,
+                f"TREND_SLEEVE:exit|score={score:.1f}",
+                Strategy.TREND,
+                indicators,
+            )
         if want and self.position.size > 0 and self.prices:
             rebalance = self._sleeve_rebalance(self.prices[-1])
             if rebalance is not None:
                 side, _ = rebalance
                 action = SignalAction.SELL if side == "trim" else SignalAction.BUY
-                return Signal(action, 1.0, f"TREND_SLEEVE:{side}|score={score:.1f}",
-                              Strategy.TREND, indicators)
+                return Signal(
+                    action,
+                    1.0,
+                    f"TREND_SLEEVE:{side}|score={score:.1f}",
+                    Strategy.TREND,
+                    indicators,
+                )
         state = "hold_long" if want else "flat"
-        return Signal(SignalAction.HOLD, 0.5, f"TREND_SLEEVE:{state}|score={score:.1f}",
-                      Strategy.TREND, indicators)
+        return Signal(
+            SignalAction.HOLD,
+            0.5,
+            f"TREND_SLEEVE:{state}|score={score:.1f}",
+            Strategy.TREND,
+            indicators,
+        )
 
     def _sleeve_state(self, price: float) -> Dict[str, Any]:
         if not getattr(self, "trend_sleeve", False):
@@ -1950,8 +2036,11 @@ class HydraEngine:
             "enabled": True,
             "score": self.sleeve_trend_score(),
             "exposure": round(self.position.size * price / equity, 4) if equity > 0 else 0.0,
-            "target_exposure": (round(self._sleeve_target_notional(price) / equity, 4)
-                                if equity > 0 and price > 0 else 0.0),
+            "target_exposure": (
+                round(self._sleeve_target_notional(price) / equity, 4)
+                if equity > 0 and price > 0
+                else 0.0
+            ),
             "next_resize_day": None if sized is None else sized + self.SLEEVE_RESIZE_DAYS,
             "plan": self.sleeve_plan(price),
         }
@@ -1972,15 +2061,15 @@ class HydraEngine:
         closes = self._completed_daily_closes()
         if len(closes) < self.TREND_SMA_DAYS + 10:
             return None
-        base = closes[-(self.MAX_DAILY_CLOSES - 2):]
-        sma_level = sum(base[-(self.TREND_SMA_DAYS - 1):]) / float(self.TREND_SMA_DAYS - 1)
+        base = closes[-(self.MAX_DAILY_CLOSES - 2) :]
+        sma_level = sum(base[-(self.TREND_SMA_DAYS - 1) :]) / float(self.TREND_SMA_DAYS - 1)
         kf = 2.0 / (self.TREND_EMA_FAST_DAYS + 1)
         ks = 2.0 / (self.TREND_EMA_SLOW_DAYS + 1)
         ef = Indicators.ema(base, self.TREND_EMA_FAST_DAYS)
         es = Indicators.ema(base, self.TREND_EMA_SLOW_DAYS)
         ema_level = ((1.0 - ks) * es - (1.0 - kf) * ef) / (kf - ks)
-        don_high = max(closes[-self.TREND_DON_ENTRY_DAYS:])
-        don_low = min(closes[-self.TREND_DON_EXIT_DAYS:])
+        don_high = max(closes[-self.TREND_DON_ENTRY_DAYS :])
+        don_low = min(closes[-self.TREND_DON_EXIT_DAYS :])
 
         def score_at(c: float) -> float:
             s = 0.4 if c > sma_level else 0.0
@@ -2123,12 +2212,16 @@ class HydraEngine:
                     out_sig = flatten_sig
                 else:
                     out_sig = Signal(
-                        action=SignalAction.HOLD, confidence=0.0,
+                        action=SignalAction.HOLD,
+                        confidence=0.0,
                         reason=f"HALTED (flat): {self.halt_reason}",
                         strategy=Strategy.DEFENSIVE,
                     )
                 return self._build_state(
-                    self._detected_regime(), Strategy.DEFENSIVE, out_sig, flatten_trade,
+                    self._detected_regime(),
+                    Strategy.DEFENSIVE,
+                    out_sig,
+                    flatten_trade,
                 )
             return self._build_state(
                 self._detected_regime(),
@@ -2138,15 +2231,21 @@ class HydraEngine:
 
         # Detect regime
         regime = RegimeDetector.detect(
-            self.candles, self.prices,
-            self.volatile_atr_mult, self.volatile_bb_mult, self.trend_ema_ratio,
+            self.candles,
+            self.prices,
+            self.volatile_atr_mult,
+            self.volatile_bb_mult,
+            self.trend_ema_ratio,
         )
         if self.trend_sleeve:
             # Daily bandwidth only: no 1h signal, no 1h rails.
             strategy = Strategy.TREND
             signal = self._trend_sleeve_signal()
-            if (signal.action == SignalAction.HOLD and self._sleeve_resize_due()
-                    and self.sleeve_wants_long() is True):
+            if (
+                signal.action == SignalAction.HOLD
+                and self._sleeve_resize_due()
+                and self.sleeve_wants_long() is True
+            ):
                 # Due, but within tolerance or below the exchange minimum:
                 # the re-size is a no-op and the next one is 30 days out.
                 self._sleeve_sized_day = self._sleeve_today()
@@ -2155,7 +2254,9 @@ class HydraEngine:
 
             # Generate signal
             signal = SignalGenerator.generate(
-                strategy, self.prices, self.candles,
+                strategy,
+                self.prices,
+                self.candles,
                 momentum_rsi_lower=self.momentum_rsi_lower,
                 momentum_rsi_upper=self.momentum_rsi_upper,
                 mean_reversion_rsi_buy=self.mean_reversion_rsi_buy,
@@ -2171,15 +2272,12 @@ class HydraEngine:
         mark_price = self.prices[-1] if self.prices else 0.0
         mark_equity = self.balance + (self.position.size * mark_price)
         mark_peak = max(self.peak_equity, mark_equity)
-        mark_dd = (
-            ((mark_peak - mark_equity) / mark_peak * 100) if mark_peak > 0 else 0.0
-        )
+        mark_dd = ((mark_peak - mark_equity) / mark_peak * 100) if mark_peak > 0 else 0.0
         defer_flatten = False
         if self.tradable and mark_dd >= self.CIRCUIT_BREAKER_PCT:
             self.halted = True
             self.halt_reason = (
-                f"CIRCUIT BREAKER: drawdown {mark_dd:.1f}% "
-                f">= {self.CIRCUIT_BREAKER_PCT}% limit"
+                f"CIRCUIT BREAKER: drawdown {mark_dd:.1f}% >= {self.CIRCUIT_BREAKER_PCT}% limit"
             )
             if self.position.size > 0 and self.prices:
                 defer_flatten = True
@@ -2199,8 +2297,11 @@ class HydraEngine:
         # understated live Sharpe by sqrt(12) (dashboard, brain prompt,
         # competition export). An intra-candle tick updates the bar's point.
         candle_ts = self.candles[-1].timestamp if self.candles else None
-        if (candle_ts is not None and self.equity_history
-                and getattr(self, "_equity_candle_ts", None) == candle_ts):
+        if (
+            candle_ts is not None
+            and self.equity_history
+            and getattr(self, "_equity_candle_ts", None) == candle_ts
+        ):
             self.equity_history[-1] = equity
         else:
             self.equity_history.append(equity)
@@ -2209,7 +2310,9 @@ class HydraEngine:
         # Track drawdown
         if equity > self.peak_equity:
             self.peak_equity = equity
-        drawdown = ((self.peak_equity - equity) / self.peak_equity * 100) if self.peak_equity > 0 else 0
+        drawdown = (
+            ((self.peak_equity - equity) / self.peak_equity * 100) if self.peak_equity > 0 else 0
+        )
         if drawdown > self.max_drawdown:
             self.max_drawdown = drawdown
 
@@ -2233,8 +2336,7 @@ class HydraEngine:
         if self.tradable and drawdown >= self.CIRCUIT_BREAKER_PCT:
             self.halted = True
             self.halt_reason = (
-                f"CIRCUIT BREAKER: drawdown {drawdown:.1f}% "
-                f">= {self.CIRCUIT_BREAKER_PCT}% limit"
+                f"CIRCUIT BREAKER: drawdown {drawdown:.1f}% >= {self.CIRCUIT_BREAKER_PCT}% limit"
             )
 
         if defer_flatten and self.halted and self.position.size > 0 and self.prices:
@@ -2257,8 +2359,11 @@ class HydraEngine:
         if not self.candles or not self.prices:
             return Regime.RANGING
         return RegimeDetector.detect(
-            self.candles, self.prices,
-            self.volatile_atr_mult, self.volatile_bb_mult, self.trend_ema_ratio,
+            self.candles,
+            self.prices,
+            self.volatile_atr_mult,
+            self.volatile_bb_mult,
+            self.trend_ema_ratio,
         )
 
     def current_drawdown_pct(self) -> float:
@@ -2343,9 +2448,7 @@ class HydraEngine:
         # already halted, so the same mark has to be recomputed while the
         # live book is still past 15% and the pre-buy book is not. A
         # recovered real breach (live book back under 15%) is left sticky.
-        if not was_halted or (
-            phantom and self.current_drawdown_pct() >= self.CIRCUIT_BREAKER_PCT
-        ):
+        if not was_halted or (phantom and self.current_drawdown_pct() >= self.CIRCUIT_BREAKER_PCT):
             self._halt_from_unfilled_buy = phantom
         elif not phantom:
             self._halt_from_unfilled_buy = False
@@ -2429,9 +2532,7 @@ class HydraEngine:
             tag = "force_flatten" if downtrend else "daily_trend_exit"
             return Signal(
                 action=SignalAction.SELL,
-                confidence=max(
-                    float(signal.confidence), self.HOLD_THROUGH_FLATTEN_CONF
-                ),
+                confidence=max(float(signal.confidence), self.HOLD_THROUGH_FLATTEN_CONF),
                 reason=f"HOLD_THROUGH:{tag}|{signal.reason}",
                 strategy=Strategy.DEFENSIVE,
                 indicators=dict(signal.indicators or {}),
@@ -2453,9 +2554,7 @@ class HydraEngine:
                 return Signal(
                     action=SignalAction.HOLD,
                     confidence=signal.confidence,
-                    reason=(
-                        f"HOLD_THROUGH:skip_buy_{regime.value}|{signal.reason}"
-                    ),
+                    reason=(f"HOLD_THROUGH:skip_buy_{regime.value}|{signal.reason}"),
                     strategy=signal.strategy,
                     indicators=dict(signal.indicators or {}),
                 )
@@ -2530,7 +2629,7 @@ class HydraEngine:
             # A daily sleeve holds for weeks; its move proxy is two daily
             # standard deviations of completed closes, not 2x a 1h ATR.
             closes = self._completed_daily_closes()
-            window = closes[-(self.TREND_VOL_LOOKBACK_DAYS + 1):]
+            window = closes[-(self.TREND_VOL_LOOKBACK_DAYS + 1) :]
             rets = [math.log(b / a) for a, b in zip(window, window[1:]) if a > 0 and b > 0]
             if len(rets) < 2:
                 return None
@@ -2555,8 +2654,9 @@ class HydraEngine:
             return 2.0 * atr_pct
         return None
 
-    def _maybe_execute(self, signal: Signal, size_multiplier: float = 1.0,
-                       decision_cost_usd: float = 0.0) -> Optional[Trade]:
+    def _maybe_execute(
+        self, signal: Signal, size_multiplier: float = 1.0, decision_cost_usd: float = 0.0
+    ) -> Optional[Trade]:
         """Execute trade if signal is actionable.
 
         Halt policy (PR-A / exit guarantees):
@@ -2614,10 +2714,14 @@ class HydraEngine:
         # A sleeve top-up re-sizes a held position; like a trim it is not a
         # new entry, and the friction proxy (2 daily sigmas) goes to zero in
         # a calm market, which left a due top-up re-emitted every tick.
-        sleeve_topup = (self.trend_sleeve and signal.action == SignalAction.BUY
-                        and self.position.size > 0)
-        if (signal.action == SignalAction.BUY and not sleeve_topup
-                and os.environ.get("HYDRA_FRICTION_GATE_DISABLED") != "1"):
+        sleeve_topup = (
+            self.trend_sleeve and signal.action == SignalAction.BUY and self.position.size > 0
+        )
+        if (
+            signal.action == SignalAction.BUY
+            and not sleeve_topup
+            and os.environ.get("HYDRA_FRICTION_GATE_DISABLED") != "1"
+        ):
             expected = self._expected_move_pct(signal, current_price)
             # PR-D / D2: timeframe-aware hurdle. On 1h+ candles the BB-mid /
             # 2×ATR proxies almost always clear 0.84% (audit: 0/437 blocks
@@ -2646,7 +2750,9 @@ class HydraEngine:
                 target = self._sleeve_target_notional(current_price, effective_mult)
                 size = max(0.0, target - self.position.size * current_price) / current_price
             else:
-                size = self.sizer.calculate(signal.confidence, self.balance, current_price, self.asset)
+                size = self.sizer.calculate(
+                    signal.confidence, self.balance, current_price, self.asset
+                )
                 size = size * effective_mult
                 # v2.28 trend overlay: vol-target entries (target/realized
                 # daily vol, capped 1.0) — the de-risking that cut the
@@ -2660,10 +2766,12 @@ class HydraEngine:
             # made entries so small the engine could not compound even when
             # right. Kelly remains the floor; the gross-inventory cap below
             # still binds. Kill: HYDRA_TREND_CONVICTION_SIZING=0.
-            if (effective_mult > 0
-                    and signal.strategy != Strategy.TREND
-                    and self.daily_trend_long() is True
-                    and os.environ.get("HYDRA_TREND_CONVICTION_SIZING") != "0"):
+            if (
+                effective_mult > 0
+                and signal.strategy != Strategy.TREND
+                and self.daily_trend_long() is True
+                and os.environ.get("HYDRA_TREND_CONVICTION_SIZING") != "0"
+            ):
                 # `effective_mult` MUST scale the floor too. A hard veto
                 # (multiplier 0) stays out via the guard above. A Kelly size
                 # of 0 does not: calculate() returns 0 when the crumb is
@@ -2671,8 +2779,10 @@ class HydraEngine:
                 # so a small book never reached the conviction size that
                 # actually clears the exchange minimum.
                 conviction_value = (
-                    self.balance * self.sizer.max_position_pct
-                    * self._trend_vol_multiplier() * effective_mult
+                    self.balance
+                    * self.sizer.max_position_pct
+                    * self._trend_vol_multiplier()
+                    * effective_mult
                 )
                 size = max(size, conviction_value / current_price)
             # PR-B: hard risk caps AFTER size_multiplier (B1) and against
@@ -2698,8 +2808,12 @@ class HydraEngine:
                 # the full pair ("BTC/USD"), base before the slash, quote after.
                 min_size = self.sizer.min_order_size(self.asset)
                 costmin = self.sizer.min_cost(self.asset)
-                if (min_size is None or costmin is None
-                        or size < min_size or size * current_price < costmin):
+                if (
+                    min_size is None
+                    or costmin is None
+                    or size < min_size
+                    or size * current_price < costmin
+                ):
                     size = 0.0
             if size > 0 and decision_cost_usd and not sleeve_topup:
                 expected = self._expected_move_pct(signal, current_price)
@@ -2716,8 +2830,12 @@ class HydraEngine:
                     size = 0.0
                 elif factor < 1.0:
                     size *= factor
-                    if (min_size is None or costmin is None
-                            or size < min_size or size * current_price < costmin):
+                    if (
+                        min_size is None
+                        or costmin is None
+                        or size < min_size
+                        or size * current_price < costmin
+                    ):
                         size = 0.0
             if size > 0:
                 cost = size * current_price
@@ -2837,10 +2955,15 @@ class HydraEngine:
 
         return None
 
-    def execute_signal(self, action: str, confidence: float, reason: str = "",
-                        strategy: str = "MOMENTUM",
-                        size_multiplier: float = 1.0,
-                        decision_cost_usd: float = 0.0) -> Optional[Trade]:
+    def execute_signal(
+        self,
+        action: str,
+        confidence: float,
+        reason: str = "",
+        strategy: str = "MOMENTUM",
+        size_multiplier: float = 1.0,
+        decision_cost_usd: float = 0.0,
+    ) -> Optional[Trade]:
         """Execute a trade based on an externally-provided signal.
 
         Use after tick(generate_only=True) to execute with a (possibly modified)
@@ -2898,19 +3021,28 @@ class HydraEngine:
                     if rebalance is None or rebalance[0] != "topup":
                         return None
                 signal.strategy = Strategy.TREND
-            elif (signal.action == SignalAction.SELL and want is True
-                    and not self.halted
-                    and not is_protected_flatten_reason(signal.reason)):
+            elif (
+                signal.action == SignalAction.SELL
+                and want is True
+                and not self.halted
+                and not is_protected_flatten_reason(signal.reason)
+            ):
                 rebalance = self._sleeve_rebalance(price)
-                if not (is_sleeve_trim_reason(signal.reason)
-                        and rebalance is not None and rebalance[0] == "trim"):
+                if not (
+                    is_sleeve_trim_reason(signal.reason)
+                    and rebalance is not None
+                    and rebalance[0] == "trim"
+                ):
                     return None
                 signal.strategy = Strategy.TREND
         elif self.hold_through and not self.halted:
             if self.candles and self.prices:
                 regime = RegimeDetector.detect(
-                    self.candles, self.prices,
-                    self.volatile_atr_mult, self.volatile_bb_mult, self.trend_ema_ratio,
+                    self.candles,
+                    self.prices,
+                    self.volatile_atr_mult,
+                    self.volatile_bb_mult,
+                    self.trend_ema_ratio,
                 )
                 signal = self._apply_hold_through(regime, signal)
                 if signal.action == SignalAction.HOLD:
@@ -2920,7 +3052,8 @@ class HydraEngine:
                 # SELL with open inventory still proceeds via _maybe_execute.
                 return None
         return self._maybe_execute(
-            signal, size_multiplier=size_multiplier,
+            signal,
+            size_multiplier=size_multiplier,
             decision_cost_usd=decision_cost_usd,
         )
 
@@ -2986,9 +3119,11 @@ class HydraEngine:
             if mom_hi is not None:
                 self.momentum_rsi_upper = mom_hi
         elif mom_lo is not None or mom_hi is not None:
-            print(f"  [TUNE] rejected momentum RSI band lower={eff_lo} >= "
-                  f"upper={eff_hi} — keeping existing "
-                  f"({self.momentum_rsi_lower}/{self.momentum_rsi_upper})")
+            print(
+                f"  [TUNE] rejected momentum RSI band lower={eff_lo} >= "
+                f"upper={eff_hi} — keeping existing "
+                f"({self.momentum_rsi_lower}/{self.momentum_rsi_upper})"
+            )
 
         # Mean-reversion RSI band — same coherence guard.
         mr_buy = _clamp("mean_reversion_rsi_buy")
@@ -3001,9 +3136,11 @@ class HydraEngine:
             if mr_sell is not None:
                 self.mean_reversion_rsi_sell = mr_sell
         elif mr_buy is not None or mr_sell is not None:
-            print(f"  [TUNE] rejected mean-reversion RSI band buy={eff_buy} >= "
-                  f"sell={eff_sell} — keeping existing "
-                  f"({self.mean_reversion_rsi_buy}/{self.mean_reversion_rsi_sell})")
+            print(
+                f"  [TUNE] rejected mean-reversion RSI band buy={eff_buy} >= "
+                f"sell={eff_sell} — keeping existing "
+                f"({self.mean_reversion_rsi_buy}/{self.mean_reversion_rsi_sell})"
+            )
 
         min_conf = _clamp("min_confidence_threshold")
         if min_conf is not None:
@@ -3050,9 +3187,9 @@ class HydraEngine:
         self.total_trades = snap["total_trades"]
         self.win_count = snap["win_count"]
         self.loss_count = snap["loss_count"]
-        self.trades = self.trades[:snap["trades_len"]]
+        self.trades = self.trades[: snap["trades_len"]]
         # Restore analytics state that tick() may have updated before rollback
-        self.equity_history = self.equity_history[:snap["equity_history_len"]]
+        self.equity_history = self.equity_history[: snap["equity_history_len"]]
         # A snapshot taken before an operator reset holds the peak that
         # reset retired. Putting it back re-halted the engine on the next
         # tick, undoing the reset. Snapshots without the mark are epoch 0.
@@ -3206,9 +3343,11 @@ class HydraEngine:
             # re-size: the fill appliers stamped today, which deferred the
             # remainder for 30 days. Owe it again: outside the band the next
             # tick re-sends it, inside it the HOLD path stamps the day.
-            if (getattr(self, "trend_sleeve", False)
-                    and vol_exec < placed_amount * 0.999999
-                    and "sleeve_sized_day" in pre_trade_snapshot):
+            if (
+                getattr(self, "trend_sleeve", False)
+                and vol_exec < placed_amount * 0.999999
+                and "sleeve_sized_day" in pre_trade_snapshot
+            ):
                 self._sleeve_sized_day = pre_trade_snapshot["sleeve_sized_day"]
             return
 
@@ -3233,8 +3372,12 @@ class HydraEngine:
             self.position.size += unfilled
 
     def _apply_buy_fill(
-        self, amount: float, price: float, reason: str,
-        strategy: Strategy, confidence: float,
+        self,
+        amount: float,
+        price: float,
+        reason: str,
+        strategy: Strategy,
+        confidence: float,
     ) -> None:
         """Mirror of the BUY state-mutation in _maybe_execute, but with an
         exogenous `amount` (no sizer). Used only by reconcile_partial_fill
@@ -3254,15 +3397,26 @@ class HydraEngine:
         self.balance -= cost
         if getattr(self, "trend_sleeve", False):
             self._sleeve_sized_day = self._sleeve_today()
-        self.trades.append(Trade(
-            action="BUY", asset=self.asset, price=price, amount=amount,
-            value=cost, reason=reason, confidence=confidence,
-            strategy=strategy.value,
-        ))
+        self.trades.append(
+            Trade(
+                action="BUY",
+                asset=self.asset,
+                price=price,
+                amount=amount,
+                value=cost,
+                reason=reason,
+                confidence=confidence,
+                strategy=strategy.value,
+            )
+        )
 
     def _apply_sell_fill(
-        self, amount: float, price: float, reason: str,
-        strategy: Strategy, confidence: float,
+        self,
+        amount: float,
+        price: float,
+        reason: str,
+        strategy: Strategy,
+        confidence: float,
     ) -> None:
         """Mirror of the SELL state-mutation in _maybe_execute, but with an
         exogenous `amount`. Bypasses ordermin / dust checks (the exchange
@@ -3298,13 +3452,20 @@ class HydraEngine:
             self.position.realized_pnl = 0.0
         elif getattr(self, "trend_sleeve", False):
             self._sleeve_sized_day = self._sleeve_today()  # a filled trim
-        self.trades.append(Trade(
-            action="SELL", asset=self.asset, price=price, amount=amount,
-            value=revenue, reason=reason, confidence=confidence,
-            strategy=strategy.value,
-            profit=total_profit if position_closed else profit,
-            params_at_entry=entry_params if position_closed else None,
-        ))
+        self.trades.append(
+            Trade(
+                action="SELL",
+                asset=self.asset,
+                price=price,
+                amount=amount,
+                value=revenue,
+                reason=reason,
+                confidence=confidence,
+                strategy=strategy.value,
+                profit=total_profit if position_closed else profit,
+                params_at_entry=entry_params if position_closed else None,
+            )
+        )
 
     def snapshot_runtime(self) -> Dict[str, Any]:
         """Serialize full engine runtime state for session persistence.
@@ -3356,9 +3517,15 @@ class HydraEngine:
                 for t in self.trades[-500:]  # Bounded to prevent unbounded snapshot growth
             ],
             "candles": [
-                {"open": c.open, "high": c.high, "low": c.low,
-                 "close": c.close, "volume": c.volume, "timestamp": c.timestamp}
-                for c in self.candles[-self.MAX_CANDLES:]
+                {
+                    "open": c.open,
+                    "high": c.high,
+                    "low": c.low,
+                    "close": c.close,
+                    "volume": c.volume,
+                    "timestamp": c.timestamp,
+                }
+                for c in self.candles[-self.MAX_CANDLES :]
             ],
             # v2.28 trend overlay: daily closes span far more history than
             # the candle window — they must survive --resume or the sma200
@@ -3383,7 +3550,7 @@ class HydraEngine:
                 continue
             if close > 0 and (not restored_dc or day > restored_dc[-1][0]):
                 restored_dc.append((day, close))
-        self._daily_closes = restored_dc[-self.MAX_DAILY_CLOSES:]
+        self._daily_closes = restored_dc[-self.MAX_DAILY_CLOSES :]
         try:
             self._don_state = 1 if int(snapshot.get("don_state") or 0) == 1 else 0
         except (TypeError, ValueError):
@@ -3438,21 +3605,25 @@ class HydraEngine:
         except (TypeError, ValueError):
             self._peak_epoch = 0
         if self.halted and os.environ.get("HYDRA_RESET_CIRCUIT_BREAKER") == "1":
-            print(f"  [ENGINE] {self.asset}: circuit breaker CLEARED by "
-                  f"HYDRA_RESET_CIRCUIT_BREAKER=1 (was: {self.halt_reason[:60]}). "
-                  f"New drawdown epoch: peak {self.peak_equity:.2f} is re-based to "
-                  f"current equity; max drawdown {self.max_drawdown:.2f}% stays on "
-                  f"record. The breaker arms again 15% below the new peak.")
+            print(
+                f"  [ENGINE] {self.asset}: circuit breaker CLEARED by "
+                f"HYDRA_RESET_CIRCUIT_BREAKER=1 (was: {self.halt_reason[:60]}). "
+                f"New drawdown epoch: peak {self.peak_equity:.2f} is re-based to "
+                f"current equity; max drawdown {self.max_drawdown:.2f}% stays on "
+                f"record. The breaker arms again 15% below the new peak."
+            )
             self.halted = False
             self.halt_reason = ""
             self._halt_from_unfilled_buy = False
             self._peak_rebase_pending = True
             self._peak_epoch += 1
         elif self.halted:
-            print(f"  [ENGINE] {self.asset}: RESUMED STILL HALTED — new BUYs "
-                  f"blocked, SELL/flatten still allowed. Reason: "
-                  f"{self.halt_reason[:80]}. Set HYDRA_RESET_CIRCUIT_BREAKER=1 "
-                  f"to clear once you have reviewed the drawdown.")
+            print(
+                f"  [ENGINE] {self.asset}: RESUMED STILL HALTED — new BUYs "
+                f"blocked, SELL/flatten still allowed. Reason: "
+                f"{self.halt_reason[:80]}. Set HYDRA_RESET_CIRCUIT_BREAKER=1 "
+                f"to clear once you have reviewed the drawdown."
+            )
         self.gross_profit = float(snapshot.get("gross_profit", 0.0))
         self.gross_loss = float(snapshot.get("gross_loss", 0.0))
         self.equity_history = list(snapshot.get("equity_history", []))
@@ -3465,19 +3636,21 @@ class HydraEngine:
                 dropped_trades += 1
                 continue
             try:
-                self.trades.append(Trade(
-                    action=str(raw.get("action", "")),
-                    asset=str(raw.get("asset", self.asset)),
-                    price=float(raw.get("price", 0.0)),
-                    amount=float(raw.get("amount", 0.0)),
-                    value=float(raw.get("value", 0.0)),
-                    reason=str(raw.get("reason", "")),
-                    confidence=float(raw.get("confidence", 0.0)),
-                    strategy=str(raw.get("strategy", "MOMENTUM")),
-                    timestamp=float(raw.get("timestamp", time.time())),
-                    profit=raw.get("profit"),
-                    params_at_entry=raw.get("params_at_entry"),
-                ))
+                self.trades.append(
+                    Trade(
+                        action=str(raw.get("action", "")),
+                        asset=str(raw.get("asset", self.asset)),
+                        price=float(raw.get("price", 0.0)),
+                        amount=float(raw.get("amount", 0.0)),
+                        value=float(raw.get("value", 0.0)),
+                        reason=str(raw.get("reason", "")),
+                        confidence=float(raw.get("confidence", 0.0)),
+                        strategy=str(raw.get("strategy", "MOMENTUM")),
+                        timestamp=float(raw.get("timestamp", time.time())),
+                        profit=raw.get("profit"),
+                        params_at_entry=raw.get("params_at_entry"),
+                    )
+                )
             except (TypeError, ValueError, KeyError):
                 dropped_trades += 1
                 continue  # drop malformed rows; don't crash tick loop
@@ -3504,8 +3677,10 @@ class HydraEngine:
                 continue
             try:
                 c = Candle(
-                    open=float(raw.get("open", 0)), high=float(raw.get("high", 0)),
-                    low=float(raw.get("low", 0)), close=float(raw.get("close", 0)),
+                    open=float(raw.get("open", 0)),
+                    high=float(raw.get("high", 0)),
+                    low=float(raw.get("low", 0)),
+                    close=float(raw.get("close", 0)),
                     volume=float(raw.get("volume", 0.0)),
                     timestamp=float(ts_raw),
                 )
@@ -3552,8 +3727,16 @@ class HydraEngine:
         quote = self.asset.split("/")[1].upper() if "/" in self.asset else ""
         is_usd_pair = quote in STABLE_QUOTES
         value_decimals = 2 if is_usd_pair else 8
-        pnl_pct = ((equity - self.initial_balance) / self.initial_balance * 100) if self.initial_balance > 0 else 0
-        win_rate = (self.win_count / (self.win_count + self.loss_count) * 100) if (self.win_count + self.loss_count) > 0 else 0
+        pnl_pct = (
+            ((equity - self.initial_balance) / self.initial_balance * 100)
+            if self.initial_balance > 0
+            else 0
+        )
+        win_rate = (
+            (self.win_count / (self.win_count + self.loss_count) * 100)
+            if (self.win_count + self.loss_count) > 0
+            else 0
+        )
 
         # Sharpe estimate from equity curve
         sharpe = self._calc_sharpe()
@@ -3707,14 +3890,20 @@ class HydraEngine:
         # _print_final_report loops every pair OUTSIDE the tick try/except —
         # one zero-balance engine aborted the entire shutdown report.
         pnl_pct = (pnl / self.initial_balance * 100) if self.initial_balance > 0 else 0.0
-        win_rate = (self.win_count / (self.win_count + self.loss_count) * 100) if (self.win_count + self.loss_count) > 0 else 0
+        win_rate = (
+            (self.win_count / (self.win_count + self.loss_count) * 100)
+            if (self.win_count + self.loss_count) > 0
+            else 0
+        )
 
         profit_factor = self.gross_profit / self.gross_loss if self.gross_loss > 0 else float("inf")
 
         w = 60  # inner width between ║ chars
+
         def row(label, value):
             content = f"  {label:<18}{value}"
             return f"  {content:<{w}}"
+
         def sep():
             return "  " + "-" * w
 
@@ -3732,7 +3921,10 @@ class HydraEngine:
             "  " + "=" * w,
             row("Asset", self.asset),
             row("Duration", f"{self.tick_count} ticks"),
-            row("Initial Balance", f"{cur}{self.initial_balance:,.{vd}f}" + ("" if is_usd else f" {quote}")),
+            row(
+                "Initial Balance",
+                f"{cur}{self.initial_balance:,.{vd}f}" + ("" if is_usd else f" {quote}"),
+            ),
             row("Final Balance", f"{cur}{equity:,.{vd}f}" + ("" if is_usd else f" {quote}")),
             sep(),
             row("Net P&L", f"{cur}{pnl:+,.{vd}f}  ({pnl_pct:+.2f}%)"),
@@ -3797,7 +3989,9 @@ if __name__ == "__main__":
 
         if state.get("last_trade"):
             t = state["last_trade"]
-            print(f"  >>> TRADE: {t['action']} {t['amount']:.6f} @ ${t['price']:,.2f} — {t['reason'][:60]}")
+            print(
+                f"  >>> TRADE: {t['action']} {t['amount']:.6f} @ ${t['price']:,.2f} — {t['reason'][:60]}"
+            )
 
     print()
     print(engine.get_performance_report())

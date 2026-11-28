@@ -5,6 +5,7 @@ Kernel for the Research Lab hypothesis path: baseline params vs candidate
 params across OOS folds. (The old release-gate / snapshot path was removed
 as inert self-comparison.)
 """
+
 from __future__ import annotations
 
 import datetime as _dt
@@ -21,11 +22,10 @@ class WilcoxonVerdict:
     p_value: float
     candidate_wins: int
     median_delta: float
-    verdict: str   # "better" | "worse" | "equivocal"
+    verdict: str  # "better" | "worse" | "equivocal"
 
 
-def wilcoxon_signed_rank(deltas: Sequence[float],
-                         alpha: float = 0.05) -> WilcoxonVerdict:
+def wilcoxon_signed_rank(deltas: Sequence[float], alpha: float = 0.05) -> WilcoxonVerdict:
     """Two-sided Wilcoxon signed-rank test on paired-difference samples.
 
     For n <= 25, uses the exact distribution (enumerate all 2^n sign
@@ -45,7 +45,7 @@ def wilcoxon_signed_rank(deltas: Sequence[float],
         j = i
         while j + 1 < n and abs_vals[indexed[j + 1]] == abs_vals[indexed[i]]:
             j += 1
-        avg = (i + j + 2) / 2.0   # ranks 1-based
+        avg = (i + j + 2) / 2.0  # ranks 1-based
         for k in range(i, j + 1):
             ranks[indexed[k]] = avg
         i = j + 1
@@ -54,8 +54,10 @@ def wilcoxon_signed_rank(deltas: Sequence[float],
     w = min(w_plus, w_minus)
     candidate_wins = sum(1 for d in nonzero if d > 0)
     sorted_nonzero = sorted(nonzero)
-    median_delta = sorted_nonzero[n // 2] if n % 2 == 1 else (
-        (sorted_nonzero[n // 2 - 1] + sorted_nonzero[n // 2]) / 2.0
+    median_delta = (
+        sorted_nonzero[n // 2]
+        if n % 2 == 1
+        else ((sorted_nonzero[n // 2 - 1] + sorted_nonzero[n // 2]) / 2.0)
     )
     if n <= 25:
         p_value = _exact_p(ranks, w)
@@ -70,8 +72,7 @@ def wilcoxon_signed_rank(deltas: Sequence[float],
         verdict = "better" if median_delta > 0 else "worse"
     else:
         verdict = "equivocal"
-    return WilcoxonVerdict(n, w_plus, w_minus, p_value, candidate_wins,
-                           median_delta, verdict)
+    return WilcoxonVerdict(n, w_plus, w_minus, p_value, candidate_wins, median_delta, verdict)
 
 
 def _exact_p(ranks: Sequence[float], w_observed: float) -> float:
@@ -100,6 +101,7 @@ def _norm_cdf(x: float) -> float:
 # ---------------------------------------------------------------------------
 # Walk-forward fold construction
 # ---------------------------------------------------------------------------
+
 
 @dataclass(frozen=True)
 class WalkForwardSpec:
@@ -140,8 +142,9 @@ def _quarter_starts_between(start_ts: int, end_ts: int) -> List[int]:
     return starts
 
 
-def build_quarterly_folds(history_start_ts: int, history_end_ts: int,
-                          spec: WalkForwardSpec) -> List[Fold]:
+def build_quarterly_folds(
+    history_start_ts: int, history_end_ts: int, spec: WalkForwardSpec
+) -> List[Fold]:
     boundaries = _quarter_starts_between(history_start_ts, history_end_ts)
     if len(boundaries) < 2:
         return []
@@ -154,17 +157,22 @@ def build_quarterly_folds(history_start_ts: int, history_end_ts: int,
         is_start = boundaries[is_start_idx]
         if is_start == is_end:
             continue
-        folds.append(Fold(
-            idx=len(folds),
-            is_start=is_start, is_end=is_end,
-            oos_start=oos_start, oos_end=oos_end,
-        ))
+        folds.append(
+            Fold(
+                idx=len(folds),
+                is_start=is_start,
+                is_end=is_end,
+                oos_start=oos_start,
+                oos_end=oos_end,
+            )
+        )
     return folds
 
 
 # ---------------------------------------------------------------------------
 # Runner + result types
 # ---------------------------------------------------------------------------
+
 
 @dataclass(frozen=True)
 class FoldMetrics:
@@ -212,8 +220,7 @@ def run_walk_forward(
     for fold in folds:
         baseline = runner(pair, baseline_params, fold)
         candidate = runner(pair, candidate_params, fold)
-        if (baseline.n_trades < spec.min_oos_trades or
-                candidate.n_trades < spec.min_oos_trades):
+        if baseline.n_trades < spec.min_oos_trades or candidate.n_trades < spec.min_oos_trades:
             skipped += 1
             continue
         # max_dd_pct: lower is better → flip sign so positive = candidate-better.

@@ -11,7 +11,9 @@ Flag composition:
     HYDRA_COMPANION_NUDGES=1             -> opt IN to proactive messages
     HYDRA_COMPANION_LIVE_EXECUTION=1     -> opt IN to real-order placement
 """
+
 from __future__ import annotations
+
 import os
 from pathlib import Path
 
@@ -40,7 +42,9 @@ def _load_env_once():
             if k and k not in os.environ:
                 os.environ[k] = v.strip().strip('"').strip("'")
     except Exception as e:
-        import logging; logging.warning(f"Ignored exception: {e}")
+        import logging
+
+        logging.warning(f"Ignored exception: {e}")
 
 
 _load_env_once()

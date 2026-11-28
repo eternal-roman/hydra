@@ -1,4 +1,5 @@
 """Engine fixes from the 2026-10 audit, each pinned by a regression test."""
+
 import math
 import os
 import random
@@ -11,8 +12,16 @@ from hydra_engine import HydraEngine, Regime, RegimeDetector, Signal, SignalActi
 
 def _feed(eng, closes, t0=1_700_000_000.0, spread=0.004):
     for i, c in enumerate(closes):
-        eng.ingest_candle({"open": c, "high": c * (1 + spread), "low": c * (1 - spread),
-                           "close": c, "volume": 10.0, "timestamp": t0 + i * 3600})
+        eng.ingest_candle(
+            {
+                "open": c,
+                "high": c * (1 + spread),
+                "low": c * (1 - spread),
+                "close": c,
+                "volume": 10.0,
+                "timestamp": t0 + i * 3600,
+            }
+        )
 
 
 def test_volatile_dump_still_triggers_the_downtrend_flatten(monkeypatch):
@@ -27,9 +36,16 @@ def test_volatile_dump_still_triggers_the_downtrend_flatten(monkeypatch):
         closes.append(price)
     for i, c in enumerate(closes):
         wide = 0.004 if i < 80 else 0.03
-        eng.ingest_candle({"open": c, "high": c * (1 + wide), "low": c * (1 - wide),
-                           "close": c, "volume": 10.0,
-                           "timestamp": 1_700_000_000.0 + i * 3600})
+        eng.ingest_candle(
+            {
+                "open": c,
+                "high": c * (1 + wide),
+                "low": c * (1 - wide),
+                "close": c,
+                "volume": 10.0,
+                "timestamp": 1_700_000_000.0 + i * 3600,
+            }
+        )
     eng.position.size, eng.position.avg_entry = 1.0, 101.0
     regime = RegimeDetector.detect(eng.candles, eng.prices)
     assert regime == Regime.VOLATILE
@@ -57,9 +73,16 @@ def test_cvd_sigma_does_not_depend_on_where_the_buffer_starts():
     rows = []
     for i in range(400):
         c = 100.0 + random.uniform(-1, 1)
-        rows.append({"open": c, "high": c + 0.5, "low": c - 0.5,
-                     "close": c + random.uniform(-0.4, 0.4),
-                     "volume": random.uniform(50, 150), "timestamp": i * 3600.0})
+        rows.append(
+            {
+                "open": c,
+                "high": c + 0.5,
+                "low": c - 0.5,
+                "close": c + random.uniform(-0.4, 0.4),
+                "volume": random.uniform(50, 150),
+                "timestamp": i * 3600.0,
+            }
+        )
 
     def sigma(skip, first_volume=None):
         eng = HydraEngine(initial_balance=1000.0, asset="BTC/USD", candle_interval=60)
@@ -107,8 +130,16 @@ def test_remainder_write_off_books_the_closed_pnl():
 
 def test_default_on_switches_need_an_explicit_off(monkeypatch):
     from hydra_engine import _env_default_on
-    for raw, expected in (("", True), ("enabled", True), ("1", True),
-                          ("0", False), ("false", False), (" OFF ", False), ("no", False)):
+
+    for raw, expected in (
+        ("", True),
+        ("enabled", True),
+        ("1", True),
+        ("0", False),
+        ("false", False),
+        (" OFF ", False),
+        ("no", False),
+    ):
         monkeypatch.setenv("HYDRA_HOLD_THROUGH", raw)
         assert _env_default_on("HYDRA_HOLD_THROUGH") is expected, raw
         assert HydraEngine(asset="BTC/USD").hold_through is expected, raw
@@ -123,7 +154,15 @@ def test_intra_candle_ticks_keep_one_equity_point_per_candle():
     for _ in range(12):  # live: 12 ticks on the same forming bar
         eng.tick()
     assert len(eng.equity_history) == before + 1
-    eng.ingest_candle({"open": 104, "high": 104.5, "low": 103.5, "close": 104,
-                       "volume": 10.0, "timestamp": 1_700_000_000.0 + 40 * 3600})
+    eng.ingest_candle(
+        {
+            "open": 104,
+            "high": 104.5,
+            "low": 103.5,
+            "close": 104,
+            "volume": 10.0,
+            "timestamp": 1_700_000_000.0 + 40 * 3600,
+        }
+    )
     eng.tick()
     assert len(eng.equity_history) == before + 2

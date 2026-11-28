@@ -52,9 +52,13 @@ class KrakenRestError(RuntimeError):
 class TokenBucket:
     """Deterministic-enough limiter for I/O (not part of the math path)."""
 
-    def __init__(self, rate_per_s: float, burst: int,
-                 clock: Callable[[], float] = time.monotonic,
-                 sleep: Callable[[float], None] = time.sleep) -> None:
+    def __init__(
+        self,
+        rate_per_s: float,
+        burst: int,
+        clock: Callable[[], float] = time.monotonic,
+        sleep: Callable[[float], None] = time.sleep,
+    ) -> None:
         self.rate = rate_per_s
         self.capacity = float(burst)
         self.tokens = float(burst)
@@ -77,7 +81,7 @@ class TokenBucket:
 
 @dataclass(frozen=True)
 class Ohlc:
-    ts: float      # candle OPEN time, epoch seconds
+    ts: float  # candle OPEN time, epoch seconds
     open: float
     high: float
     low: float
@@ -88,10 +92,14 @@ class Ohlc:
 
 
 class KrakenRest:
-    def __init__(self, base_url: str = "https://api.kraken.com",
-                 rate_per_s: float = 0.9, burst: int = 3,
-                 session: Optional[requests.Session] = None,
-                 max_retries: int = 4) -> None:
+    def __init__(
+        self,
+        base_url: str = "https://api.kraken.com",
+        rate_per_s: float = 0.9,
+        burst: int = 3,
+        session: Optional[requests.Session] = None,
+        max_retries: int = 4,
+    ) -> None:
         self.base_url = base_url.rstrip("/")
         self.bucket = TokenBucket(rate_per_s, burst)
         self.session = session or requests.Session()
@@ -122,10 +130,12 @@ class KrakenRest:
             except (requests.RequestException, KrakenRestError) as e:
                 last_err = e
                 if attempt < self.max_retries:
-                    backoff = 2.0 ** attempt
+                    backoff = 2.0**attempt
                     log.warning("REST %s failed (%s); retry in %.0fs", path, e, backoff)
                     time.sleep(backoff)
-        raise KrakenRestError(f"REST {path} failed after {self.max_retries + 1} attempts: {last_err}")
+        raise KrakenRestError(
+            f"REST {path} failed after {self.max_retries + 1} attempts: {last_err}"
+        )
 
     # -- endpoints ----------------------------------------------------------
 
@@ -138,9 +148,19 @@ class KrakenRest:
         result = self._get("/0/public/OHLC", params)
         rows_key = next(k for k in result if k != "last")
         rows = result[rows_key]
-        out = [Ohlc(float(r[0]), float(r[1]), float(r[2]), float(r[3]),
-                    float(r[4]), float(r[5]), float(r[6]), int(r[7]))
-               for r in rows[:-1]]  # drop forming candle
+        out = [
+            Ohlc(
+                float(r[0]),
+                float(r[1]),
+                float(r[2]),
+                float(r[3]),
+                float(r[4]),
+                float(r[5]),
+                float(r[6]),
+                int(r[7]),
+            )
+            for r in rows[:-1]
+        ]  # drop forming candle
         return out
 
     def trades_page(self, pair: str, since: int = 0) -> tuple[list[Trade], int]:
@@ -159,14 +179,27 @@ class KrakenRest:
             side = Side.BUY if r[3] == "b" else Side.SELL
             ord_type = "market" if r[4] == "m" else "limit"
             tid = int(r[6]) if len(r) > 6 else 0
-            trades.append(Trade(ts=float(r[2]), price=float(r[0]), qty=float(r[1]),
-                                side=side, ord_type=ord_type, trade_id=tid))
+            trades.append(
+                Trade(
+                    ts=float(r[2]),
+                    price=float(r[0]),
+                    qty=float(r[1]),
+                    side=side,
+                    ord_type=ord_type,
+                    trade_id=tid,
+                )
+            )
         return trades, next_cursor
 
-    def trades_range(self, pair: str, ts_start: float, ts_end: float,
-                     on_page: Optional[Callable[[list[Trade]], None]] = None,
-                     max_pages: int = 1_000_000,
-                     collect: bool = True) -> tuple[list[Trade], bool]:
+    def trades_range(
+        self,
+        pair: str,
+        ts_start: float,
+        ts_end: float,
+        on_page: Optional[Callable[[list[Trade]], None]] = None,
+        max_pages: int = 1_000_000,
+        collect: bool = True,
+    ) -> tuple[list[Trade], bool]:
         """All trades in [ts_start, ts_end]. Returns (trades, complete).
 
         complete=False when pagination stalled or max_pages hit before

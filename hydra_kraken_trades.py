@@ -31,6 +31,7 @@ Schema (canonical, in perpetuity):
     ingested_at   INTEGER NOT NULL
   )
 """
+
 from __future__ import annotations
 
 import json
@@ -45,17 +46,17 @@ SCHEMA_VERSION = 1
 
 # Kraken pair codes -> canonical "BASE/QUOTE". Extend as new pairs traded.
 _PAIR_TO_CANONICAL = {
-    "SOLUSD":   "SOL/USD",
-    "SOLUSDC":  "SOL/USDC",
-    "SOLUSDT":  "SOL/USDT",
-    "SOLXBT":   "SOL/BTC",
-    "SOLBTC":   "SOL/BTC",
-    "XBTUSD":   "BTC/USD",
-    "XBTUSDC":  "BTC/USDC",
-    "XBTUSDT":  "BTC/USDT",
+    "SOLUSD": "SOL/USD",
+    "SOLUSDC": "SOL/USDC",
+    "SOLUSDT": "SOL/USDT",
+    "SOLXBT": "SOL/BTC",
+    "SOLBTC": "SOL/BTC",
+    "XBTUSD": "BTC/USD",
+    "XBTUSDC": "BTC/USDC",
+    "XBTUSDT": "BTC/USDT",
     "XXBTZUSD": "BTC/USD",
-    "BTCUSD":   "BTC/USD",
-    "BTCUSDC":  "BTC/USDC",
+    "BTCUSD": "BTC/USD",
+    "BTCUSDC": "BTC/USDC",
 }
 
 
@@ -220,9 +221,9 @@ class KrakenTradesStore:
             row = conn.execute("SELECT COUNT(*) FROM trades").fetchone()
         return int(row[0]) if row else 0
 
-    def trades_for_pair(self, pair_canonical: str,
-                        start_ts: float = 0.0,
-                        end_ts: float = 9_999_999_999.0) -> Iterator[Trade]:
+    def trades_for_pair(
+        self, pair_canonical: str, start_ts: float = 0.0, end_ts: float = 9_999_999_999.0
+    ) -> Iterator[Trade]:
         """Yield Trades for a given canonical pair within a time window.
 
         Materializes inside the connection (T2-pattern from hydra_history_store
@@ -240,12 +241,22 @@ class KrakenTradesStore:
             ).fetchall()
         for r in rows:
             yield Trade(
-                txid=r[0], ordertxid=r[1], postxid=r[2],
-                pair_kraken=r[3], pair_canonical=r[4],
-                side=r[5], ordertype=r[6],
-                price=r[7], vol=r[8], cost=r[9], fee=r[10],
-                margin=r[11], leverage=r[12],
-                maker=bool(r[13]), time_unix=r[14], trade_id=r[15],
+                txid=r[0],
+                ordertxid=r[1],
+                postxid=r[2],
+                pair_kraken=r[3],
+                pair_canonical=r[4],
+                side=r[5],
+                ordertype=r[6],
+                price=r[7],
+                vol=r[8],
+                cost=r[9],
+                fee=r[10],
+                margin=r[11],
+                leverage=r[12],
+                maker=bool(r[13]),
+                time_unix=r[14],
+                trade_id=r[15],
             )
 
     def list_pairs(self) -> List[str]:

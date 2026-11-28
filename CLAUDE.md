@@ -127,7 +127,7 @@ Execution-path bullets below give the rule. The full text, with the failure behi
 ## Release, CI and audit
 
 - **Cycle:** branch → tests pass → PR → CI green → merge → signed tag; the `/release` skill codifies it. **Never merge with red or pending CI.**
-- **CI gates:** `watermark-gate` + `engine-tests` + `dashboard-build`. `watermark-gate` is a merge blocker: agent trailers (e.g. AI `Co-Authored-By:` lines), "Generated with" banners, or actionable invisible Unicode in files changed vs `main` (not Layer B).
+- **CI gates:** `watermark-gate` + `engine-tests` + `dashboard-build` + `ruff`. `watermark-gate` is a merge blocker: agent trailers (e.g. AI `Co-Authored-By:` lines), "Generated with" banners, or actionable invisible Unicode in files changed vs `main` (not Layer B). `ruff` fails the build when `ruff check .` or `ruff format --check .` is not clean (pin in `requirements-dev.txt`).
 - **Mock harness** (`tests/live_harness/harness.py --mode mock`) is **MANDATORY** for any PR touching the execution path (modes: smoke/mock/validate/live).
 - **Tests:** `python -m pytest tests/` or individual `python tests/test_*.py` (the CI pattern).
 - **Audit:** `/audit` drives the full cycle; its SKILL.md owns the 7-way partition (Rule 1) and triage. HIGH severity = violations of backtest I1–I12 (`docs/BACKTEST.md` §3), limit post-only, the 2s REST floor, the 15% breaker, Wilder RSI/ATR, or `HYDRA_COMPANION_LIVE_EXECUTION` default-off. Two-phase audit: after fixing HIGH/MED, re-run the partition sweep against your diff, then full tests + `harness.py --mode mock`; done only when phase 2 is clean.

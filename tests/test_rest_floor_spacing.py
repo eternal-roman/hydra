@@ -8,10 +8,11 @@ the REST floor before BOTH calls and, specifically, between validate and the
 live placement. A behavioral test is impractical here because _place_order
 needs a fully wired agent and mock mode no-ops time.sleep.
 """
+
 import inspect
+import pathlib
 import re
 import sys
-import pathlib
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
@@ -25,12 +26,12 @@ def test_rest_floor_constant_is_two_seconds():
 
 def test_place_order_spaces_validate_and_live_placement():
     src = inspect.getsource(hydra_agent.HydraAgent._place_order)
-    sleeps = [m.start() for m in
-              re.finditer(r"time\.sleep\(KRAKEN_REST_FLOOR_S\)", src)]
+    sleeps = [m.start() for m in re.finditer(r"time\.sleep\(KRAKEN_REST_FLOOR_S\)", src)]
     # One floor sleep before validate, one before the live placement.
     assert len(sleeps) >= 2, (
         "expected >=2 KRAKEN_REST_FLOOR_S sleeps in _place_order "
-        f"(before validate AND before placement), found {len(sleeps)}")
+        f"(before validate AND before placement), found {len(sleeps)}"
+    )
 
     validate_pos = src.find("validate=True")
     place_pos = src.find("userref=userref")  # live placement passes the userref
@@ -41,7 +42,8 @@ def test_place_order_spaces_validate_and_live_placement():
     # A REST-floor sleep must sit between the validate call and the placement.
     assert any(validate_pos < s < place_pos for s in sleeps), (
         "no KRAKEN_REST_FLOOR_S sleep between validate and live placement — "
-        "the two REST calls could fire inside the 2s floor")
+        "the two REST calls could fire inside the 2s floor"
+    )
 
 
 if __name__ == "__main__":

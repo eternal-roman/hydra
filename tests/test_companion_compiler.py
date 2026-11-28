@@ -1,17 +1,20 @@
 """Compiler tests \u2014 soul JSON -> system prompt."""
-import sys
+
 import pathlib
+import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from hydra_companions.compiler import load_all_souls, compile_soul
+from hydra_companions.compiler import compile_soul, load_all_souls
 from hydra_companions.config import COMPANION_IDS
 
 
 def test_all_three_souls_compile():
     souls = load_all_souls()
-    assert set(souls.keys()) == set(COMPANION_IDS), f"missing souls: {set(COMPANION_IDS) - set(souls.keys())}"
+    assert set(souls.keys()) == set(COMPANION_IDS), (
+        f"missing souls: {set(COMPANION_IDS) - set(souls.keys())}"
+    )
 
 
 def test_compiled_prompt_non_empty_and_bounded():
@@ -26,8 +29,9 @@ def test_compiled_prompt_non_empty_and_bounded():
     for cid, compiled in souls.items():
         assert compiled.system_prompt.strip(), f"{cid}: empty system prompt"
         ceiling = ceilings.get(cid, 22_000)
-        assert len(compiled.system_prompt) < ceiling, \
+        assert len(compiled.system_prompt) < ceiling, (
             f"{cid}: prompt too big ({len(compiled.system_prompt)} >= {ceiling})"
+        )
 
 
 def test_taboo_phrases_not_in_quoted_utterance_values():
@@ -35,6 +39,7 @@ def test_taboo_phrases_not_in_quoted_utterance_values():
     but must not appear inside the quoted utterance strings the companion
     would actually say."""
     import re
+
     souls = load_all_souls()
     for cid, compiled in souls.items():
         taboos = compiled.voice_taboos
@@ -47,18 +52,21 @@ def test_taboo_phrases_not_in_quoted_utterance_values():
             quoted_values = re.findall(r'"([^"]*)"', sample_block)
             for taboo in taboos:
                 for val in quoted_values:
-                    assert taboo.lower() not in val.lower(), \
+                    assert taboo.lower() not in val.lower(), (
                         f"{cid}: taboo '{taboo}' appears in sample utterance value: {val!r}"
+                    )
 
 
 def test_safety_invariants_present():
     souls = load_all_souls()
     for cid, compiled in souls.items():
         assert compiled.safety_caps, f"{cid}: missing safety_invariants"
-        assert compiled.safety_caps.get("always_require_stop") is True, \
+        assert compiled.safety_caps.get("always_require_stop") is True, (
             f"{cid}: must require stop-loss"
-        assert compiled.safety_caps.get("never_propose_market_order") is True, \
+        )
+        assert compiled.safety_caps.get("never_propose_market_order") is True, (
             f"{cid}: must never propose market orders"
+        )
 
 
 def test_broski_has_serious_mode_supported():
@@ -70,6 +78,7 @@ def test_broski_has_serious_mode_supported():
 
 def test_compile_is_deterministic():
     import json
+
     souls_dir = pathlib.Path("hydra_companions/souls")
     raw = json.loads((souls_dir / "apex.soul.json").read_text(encoding="utf-8"))
     a = compile_soul(raw)
@@ -82,6 +91,7 @@ def test_compile_is_deterministic():
 # v1.1 CBP-hybrid section tests
 # ───────────────────────────────────────────────────────────────
 
+
 def test_v11_hybrid_sections_present_all_souls():
     """All three souls must expose the hybrid section flags (functional
     consistency across the compiler even if content depth varies).
@@ -90,16 +100,21 @@ def test_v11_hybrid_sections_present_all_souls():
     for cid, compiled in souls.items():
         assert compiled.has_formative_incidents, f"{cid}: missing formative_incidents"
         assert compiled.has_intellectual_lineage, f"{cid}: missing intellectual_lineage"
-        assert compiled.has_fallibility_protocol, f"{cid}: missing fallibility.self_correction_protocol"
+        assert compiled.has_fallibility_protocol, (
+            f"{cid}: missing fallibility.self_correction_protocol"
+        )
 
 
 def test_v11_tool_access_allowlist_populated_all_souls():
     souls = load_all_souls()
     expected_new = {"get_order_journal", "get_chart_snapshot", "get_chart_summary"}
     for cid, compiled in souls.items():
-        assert len(compiled.tool_access) >= 9, f"{cid}: tool_access too small ({len(compiled.tool_access)})"
-        assert expected_new.issubset(compiled.tool_access), \
+        assert len(compiled.tool_access) >= 9, (
+            f"{cid}: tool_access too small ({len(compiled.tool_access)})"
+        )
+        assert expected_new.issubset(compiled.tool_access), (
             f"{cid}: missing v1.1 tools {expected_new - compiled.tool_access}"
+        )
 
 
 def test_v11_voice_modes_present_all_souls():
@@ -175,6 +190,7 @@ def test_v11_athena_broski_hybrid_content_present():
 
 def test_v11_condition_rendering_handles_always_and_leaves():
     from hydra_companions.compiler import _render_condition_plain
+
     assert _render_condition_plain("always") == "always"
     assert _render_condition_plain(None) == "always"
     leaf = {"field": "engine:regime.val", "op": "eq", "value": "RANGING"}

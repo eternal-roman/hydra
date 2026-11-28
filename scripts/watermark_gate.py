@@ -12,6 +12,7 @@ Exit 0 = no actionable deterministic findings
 Exit 1 = findings (block merge / fail CI)
 Exit 2 = usage / git error
 """
+
 from __future__ import annotations
 
 import argparse
@@ -160,7 +161,15 @@ def scan_text(text: str) -> list[dict]:
 def git_changed(base: str, include_untracked: bool) -> list[Path]:
     try:
         out = subprocess.check_output(
-            ["git", "-c", "core.quotepath=false", "diff", "--name-only", "--diff-filter=ACMRTUXB", base],
+            [
+                "git",
+                "-c",
+                "core.quotepath=false",
+                "diff",
+                "--name-only",
+                "--diff-filter=ACMRTUXB",
+                base,
+            ],
             text=True,
             stderr=subprocess.DEVNULL,
         )

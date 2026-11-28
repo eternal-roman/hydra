@@ -52,14 +52,19 @@ def parse_ws_trade(item: dict, pair: str) -> Trade:
 class KrakenWsClient:
     LIVENESS_TIMEOUT_S = 20.0  # Kraken heartbeats every ~1s; 20s silence = dead
 
-    def __init__(self, pair: str, on_trade: TradeCallback,
-                 monitor: TapeMonitor,
-                 rest: Optional[KrakenRest] = None,
-                 ws_url: str = "wss://ws.kraken.com/v2",
-                 reconnect_base_s: float = 1.0,
-                 reconnect_max_s: float = 60.0,
-                 clock: Callable[[], float] = None) -> None:
+    def __init__(
+        self,
+        pair: str,
+        on_trade: TradeCallback,
+        monitor: TapeMonitor,
+        rest: Optional[KrakenRest] = None,
+        ws_url: str = "wss://ws.kraken.com/v2",
+        reconnect_base_s: float = 1.0,
+        reconnect_max_s: float = 60.0,
+        clock: Callable[[], float] = None,
+    ) -> None:
         import time as _time
+
         self.pair = pair
         self.on_trade = on_trade
         self.monitor = monitor
@@ -84,10 +89,9 @@ class KrakenWsClient:
                 attempt = 0  # clean disconnect -> reset backoff
             except (WebSocketException, OSError, asyncio.TimeoutError) as e:
                 self.connected = False
-                backoff = min(self.reconnect_max_s, self.reconnect_base_s * (2 ** attempt))
+                backoff = min(self.reconnect_max_s, self.reconnect_base_s * (2**attempt))
                 attempt += 1
-                log.warning("WS dropped (%s); reconnect in %.1fs (attempt %d)",
-                            e, backoff, attempt)
+                log.warning("WS dropped (%s); reconnect in %.1fs (attempt %d)", e, backoff, attempt)
                 try:
                     await asyncio.wait_for(self._stop.wait(), timeout=backoff)
                 except asyncio.TimeoutError:
@@ -95,12 +99,15 @@ class KrakenWsClient:
 
     async def _session(self) -> None:
         gap_start = self.last_trade_ts  # None on the very first connect
-        async with websockets.connect(self.ws_url, ping_interval=20,
-                                      ping_timeout=20) as ws:
-            await ws.send(json.dumps({
-                "method": "subscribe",
-                "params": {"channel": "trade", "symbol": [self.pair]},
-            }))
+        async with websockets.connect(self.ws_url, ping_interval=20, ping_timeout=20) as ws:
+            await ws.send(
+                json.dumps(
+                    {
+                        "method": "subscribe",
+                        "params": {"channel": "trade", "symbol": [self.pair]},
+                    }
+                )
+            )
             self.connected = True
             log.info("WS connected, subscribed trade %s", self.pair)
             if gap_start is not None:
@@ -138,29 +145,33 @@ class KrakenWsClient:
         """Close a reconnect gap [last seen trade, now] via REST Trades."""
         gap_end = self._clock()
         if self.rest is None:
-            self.monitor.mark_gap(gap_start, gap_end, "no REST client for backfill",
-                                  backfilled=False)
+            self.monitor.mark_gap(
+                gap_start, gap_end, "no REST client for backfill", backfilled=False
+            )
             return
         try:
             loop = asyncio.get_running_loop()
             trades, complete = await loop.run_in_executor(
-                None, lambda: self.rest.trades_range(self.pair, gap_start, gap_end))
+                None, lambda: self.rest.trades_range(self.pair, gap_start, gap_end)
+            )
         except Exception as e:  # noqa: BLE001 - any backfill failure taints
-            self.monitor.mark_gap(gap_start, gap_end, f"backfill failed: {e}",
-                                  backfilled=False)
+            self.monitor.mark_gap(gap_start, gap_end, f"backfill failed: {e}", backfilled=False)
             return
         emitted = 0
         for t in normalize_trades(trades):
-            if self.last_trade_ts is not None and t.ts <= self.last_trade_ts \
-                    and t.trade_id and t.trade_id <= self.monitor.last_trade_id:
+            if (
+                self.last_trade_ts is not None
+                and t.ts <= self.last_trade_ts
+                and t.trade_id
+                and t.trade_id <= self.monitor.last_trade_id
+            ):
                 continue  # already seen before the drop
             self.monitor.observe(t)
             self.last_trade_ts = t.ts
             await self.on_trade(t, self._clock())
             emitted += 1
-        self.monitor.mark_gap(gap_start, gap_end,
-                              f"reconnect backfill emitted {emitted} trades",
-                              backfilled=complete)
+        self.monitor.mark_gap(
+            gap_start, gap_end, f"reconnect backfill emitted {emitted} trades", backfilled=complete
+        )
         if not complete:
-            log.error("gap backfill INCOMPLETE %s..%s — candles tainted",
-                      gap_start, gap_end)
+            log.error("gap backfill INCOMPLETE %s..%s — candles tainted", gap_start, gap_end)

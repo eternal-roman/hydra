@@ -6,17 +6,15 @@ A3: DEFENSIVE SELL at RSI~41 is executable when position open
 A4: R2 never force_holds spot SELL; may block BUY into capitulation
 A5: QFE fee-aware 1.0% floor; LLM crowded_short alone does not veto
 """
+
 from __future__ import annotations
 
 import pytest
 
 from hydra_engine import (
     HydraEngine,
-    Indicators,
-    Signal,
     SignalAction,
     SignalGenerator,
-    Strategy,
 )
 from hydra_quant_rules import (
     FUNDING_EXTREME_BPS,
@@ -47,16 +45,23 @@ def _seeded(balance: float = 100.0, asset: str = "SOL/USD") -> HydraEngine:
     # not the timeframe-aware friction hurdle (2.0% at the 60m default
     # would skip the boundary BUY this file asserts on).
     eng = HydraEngine(
-        initial_balance=balance, asset=asset, hold_through=False,
+        initial_balance=balance,
+        asset=asset,
+        hold_through=False,
         candle_interval=15,
     )
     for i in range(60):
         px = 100.0 + (i % 5) * 0.1
-        eng.ingest_candle({
-            "open": px, "high": px + 0.5, "low": px - 0.5,
-            "close": px, "volume": 100.0,
-            "timestamp": float(1_700_000_000 + i * 300),
-        })
+        eng.ingest_candle(
+            {
+                "open": px,
+                "high": px + 0.5,
+                "low": px - 0.5,
+                "close": px,
+                "volume": 100.0,
+                "timestamp": float(1_700_000_000 + i * 300),
+            }
+        )
     return eng
 
 
@@ -96,10 +101,16 @@ class TestHaltedAllowsSellBlocksBuy:
         assert eng.position.size == 0.1
         assert eng.balance == 0.0
         before = len(eng.prices)
-        eng.ingest_candle({
-            "open": 0, "high": 0, "low": 0, "close": 0, "volume": 1,
-            "timestamp": 1_800_000_000,
-        })
+        eng.ingest_candle(
+            {
+                "open": 0,
+                "high": 0,
+                "low": 0,
+                "close": 0,
+                "volume": 1,
+                "timestamp": 1_800_000_000,
+            }
+        )
         assert len(eng.prices) == before
 
     def test_halted_sell_without_position_is_noop(self):
@@ -151,11 +162,12 @@ class TestDefensiveSellCurve:
         eng.position.size = 0.5
         eng.position.avg_entry = 100.0
         t = eng.execute_signal(
-            "SELL", sig.confidence, sig.reason, "DEFENSIVE",
+            "SELL",
+            sig.confidence,
+            sig.reason,
+            "DEFENSIVE",
         )
-        assert t is not None, (
-            f"DEFENSIVE SELL at RSI 41 conf={sig.confidence} must execute"
-        )
+        assert t is not None, f"DEFENSIVE SELL at RSI 41 conf={sig.confidence} must execute"
 
 
 # ─── A4: R2 does not block spot SELL ──────────────────────────
@@ -165,9 +177,7 @@ class TestR2SpotLongExit:
     def test_r2_does_not_force_hold_sell_on_extreme_neg_funding(self):
         qi = dict(FRESH, funding_bps_8h=-(FUNDING_EXTREME_BPS + 10))
         r = apply_rules("SELL", {"positioning_bias": "crowded_short"}, qi)
-        assert r.force_hold is False, (
-            f"R2 must not trap spot long exits: {r.force_hold_reason}"
-        )
+        assert r.force_hold is False, f"R2 must not trap spot long exits: {r.force_hold_reason}"
         assert "R2" not in [f.rule_id for f in r.triggered if f.effect == "force_hold"]
 
     def test_r2_blocks_buy_into_capitulation(self):
@@ -278,11 +288,16 @@ class TestCircuitBreakerResetIsEffective:
 
     def _tick_once(self, eng: HydraEngine) -> None:
         px = eng.prices[-1]
-        eng.ingest_candle({
-            "open": px, "high": px + 0.5, "low": px - 0.5,
-            "close": px, "volume": 100.0,
-            "timestamp": float(eng.candles[-1].timestamp + 300),
-        })
+        eng.ingest_candle(
+            {
+                "open": px,
+                "high": px + 0.5,
+                "low": px - 0.5,
+                "close": px,
+                "volume": 100.0,
+                "timestamp": float(eng.candles[-1].timestamp + 300),
+            }
+        )
         eng.tick()
 
     def test_recovered_equity_does_not_rearm_after_reset(self):
@@ -290,13 +305,12 @@ class TestCircuitBreakerResetIsEffective:
         # Historical breach on the record, but the account is back at peak.
         eng.peak_equity = eng.balance
         eng.max_drawdown = 22.0
-        eng.halted = False       # operator just cleared it
+        eng.halted = False  # operator just cleared it
         eng.halt_reason = ""
 
         self._tick_once(eng)
         assert eng.halted is False, (
-            "a fully recovered engine must not re-arm off the historical "
-            "high-water mark"
+            "a fully recovered engine must not re-arm off the historical high-water mark"
         )
         assert eng.max_drawdown == 22.0, "drawdown record must be preserved"
 
@@ -309,9 +323,7 @@ class TestCircuitBreakerResetIsEffective:
         eng.halt_reason = ""
 
         self._tick_once(eng)
-        assert eng.halted is True, (
-            "an engine still underwater must re-arm on the next tick"
-        )
+        assert eng.halted is True, "an engine still underwater must re-arm on the next tick"
         assert "CIRCUIT BREAKER" in eng.halt_reason
 
 

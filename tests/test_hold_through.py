@@ -3,17 +3,18 @@
 TREND_UP-only BUY conf≥0.65, force-flatten TREND_DOWN, ride mid-TREND_UP
 except extreme overbought. Kill: HYDRA_HOLD_THROUGH=0.
 """
+
 from __future__ import annotations
 
 import os
 
 from hydra_engine import (
+    SIZING_COMPETITION,
     HydraEngine,
     Regime,
     Signal,
     SignalAction,
     Strategy,
-    SIZING_COMPETITION,
 )
 
 
@@ -47,9 +48,7 @@ def test_env_enables_explicit(monkeypatch):
 
 def test_constructor_overrides_env(monkeypatch):
     monkeypatch.setenv("HYDRA_HOLD_THROUGH", "0")
-    eng = HydraEngine(
-        initial_balance=100.0, asset="SOL/USD", hold_through=True
-    )
+    eng = HydraEngine(initial_balance=100.0, asset="SOL/USD", hold_through=True)
     assert eng.hold_through is True
 
 
@@ -182,16 +181,20 @@ def test_entry_floor_is_065():
 
 def _uptrend_engine(hold: bool = True) -> HydraEngine:
     """Engine with 60 rising candles so RegimeDetector reads TREND_UP."""
-    eng = HydraEngine(
-        initial_balance=10000.0, asset="SOL/USD", hold_through=hold
-    )
+    eng = HydraEngine(initial_balance=10000.0, asset="SOL/USD", hold_through=hold)
     px = 100.0
     for i in range(60):
         px *= 1.004
-        eng.ingest_candle({
-            "open": px * 0.999, "high": px * 1.002, "low": px * 0.997,
-            "close": px, "volume": 100.0, "timestamp": 1700000000 + i * 900,
-        })
+        eng.ingest_candle(
+            {
+                "open": px * 0.999,
+                "high": px * 1.002,
+                "low": px * 0.997,
+                "close": px,
+                "volume": 100.0,
+                "timestamp": 1700000000 + i * 900,
+            }
+        )
     return eng
 
 
@@ -212,8 +215,10 @@ def test_halted_flatten_not_suppressed_by_ride_trend():
     assert state["signal"]["action"] == "SELL"  # tick emits the flatten
 
     trade = eng.execute_signal(
-        action="SELL", confidence=1.0,
-        reason=state["signal"]["reason"], strategy="DEFENSIVE",
+        action="SELL",
+        confidence=1.0,
+        reason=state["signal"]["reason"],
+        strategy="DEFENSIVE",
     )
     assert trade is not None and trade.action == "SELL"
     assert eng.position.size == 0.0  # inventory freed, not trapped
@@ -225,7 +230,5 @@ def test_halted_buy_still_blocked_with_rails_skipped():
     eng = _uptrend_engine(True)
     eng.halted = True
     eng.halt_reason = "CIRCUIT BREAKER: drawdown 15.2% >= 15% limit"
-    trade = eng.execute_signal(
-        action="BUY", confidence=0.95, reason="x", strategy="MOMENTUM"
-    )
+    trade = eng.execute_signal(action="BUY", confidence=0.95, reason="x", strategy="MOMENTUM")
     assert trade is None

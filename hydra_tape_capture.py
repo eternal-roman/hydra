@@ -3,6 +3,7 @@ candles to hydra_history.sqlite (source='tape') via a dedicated writer
 thread + bounded queue. The agent's main loop must never stall on a SQLite
 fsync — on queue full, candles are dropped and counted (live trading
 priority over historical fidelity)."""
+
 from __future__ import annotations
 
 import datetime as _dt
@@ -63,8 +64,7 @@ class TapeCapture:
         if self._thr is not None:
             return
         self._stop.clear()
-        self._thr = threading.Thread(target=self._run, name="TapeCapture",
-                                     daemon=True)
+        self._thr = threading.Thread(target=self._run, name="TapeCapture", daemon=True)
         self._thr.start()
 
     def stop(self) -> None:

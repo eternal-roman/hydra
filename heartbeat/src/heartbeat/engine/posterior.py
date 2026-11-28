@@ -70,8 +70,7 @@ class RobustScaler:
     and the posterior see them on the first trade.
     """
 
-    def __init__(self, window: int = 500, clip_mads: float = 3.0,
-                 min_history: int = 1) -> None:
+    def __init__(self, window: int = 500, clip_mads: float = 3.0, min_history: int = 1) -> None:
         self.window = window
         self.clip_mads = clip_mads
         self.min_history = max(1, int(min_history))
@@ -92,9 +91,7 @@ class RobustScaler:
         vals = list(self.values)
         self._med = median(vals)
         self._mad = median(abs(v - self._med) for v in vals)
-        self._robust = (
-            len(vals) >= self.min_history and (self._mad or 0.0) > 0.0
-        )
+        self._robust = len(vals) >= self.min_history and (self._mad or 0.0) > 0.0
 
     def scale(self, x: float) -> float:
         """Finite score in [-1, 1]. The first print is the raw value."""
@@ -109,8 +106,12 @@ class RobustScaler:
         return max(-1.0, min(1.0, delta / denom))
 
     def to_dict(self) -> dict:
-        return {"window": self.window, "clip_mads": self.clip_mads,
-                "min_history": self.min_history, "values": list(self.values)}
+        return {
+            "window": self.window,
+            "clip_mads": self.clip_mads,
+            "min_history": self.min_history,
+            "values": list(self.values),
+        }
 
     @classmethod
     def from_dict(cls, d: dict) -> "RobustScaler":
@@ -134,9 +135,12 @@ class PosteriorEngine:
 
     H_WINDOW = 20  # closed candles used to estimate heartbeats-per-candle
 
-    def __init__(self, config: dict,
-                 features: Optional[list[Feature]] = None,
-                 lambda_modulator: Optional[Callable[[], float]] = None) -> None:
+    def __init__(
+        self,
+        config: dict,
+        features: Optional[list[Feature]] = None,
+        lambda_modulator: Optional[Callable[[], float]] = None,
+    ) -> None:
         self.config = config
         self.features = features if features is not None else enabled_features(config)
         if not self.features:
@@ -144,20 +148,21 @@ class PosteriorEngine:
         fcfg = config.get("features", {})
         default_w = float(fcfg.get("default_weight", 0.5))
         weights_cfg = fcfg.get("weights") or {}
-        self.weights = {f.name: float(weights_cfg.get(f.name, default_w))
-                        for f in self.features}
+        self.weights = {f.name: float(weights_cfg.get(f.name, default_w)) for f in self.features}
         scfg = config.get("scaling", {})
-        self.scalers = {f.name: RobustScaler(
-            int(scfg.get("window_candles", 500)),
-            float(scfg.get("clip_mads", 3.0)),
-            int(scfg.get("min_history", 30)),
-        ) for f in self.features}
+        self.scalers = {
+            f.name: RobustScaler(
+                int(scfg.get("window_candles", 500)),
+                float(scfg.get("clip_mads", 3.0)),
+                int(scfg.get("min_history", 30)),
+            )
+            for f in self.features
+        }
         n = int(config.get("decay", {}).get("memory_candles", 30))
         if n < 2:
             raise ValueError("decay.memory_candles must be >= 2")
         self.lambda_candle = 1.0 - 1.0 / n
-        self.default_h = float(config.get("heartbeat", {})
-                               .get("default_heartbeats_per_candle", 60))
+        self.default_h = float(config.get("heartbeat", {}).get("default_heartbeats_per_candle", 60))
         self.lambda_modulator = lambda_modulator
 
         self.L: float = 0.0
@@ -200,16 +205,19 @@ class PosteriorEngine:
         return {
             "L": self.L,
             "p_up": sigmoid(self.L),
-            "features": {name: {"raw": self._last_raw.get(name),
-                                "z": self._last_z.get(name),
-                                "S": self.S[name]}
-                         for name in self.weights},
+            "features": {
+                name: {
+                    "raw": self._last_raw.get(name),
+                    "z": self._last_z.get(name),
+                    "S": self.S[name],
+                }
+                for name in self.weights
+            },
         }
 
     # -- heartbeat -------------------------------------------------------------
 
-    def heartbeat(self, ctx: FeatureContext, ts: float,
-                  tainted: bool = False) -> HeartbeatOutput:
+    def heartbeat(self, ctx: FeatureContext, ts: float, tainted: bool = False) -> HeartbeatOutput:
         raw: dict[str, Optional[float]] = {}
         z: dict[str, Optional[float]] = {}
         for f in self.features:
@@ -217,14 +225,12 @@ class PosteriorEngine:
             raw[f.name] = r
             zz = self.scalers[f.name].scale(r) if r is not None else None
             z[f.name] = zz
-            self.S[f.name] = (self._lambda_hb * self.S[f.name]
-                              + (zz or 0.0) / self._h)
+            self.S[f.name] = self._lambda_hb * self.S[f.name] + (zz or 0.0) / self._h
         self.L = sum(self.weights[n] * self.S[n] for n in self.S)
         self._hb_in_candle += 1
         self._last_raw = raw
         self._last_z = z
-        return HeartbeatOutput(ts=ts, L=self.L, p_up=sigmoid(self.L),
-                               raw=raw, z=z, tainted=tainted)
+        return HeartbeatOutput(ts=ts, L=self.L, p_up=sigmoid(self.L), raw=raw, z=z, tainted=tainted)
 
     # -- warmup / persistence ----------------------------------------------------
 
@@ -238,15 +244,16 @@ class PosteriorEngine:
         for i in range(1, len(candles)):
             closed = candles[:i]
             cur = candles[i]
-            forming = FormingCandle(open_ts=cur.open_ts,
-                                    tf_s=int(cur.close_ts - cur.open_ts))
+            forming = FormingCandle(open_ts=cur.open_ts, tf_s=int(cur.close_ts - cur.open_ts))
             _replay_candle_into_forming(cur, forming)
             from ..features.tier0 import robust_atr
-            atr = robust_atr(closed,
-                             int(cfg.get("atr", {}).get("period", 14)),
-                             float(cfg.get("atr", {}).get("outlier_mult", 3.0)))
-            ctx = FeatureContext(forming=forming, closed=closed, atr=atr,
-                                 config=cfg)
+
+            atr = robust_atr(
+                closed,
+                int(cfg.get("atr", {}).get("period", 14)),
+                float(cfg.get("atr", {}).get("outlier_mult", 3.0)),
+            )
+            ctx = FeatureContext(forming=forming, closed=closed, atr=atr, config=cfg)
             for f in self.features:
                 r = f.fn(ctx)
                 if r is not None:

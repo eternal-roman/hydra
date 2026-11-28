@@ -1,4 +1,5 @@
 """Tests for the regime-gated BUY limit offset (hydra_agent)."""
+
 import os
 import sys
 import unittest
@@ -6,9 +7,9 @@ import unittest
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from hydra_agent import (
-    _buy_limit_offset_bps,
-    _apply_buy_limit_offset,
     _BUY_LIMIT_OFFSET_BPS,
+    _apply_buy_limit_offset,
+    _buy_limit_offset_bps,
 )
 
 
@@ -77,18 +78,14 @@ class BuyLimitOffsetBpsTests(unittest.TestCase):
     def test_env_flag_disables_offset(self):
         os.environ["HYDRA_BUY_OFFSET_DISABLED"] = "1"
         try:
-            self.assertEqual(
-                _buy_limit_offset_bps("SOL/USD", "TREND_DOWN"), 0
-            )
+            self.assertEqual(_buy_limit_offset_bps("SOL/USD", "TREND_DOWN"), 0)
         finally:
             os.environ.pop("HYDRA_BUY_OFFSET_DISABLED", None)
 
     def test_env_flag_zero_does_not_disable(self):
         os.environ["HYDRA_BUY_OFFSET_DISABLED"] = "0"
         try:
-            self.assertEqual(
-                _buy_limit_offset_bps("SOL/USD", "TREND_DOWN"), 20
-            )
+            self.assertEqual(_buy_limit_offset_bps("SOL/USD", "TREND_DOWN"), 20)
         finally:
             os.environ.pop("HYDRA_BUY_OFFSET_DISABLED", None)
 
@@ -151,7 +148,8 @@ class TableShapeTests(unittest.TestCase):
         for key in _BUY_LIMIT_OFFSET_BPS:
             _, _, regime = key
             self.assertNotIn(
-                regime, ("RANGING", "TREND_UP"),
+                regime,
+                ("RANGING", "TREND_UP"),
                 f"{key} adds offset to {regime} — violates caveat",
             )
 

@@ -1,13 +1,16 @@
 """Labeler unit tests on constructed candle series with known outcomes."""
 
-from heartbeat.eval.labeler import extract_events
 from helpers import base_config, mk_candle
+
+from heartbeat.eval.labeler import extract_events
 
 
 def _series(specs):
     """specs: list of (o, h, l, c); 1h candles, constant volume."""
-    return [mk_candle(open_ts=i * 3600, o=o, h=h, l=l, c=c, vol=10.0)
-            for i, (o, h, l, c) in enumerate(specs)]
+    return [
+        mk_candle(open_ts=i * 3600, o=o, h=h, l=l, c=c, vol=10.0)
+        for i, (o, h, l, c) in enumerate(specs)
+    ]
 
 
 def _downleg_prefix(start=200.0, cycles=10):
@@ -17,21 +20,21 @@ def _downleg_prefix(start=200.0, cycles=10):
     out = []
     px = start
     for c in range(cycles):
-        out.append((px, px + 0.3, px - 1.2, px - 1.0))          # down
-        out.append((px - 1.0, px - 0.7, px - 4.0, px - 2.0))    # deep dip
-        out.append((px - 2.0, px - 0.8, px - 2.3, px - 1.0))    # recovery
-        out.append((px - 1.0, px - 0.7, px - 2.2, px - 2.0))    # drift down
+        out.append((px, px + 0.3, px - 1.2, px - 1.0))  # down
+        out.append((px - 1.0, px - 0.7, px - 4.0, px - 2.0))  # deep dip
+        out.append((px - 2.0, px - 0.8, px - 2.3, px - 1.0))  # recovery
+        out.append((px - 1.0, px - 0.7, px - 2.2, px - 2.0))  # drift down
         px -= 2.0
     return out
 
 
 def test_reversal_labeled():
     cfg = base_config()
-    specs = _downleg_prefix(cycles=10)           # ends around price 160, ATR ~2.5
-    low = specs[-1][3] - 3.0                 # event low
+    specs = _downleg_prefix(cycles=10)  # ends around price 160, ATR ~2.5
+    low = specs[-1][3] - 3.0  # event low
     specs.append((specs[-1][3], specs[-1][3] + 0.2, low, low + 0.5))  # low candle
     px = low + 0.5
-    for k in range(12):                      # strong advance, no new low
+    for k in range(12):  # strong advance, no new low
         specs.append((px, px + 1.8, px - 0.2, px + 1.6))
         px += 1.6
     candles = _series(specs)
@@ -57,10 +60,10 @@ def test_fake_labeled():
     low = specs[-1][3] - 3.0
     specs.append((specs[-1][3], specs[-1][3] + 0.2, low, low + 0.5))
     px = low + 0.5
-    for k in range(3):                       # pop ~1.5 ATR
+    for k in range(3):  # pop ~1.5 ATR
         specs.append((px, px + 1.4, px - 0.1, px + 1.2))
         px += 1.2
-    for k in range(4):                       # rollover to a NEW LOW
+    for k in range(4):  # rollover to a NEW LOW
         specs.append((px, px + 0.2, px - 2.5, px - 2.2))
         px -= 2.2
     candles = _series(specs)
@@ -99,6 +102,7 @@ def test_chop_no_downleg_excluded():
 
 def test_misaligned_series_raises():
     import pytest
+
     cfg = base_config()
     candles = _series(_downleg_prefix(cycles=5))
     with pytest.raises(ValueError, match="misaligned"):

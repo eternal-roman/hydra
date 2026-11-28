@@ -4,6 +4,7 @@ Covers the typed-error guarantees added during the 2026-04-18 audit so a
 corrupt legacy file produces an actionable RuntimeError (with file path)
 instead of a raw json.JSONDecodeError.
 """
+
 import json
 import pathlib
 import sys
@@ -46,9 +47,20 @@ def test_existing_new_journal_skips_legacy_migration():
     with tempfile.TemporaryDirectory() as td:
         tdp = pathlib.Path(td)
         (tdp / "hydra_trades_live.json").write_text(
-            json.dumps([{"timestamp": 1.0, "side": "BUY", "pair": "SOL/USDC",
-                         "amount": 0.1, "price": 100.0, "balance": 100.0,
-                         "regime": "RANGING", "strategy": "GRID"}]),
+            json.dumps(
+                [
+                    {
+                        "timestamp": 1.0,
+                        "side": "BUY",
+                        "pair": "SOL/USDC",
+                        "amount": 0.1,
+                        "price": 100.0,
+                        "balance": 100.0,
+                        "regime": "RANGING",
+                        "strategy": "GRID",
+                    }
+                ]
+            ),
             encoding="utf-8",
         )
         (tdp / "hydra_order_journal.json").write_text("[]", encoding="utf-8")
@@ -58,4 +70,5 @@ def test_existing_new_journal_skips_legacy_migration():
 
 if __name__ == "__main__":
     import subprocess
+
     sys.exit(subprocess.call([sys.executable, "-m", "pytest", __file__, "-v"]))
