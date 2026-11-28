@@ -4,15 +4,16 @@ These tests exercise the rate-limit + silence-detection logic without
 spinning up a real companion LLM call. The scheduler's LLM path is
 mocked via monkeypatching the coordinator's companion.respond method.
 """
-import sys
+
 import pathlib
+import sys
 import time
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from hydra_companions.nudge_scheduler import (
-    NudgeScheduler, DEFAULT_MIN_INTERVAL_S, USER_ACTIVITY_SUPPRESSION_S,
+    NudgeScheduler,
 )
 
 
@@ -20,6 +21,7 @@ def test_nudges_are_opt_in(monkeypatch):
     """Nudges fire on 1h regime flips (no measured edge) and cost an LLM
     call each, so they stay off unless HYDRA_COMPANION_NUDGES=1."""
     from hydra_companions.config import nudges_enabled
+
     monkeypatch.delenv("HYDRA_COMPANION_DISABLED", raising=False)
     monkeypatch.delenv("HYDRA_COMPANION_NUDGES", raising=False)
     assert nudges_enabled() is False
@@ -57,7 +59,9 @@ class StubResult:
 
 class StubCompanion:
     def __init__(self):
-        class S: display_name = "Apex"
+        class S:
+            display_name = "Apex"
+
         self.soul = S()
         self.respond_calls = 0
 
@@ -95,7 +99,7 @@ def test_fires_on_regime_flip():
     sched._tick()  # records TREND_UP, no flip
     sched.agent.broadcaster.latest_state = {"pairs": {"SOL/USDC": {"regime": "VOLATILE"}}}
     sched._state.last_user_msg_ts = 0  # silent user
-    sched._state.last_nudge_ts = 0     # no prior nudge
+    sched._state.last_nudge_ts = 0  # no prior nudge
     sched._tick()
     types = [t for t, _ in bc.msgs]
     assert "companion.message.complete" in types

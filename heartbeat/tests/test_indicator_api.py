@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import pytest
+from helpers import mk_trade
 
 from heartbeat import (
     IndicatorResult,
@@ -11,11 +12,9 @@ from heartbeat import (
     Side,
     Trade,
     dataset_requirements,
-    load_trades,
     run_dataset,
 )
 from heartbeat.indicator import HeartbeatSession
-from helpers import mk_trade
 
 
 def _synth_trades(n: int = 80, start_ts: float = 1_700_000_000.0) -> list[Trade]:
@@ -25,8 +24,9 @@ def _synth_trades(n: int = 80, start_ts: float = 1_700_000_000.0) -> list[Trade]
         # ~90s spacing → ~2 candles on 1h tf with flush
         ts = start_ts + i * 90.0
         side = "buy" if i % 3 else "sell"
-        trades.append(mk_trade(ts, 100.0 + (i % 5) * 0.1, qty=1.0 + (i % 3) * 0.1,
-                               side=side, tid=i + 1))
+        trades.append(
+            mk_trade(ts, 100.0 + (i % 5) * 0.1, qty=1.0 + (i % 3) * 0.1, side=side, tid=i + 1)
+        )
     return trades
 
 
@@ -80,9 +80,7 @@ def test_empty_weights_dict_not_calibrated():
     r_empty = run_dataset(trades, symbol="X", tf="1h", weights={})
     assert r_empty.status == "degraded"
     assert any("uncalibrated" in w for w in r_empty.warnings)
-    r_miss = run_dataset(
-        trades, symbol="X", tf="1h", weights={"not_a_feature": 1.0}
-    )
+    r_miss = run_dataset(trades, symbol="X", tf="1h", weights={"not_a_feature": 1.0})
     assert r_miss.status == "degraded"
 
 
@@ -109,8 +107,7 @@ def test_run_dataset_from_csv(tmp_path):
         side = "buy" if i % 2 == 0 else "sell"
         lines.append(f"{base + i * 120.0},{100.0 + i * 0.01},1.0,{side}")
     p.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    result = run_dataset(p, symbol="TEST/USD", tf="1h",
-                         weights={"clv": 0.5})
+    result = run_dataset(p, symbol="TEST/USD", tf="1h", weights={"clv": 0.5})
     assert result.n_trades == 50
     assert result.status == "ok"
     assert 0.0 <= result.p_up <= 1.0
@@ -118,12 +115,15 @@ def test_run_dataset_from_csv(tmp_path):
 
 def test_run_dataset_dict_rows():
     rows = [
-        {"ts": 1_700_000_000.0 + i * 100.0, "price": 50.0 + i * 0.01,
-         "qty": 1.0, "side": "b" if i % 2 else "s"}
+        {
+            "ts": 1_700_000_000.0 + i * 100.0,
+            "price": 50.0 + i * 0.01,
+            "qty": 1.0,
+            "side": "b" if i % 2 else "s",
+        }
         for i in range(40)
     ]
-    result = run_dataset(rows, symbol="ROW/USD", tf="1h",
-                         weights={"ofi": 0.4})
+    result = run_dataset(rows, symbol="ROW/USD", tf="1h", weights={"ofi": 0.4})
     assert result.n_trades == 40
     assert result.status == "ok"
 
@@ -145,8 +145,7 @@ def test_public_exports():
 
 
 def test_heartbeat_session_streaming():
-    session = HeartbeatSession(symbol="STREAM/USD", tf="1h",
-                               weights={"clv": 0.7})
+    session = HeartbeatSession(symbol="STREAM/USD", tf="1h", weights={"clv": 0.7})
     out = None
     for t in _synth_trades(60):
         out = session.feed_trade(t)

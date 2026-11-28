@@ -2563,7 +2563,7 @@ export function HydraDashboard({ jwtToken, onLogout, keysStatus = "", role = "" 
                                   Research HB
                                   {hb.flow_gate_fail && (
                                     <span style={{ color: COLORS.warn, marginLeft: 8 }}
-                                          title="Research verdict: flow classifier FAIL on this asset (HONEST_FINDINGS) — display only, not a runtime crash">
+                                          title="Research verdict: the order-flow classifier failed on this asset. Display only, not a runtime crash">
                                       flow-fail
                                     </span>
                                   )}

@@ -1,19 +1,16 @@
 """Unit tests for hydra_rm_features — pure-function portfolio-health signals."""
+
 import math
-import time
 from collections import deque
 
-import pytest
-
 from hydra_rm_features import (
-    realized_vol_pct,
-    drawdown_velocity_pct_per_hr,
-    fill_rate_24h,
     avg_slippage_bps_24h,
     cross_pair_corr,
+    drawdown_velocity_pct_per_hr,
+    fill_rate_24h,
     minutes_since_last_trade,
+    realized_vol_pct,
 )
-
 
 # ─── realized_vol_pct ────────────────────────────────────────
 
@@ -23,10 +20,7 @@ def _candles(closes, candle_minutes=15):
     for realized_vol_pct which reads only 'close'. 'ts' present so the
     fixture is drop-in-compatible with the engine's richer candle dicts."""
     t0 = 1_700_000_000
-    return [
-        {"ts": t0 + i * candle_minutes * 60, "close": c}
-        for i, c in enumerate(closes)
-    ]
+    return [{"ts": t0 + i * candle_minutes * 60, "close": c} for i, c in enumerate(closes)]
 
 
 def test_realized_vol_returns_none_when_insufficient_candles():
@@ -80,10 +74,12 @@ def _balance_history(samples, t_end=None):
     (minutes_before_now, balance) tuples; easiest way to write the
     fixture by hand."""
     t_end = t_end or 1_700_000_000.0
-    return deque(sorted(
-        [(t_end - m * 60, b) for m, b in samples],
-        key=lambda p: p[0],
-    ))
+    return deque(
+        sorted(
+            [(t_end - m * 60, b) for m, b in samples],
+            key=lambda p: p[0],
+        )
+    )
 
 
 def test_ddv_returns_none_when_history_too_short():
@@ -123,12 +119,22 @@ def test_ddv_uses_peak_inside_window_not_all_history():
 # ─── journal features (fill_rate, slippage) ──────────────────
 
 
-def _entry(state, hours_ago, pair="SOL/USDC", side="BUY",
-           amount=1.0, limit=100.0, fill=None, reason=None, t_end=None):
+def _entry(
+    state,
+    hours_ago,
+    pair="SOL/USDC",
+    side="BUY",
+    amount=1.0,
+    limit=100.0,
+    fill=None,
+    reason=None,
+    t_end=None,
+):
     """Build one order-journal entry for fill_rate / slippage tests."""
     t_end = t_end or 1_700_000_000.0
     placed_at_ts = t_end - hours_ago * 3600
     import datetime as _dt
+
     placed_at = _dt.datetime.fromtimestamp(placed_at_ts, tz=_dt.timezone.utc).isoformat()
     final_at = placed_at  # tests treat placed_at == final_at; fine for rate/slip
     return {

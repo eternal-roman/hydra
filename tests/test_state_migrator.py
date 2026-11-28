@@ -17,8 +17,8 @@ Coverage:
   - Missing fields don't crash (fail-soft)
   - Unknown pair quote (e.g. "SOL/EUR") passes through unchanged
 """
+
 import json
-from pathlib import Path
 
 import pytest
 
@@ -28,8 +28,8 @@ from hydra_state_migrator import (
     snapshot_already_migrated_to,
 )
 
-
 # ─── Atomic helper ───
+
 
 def test_migrate_pair_key_flips_quote():
     assert migrate_pair_key("SOL/USDC", "USDC", "USD") == "SOL/USD"
@@ -61,6 +61,7 @@ def test_migrate_pair_key_reverse_direction():
 
 # ─── Snapshot-level migration ───
 
+
 def _legacy_usdc_snapshot():
     """Realistic shape (subset of hydra_session_snapshot.json)."""
     return {
@@ -72,17 +73,17 @@ def _legacy_usdc_snapshot():
         "competition_start_balance": 100.0,
         "engines": {
             "SOL/USDC": {"closes": [150.0, 151.0]},
-            "SOL/BTC":  {"closes": [0.0015, 0.00151]},
+            "SOL/BTC": {"closes": [0.0015, 0.00151]},
             "BTC/USDC": {"closes": [95000.0, 95100.0]},
         },
         "coordinator_regime_history": {
             "SOL/USDC": ["TREND_UP", "TREND_UP"],
-            "SOL/BTC":  ["RANGING"],
+            "SOL/BTC": ["RANGING"],
             "BTC/USDC": ["TREND_UP"],
         },
         "order_journal": [
             {"pair": "SOL/USDC", "side": "BUY"},
-            {"pair": "SOL/BTC",  "side": "SELL"},
+            {"pair": "SOL/BTC", "side": "SELL"},
             {"pair": "BTC/USDC", "side": "BUY"},
         ],
         "derivatives_history": {
@@ -169,8 +170,8 @@ def test_migrate_snapshot_collision_does_not_partial_mutate():
         "pairs": ["SOL/USDC", "SOL/USD"],
         "engines": {"SOL/USDC": {"closes": [1]}, "SOL/USD": {"closes": [2]}},
     }
-    pairs_before = list(snap["pairs"])
-    engines_before = dict(snap["engines"])
+    _pairs_before = list(snap["pairs"])
+    _engines_before = dict(snap["engines"])
     with pytest.raises(ValueError):
         migrate_snapshot(snap, source_quote="USDC", target_quote="USD")
     # `pairs` is migrated before `engines` in the migrator. The fact
@@ -222,6 +223,7 @@ def test_migrate_snapshot_reverse_direction():
 
 # ─── File-level integration ───
 
+
 def test_migrate_snapshot_file_round_trip(tmp_path):
     """End-to-end: write USDC snapshot to disk, run file migrator,
     re-read, verify pairs flipped and marker set."""
@@ -245,6 +247,7 @@ def test_migrate_snapshot_file_round_trip(tmp_path):
 def test_migrate_snapshot_file_missing_path(tmp_path):
     """Missing file is benign — fresh agents have no snapshot."""
     from hydra_state_migrator import migrate_snapshot_file
+
     p = tmp_path / "nope.json"
     assert migrate_snapshot_file(p, source_quote="USDC", target_quote="USD") is False
 
@@ -252,6 +255,7 @@ def test_migrate_snapshot_file_missing_path(tmp_path):
 def test_migrate_snapshot_file_invalid_json(tmp_path):
     """Corrupt JSON — leave on disk untouched, return False."""
     from hydra_state_migrator import migrate_snapshot_file
+
     p = tmp_path / "snap.json"
     p.write_text("not json {{{")
     assert migrate_snapshot_file(p, source_quote="USDC", target_quote="USD") is False
@@ -261,15 +265,18 @@ def test_migrate_snapshot_file_invalid_json(tmp_path):
 
 # ─── HydraAgent._detect_snapshot_stable_quote edge cases (audit P7-4) ───
 
+
 def test_detect_stable_quote_bridge_only_returns_none():
     """Snapshot with only the bridge pair (no stable_sol/btc) — None."""
     from hydra_agent import HydraAgent
+
     snap = {"pairs": ["SOL/BTC"]}
     assert HydraAgent._detect_snapshot_stable_quote(snap) is None
 
 
 def test_detect_stable_quote_empty_pairs_returns_none():
     from hydra_agent import HydraAgent
+
     assert HydraAgent._detect_snapshot_stable_quote({"pairs": []}) is None
     assert HydraAgent._detect_snapshot_stable_quote({}) is None
 
@@ -277,6 +284,7 @@ def test_detect_stable_quote_empty_pairs_returns_none():
 def test_detect_stable_quote_malformed_entries_skip():
     """Non-string / sliceless entries skipped; first valid stable wins."""
     from hydra_agent import HydraAgent
+
     snap = {"pairs": [None, 42, {"x": 1}, "no-slash", "SOL/USD", "BTC/USDC"]}
     # Returns the FIRST stable quote encountered (USD), not USDC.
     assert HydraAgent._detect_snapshot_stable_quote(snap) == "USD"
@@ -285,6 +293,7 @@ def test_detect_stable_quote_malformed_entries_skip():
 def test_detect_stable_quote_non_list_pairs_returns_none():
     """`pairs` field present but not a list — None."""
     from hydra_agent import HydraAgent
+
     assert HydraAgent._detect_snapshot_stable_quote({"pairs": "SOL/USD"}) is None
     assert HydraAgent._detect_snapshot_stable_quote({"pairs": {"x": 1}}) is None
 
@@ -293,6 +302,7 @@ def test_detect_stable_quote_first_match_wins():
     """If snapshot mixes USD and USDC pairs (shouldn't happen in practice),
     the first stable-quoted entry wins. Used to decide migration source."""
     from hydra_agent import HydraAgent
+
     snap1 = {"pairs": ["BTC/USDC", "SOL/BTC", "SOL/USD"]}
     assert HydraAgent._detect_snapshot_stable_quote(snap1) == "USDC"
     snap2 = {"pairs": ["SOL/USD", "BTC/USDC"]}
@@ -301,6 +311,7 @@ def test_detect_stable_quote_first_match_wins():
 
 def test_detect_stable_quote_case_insensitive():
     from hydra_agent import HydraAgent
+
     snap = {"pairs": ["sol/usdc"]}
     assert HydraAgent._detect_snapshot_stable_quote(snap) == "USDC"
 
@@ -308,5 +319,6 @@ def test_detect_stable_quote_case_insensitive():
 def test_detect_stable_quote_skips_non_stable_quote():
     """SOL/EUR and SOL/BTC don't count as stable; returns None."""
     from hydra_agent import HydraAgent
+
     snap = {"pairs": ["SOL/EUR", "SOL/BTC"]}
     assert HydraAgent._detect_snapshot_stable_quote(snap) is None

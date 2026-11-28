@@ -3,9 +3,10 @@ at every heartbeat, exactly the posterior a from-scratch replay of the
 prefix tape yields. If any feature peeked at the completed candle or any
 state depended on future trades, these would diverge."""
 
+from helpers import base_config
+
 from heartbeat.engine.pipeline import HeartbeatPipeline
 from heartbeat.synth import SynthSpec, generate_tape
-from helpers import base_config
 
 
 def _collect(cfg, trades):
@@ -37,7 +38,7 @@ def test_incremental_equals_prefix_replay():
     # scratch and compare the FINAL heartbeat state bit-for-bit.
     n = len(full)
     for cut_hb in [10, n // 4, n // 2, (3 * n) // 4, n - 1]:
-        prefix_trades = trades[:hb_trade_idx[cut_hb] + 1]
+        prefix_trades = trades[: hb_trade_idx[cut_hb] + 1]
         replay = _collect(cfg, prefix_trades)
         a, b = full[cut_hb], replay[-1]
         assert a.ts == b.ts
@@ -54,4 +55,4 @@ def test_appending_future_trades_never_changes_past():
     half = len(trades) // 2
     first = _collect(cfg, trades[:half])
     full = _collect(cfg, trades)
-    assert [o.L for o in full[:len(first)]] == [o.L for o in first]
+    assert [o.L for o in full[: len(first)]] == [o.L for o in first]

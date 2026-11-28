@@ -5,18 +5,18 @@ runs during online/post_only, degrades gracefully on API errors, and
 logs status transitions only once per change.
 """
 
-import sys
-import os
 import io
+import os
+import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from hydra_agent import HydraAgent
 from hydra_kraken_cli import KrakenCLI
 
-
 # ═══════════════════════════════════════════════════════════════
 # Helpers
 # ═══════════════════════════════════════════════════════════════
+
 
 def _make_agent(paper=False):
     """Minimal HydraAgent with just enough state for status gate logic."""
@@ -79,8 +79,8 @@ def _check_status_gate(agent):
 # TESTS
 # ═══════════════════════════════════════════════════════════════
 
-class TestStatusGate:
 
+class TestStatusGate:
     def test_tick_runs_when_online(self):
         agent = _make_agent(paper=False)
         orig, rec = _stub_system_status({"status": "online", "timestamp": "..."})
@@ -252,6 +252,7 @@ class TestStatusGate:
 # RUNNER
 # ═══════════════════════════════════════════════════════════════
 
+
 def run_tests():
     """Simple test runner — no pytest dependency needed."""
     passed = 0
@@ -278,9 +279,9 @@ def run_tests():
                 errors.append((test_name, str(e)))
                 print(f"  FAIL  {test_name} (error): {e}")
 
-    print(f"\n  {'='*60}")
-    print(f"  Status Gate Tests: {passed}/{passed+failed} passed, {failed} failed")
-    print(f"  {'='*60}")
+    print(f"\n  {'=' * 60}")
+    print(f"  Status Gate Tests: {passed}/{passed + failed} passed, {failed} failed")
+    print(f"  {'=' * 60}")
 
     if errors:
         print("\n  Failures:")

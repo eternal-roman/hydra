@@ -3,9 +3,10 @@
 Exercises the LiveExecutor in isolation using a stub KrakenCLI. Does
 NOT hit the real Kraken API.
 """
+
 import os
-import sys
 import pathlib
+import sys
 
 import pytest
 
@@ -14,7 +15,10 @@ sys.path.insert(0, str(ROOT))
 
 from hydra_companions.config import live_execution_enabled
 from hydra_companions.executor import (
-    TradeProposal, LadderProposal, LadderRung, ProposalValidator,
+    LadderProposal,
+    LadderRung,
+    ProposalValidator,
+    TradeProposal,
 )
 from hydra_companions.live_executor import LiveExecutor, _proposal_userref
 from hydra_companions.router import Router
@@ -66,6 +70,7 @@ class StubCoord:
     class _R:
         def safety_cap(self, cid, key, default=None):
             return {"max_trades_per_day": 6}.get(key, default)
+
     router = _R()
     _daily_trades = {}
     ladder_watcher = None
@@ -73,9 +78,15 @@ class StubCoord:
 
 def _p():
     return TradeProposal(
-        proposal_id="prop-abc", companion_id="apex", user_id="local",
-        pair="SOL/USDC", side="buy", size=0.1, limit_price=141.0,
-        stop_loss=139.0, rationale="",
+        proposal_id="prop-abc",
+        companion_id="apex",
+        user_id="local",
+        pair="SOL/USDC",
+        side="buy",
+        size=0.1,
+        limit_price=141.0,
+        stop_loss=139.0,
+        rationale="",
     )
 
 
@@ -116,10 +127,16 @@ def test_ladder_places_each_rung_with_distinct_userref():
     agent = StubAgent()
     ex = LiveExecutor(agent=agent, coordinator=StubCoord())
     p = LadderProposal(
-        proposal_id="ladr-xyz", companion_id="apex", user_id="local",
-        pair="SOL/USDC", side="buy", total_size=0.3,
+        proposal_id="ladr-xyz",
+        companion_id="apex",
+        user_id="local",
+        pair="SOL/USDC",
+        side="buy",
+        total_size=0.3,
         rungs=(LadderRung(0.5, 141.0), LadderRung(0.5, 139.5)),
-        stop_loss=138.0, invalidation_price=138.5, rationale="",
+        stop_loss=138.0,
+        invalidation_price=138.5,
+        rationale="",
     )
     r = ex.execute_ladder(p)
     assert r["ok"]
@@ -130,10 +147,16 @@ def test_ladder_places_each_rung_with_distinct_userref():
 
 def _ladder():
     return LadderProposal(
-        proposal_id="ladr-xyz", companion_id="apex", user_id="local",
-        pair="SOL/USDC", side="buy", total_size=0.3,
+        proposal_id="ladr-xyz",
+        companion_id="apex",
+        user_id="local",
+        pair="SOL/USDC",
+        side="buy",
+        total_size=0.3,
         rungs=(LadderRung(0.5, 141.0), LadderRung(0.5, 139.5)),
-        stop_loss=138.0, invalidation_price=138.5, rationale="",
+        stop_loss=138.0,
+        invalidation_price=138.5,
+        rationale="",
     )
 
 
@@ -195,6 +218,7 @@ class StubCLIFailSecondRung(StubCLI):
     """Rung 0 places fine; rung 1 is rejected. cancel_order mirrors the real
     KrakenCLI signature (positional *txids only) so a keyword-arg regression
     fails here the way it would in production."""
+
     def __init__(self):
         super().__init__()
         self.cancels = []
@@ -230,9 +254,15 @@ def test_ladder_mid_failure_cancels_placed_rungs():
 
 def _sell(size=0.1):
     return TradeProposal(
-        proposal_id="prop-sell", companion_id="apex", user_id="local",
-        pair="SOL/USDC", side="sell", size=size, limit_price=141.0,
-        stop_loss=148.0, rationale="",
+        proposal_id="prop-sell",
+        companion_id="apex",
+        user_id="local",
+        pair="SOL/USDC",
+        side="sell",
+        size=size,
+        limit_price=141.0,
+        stop_loss=148.0,
+        rationale="",
     )
 
 
@@ -262,11 +292,13 @@ def test_live_flag_defaults_off_and_places_nothing():
         assert agent.kraken_cli.buys == []
         assert agent.kraken_cli.sells == []
     finally:
+
         def _restore(key, val):
             if val is None:
                 os.environ.pop(key, None)
             else:
                 os.environ[key] = val
+
         _restore("HYDRA_COMPANION_LIVE_EXECUTION", prev)
         _restore("HYDRA_COMPANION_DISABLED", prev_dis)
         _restore("HYDRA_COMPANION_PROPOSALS_ENABLED", prev_prop)

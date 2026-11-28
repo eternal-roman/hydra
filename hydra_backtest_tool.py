@@ -34,17 +34,16 @@ Design invariants
 - All dispatcher public methods are thread-safe (QuotaTracker uses an
   internal lock; ExperimentStore uses RLock).
 """
+
 from __future__ import annotations
 
 import threading
-import time
 import traceback
-from dataclasses import asdict, dataclass, field, is_dataclass
+from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-from hydra_backtest import _iso_utc_now
 from hydra_experiments import (
     DEFAULT_STORE_ROOT,
     Experiment,
@@ -57,7 +56,6 @@ from hydra_experiments import (
     sweep_experiment,
 )
 
-
 # ═══════════════════════════════════════════════════════════════
 # Tool schemas (Anthropic tool-use format)
 # ═══════════════════════════════════════════════════════════════
@@ -66,8 +64,14 @@ from hydra_experiments import (
 # explicitly in the schema so the LLM gets compile-time help (cannot emit
 # a bogus preset name).
 _PRESET_NAMES = [
-    "default", "ideal", "divergent", "aggressive", "defensive",
-    "regime_trending", "regime_ranging", "regime_volatile",
+    "default",
+    "ideal",
+    "divergent",
+    "aggressive",
+    "defensive",
+    "regime_trending",
+    "regime_ranging",
+    "regime_volatile",
 ]
 
 BACKTEST_TOOLS: List[Dict[str, Any]] = [
@@ -146,8 +150,10 @@ BACKTEST_TOOLS: List[Dict[str, Any]] = [
             "type": "object",
             "properties": {
                 "limit": {"type": "integer", "minimum": 1, "maximum": 200},
-                "status": {"type": "string",
-                           "enum": ["pending", "running", "complete", "failed", "cancelled"]},
+                "status": {
+                    "type": "string",
+                    "enum": ["pending", "running", "complete", "failed", "cancelled"],
+                },
                 "tag": {"type": "string"},
                 "triggered_by": {"type": "string"},
             },
@@ -192,8 +198,13 @@ BACKTEST_TOOLS: List[Dict[str, Any]] = [
             "properties": {
                 "metric": {
                     "type": "string",
-                    "enum": ["sharpe", "total_return_pct", "profit_factor",
-                             "sortino", "annualized_return_pct"],
+                    "enum": [
+                        "sharpe",
+                        "total_return_pct",
+                        "profit_factor",
+                        "sortino",
+                        "annualized_return_pct",
+                    ],
                 },
                 "min_trades": {"type": "integer", "minimum": 0, "maximum": 10000},
                 "tag": {"type": "string"},
@@ -258,11 +269,12 @@ _QUOTA_COSTLY = {"run_backtest": 1, "sweep_param": None}  # None = len(values)
 # Quota tracker
 # ═══════════════════════════════════════════════════════════════
 
+
 @dataclass
 class QuotaUsage:
     daily_count: int = 0
     concurrent: int = 0
-    day_key: str = ""   # YYYYMMDD UTC
+    day_key: str = ""  # YYYYMMDD UTC
 
 
 class QuotaTracker:
@@ -312,14 +324,19 @@ class QuotaTracker:
             self._roll_if_new_day(self._global, day)
 
             if c.concurrent >= self.per_caller_concurrent:
-                return False, (f"concurrent cap ({self.per_caller_concurrent}) "
-                               f"reached for {caller}")
+                return False, (
+                    f"concurrent cap ({self.per_caller_concurrent}) reached for {caller}"
+                )
             if c.daily_count + cost > self.per_caller_daily:
-                return False, (f"daily cap ({self.per_caller_daily}) would be "
-                               f"exceeded for {caller} (need {cost}, used {c.daily_count})")
+                return False, (
+                    f"daily cap ({self.per_caller_daily}) would be "
+                    f"exceeded for {caller} (need {cost}, used {c.daily_count})"
+                )
             if self._global.daily_count + cost > self.global_daily:
-                return False, (f"global daily cap ({self.global_daily}) would be "
-                               f"exceeded (need {cost}, used {self._global.daily_count})")
+                return False, (
+                    f"global daily cap ({self.global_daily}) would be "
+                    f"exceeded (need {cost}, used {self._global.daily_count})"
+                )
             return True, ""
 
     def acquire(self, caller: str, cost: int = 1) -> Tuple[bool, str]:
@@ -331,14 +348,15 @@ class QuotaTracker:
             self._roll_if_new_day(self._global, day)
 
             if c.concurrent >= self.per_caller_concurrent:
-                return False, (f"concurrent cap ({self.per_caller_concurrent}) "
-                               f"reached for {caller}")
+                return False, (
+                    f"concurrent cap ({self.per_caller_concurrent}) reached for {caller}"
+                )
             if c.daily_count + cost > self.per_caller_daily:
-                return False, (f"daily cap ({self.per_caller_daily}) would be "
-                               f"exceeded for {caller}")
+                return False, (
+                    f"daily cap ({self.per_caller_daily}) would be exceeded for {caller}"
+                )
             if self._global.daily_count + cost > self.global_daily:
-                return False, (f"global daily cap ({self.global_daily}) would be "
-                               f"exceeded")
+                return False, (f"global daily cap ({self.global_daily}) would be exceeded")
 
             c.concurrent += 1
             c.daily_count += cost
@@ -374,6 +392,7 @@ class QuotaTracker:
 # ═══════════════════════════════════════════════════════════════
 # Dispatcher
 # ═══════════════════════════════════════════════════════════════
+
 
 # Standard error payload — kept flat so the LLM can read it directly.
 def _error(msg: str, **extra: Any) -> Dict[str, Any]:
@@ -414,6 +433,7 @@ def _summarize_experiment(exp: Experiment) -> Dict[str, Any]:
 
 def _finite_or(v: float, fallback: float) -> float:
     import math
+
     return round(v, 4) if (v is not None and math.isfinite(v)) else fallback
 
 
@@ -443,8 +463,12 @@ class BacktestToolDispatcher:
     """
 
     READ_ONLY_TOOLS = {
-        "list_presets", "list_experiments", "get_experiment",
-        "compare_experiments", "find_best", "get_equity_curve",
+        "list_presets",
+        "list_experiments",
+        "get_experiment",
+        "compare_experiments",
+        "find_best",
+        "get_equity_curve",
     }
 
     def __init__(
@@ -475,35 +499,30 @@ class BacktestToolDispatcher:
         """
         handler = self._handlers().get(tool_name)
         if handler is None:
-            self._audit(caller, tool_name, tool_input, allowed=False,
-                        reason="unknown tool")
-            return _error(f"unknown tool: {tool_name!r}",
-                          known_tools=sorted(self._handlers().keys()))
+            self._audit(caller, tool_name, tool_input, allowed=False, reason="unknown tool")
+            return _error(
+                f"unknown tool: {tool_name!r}", known_tools=sorted(self._handlers().keys())
+            )
 
         # Quota gate (read-only tools skip it entirely).
         if tool_name in self.READ_ONLY_TOOLS:
-            self._audit(caller, tool_name, tool_input, allowed=True,
-                        reason="read-only")
+            self._audit(caller, tool_name, tool_input, allowed=True, reason="read-only")
             try:
                 return handler(tool_input, caller)
             except Exception as e:
-                return _error(f"{type(e).__name__}: {e}",
-                              traceback=traceback.format_exc())
+                return _error(f"{type(e).__name__}: {e}", traceback=traceback.format_exc())
 
         cost = self._cost(tool_name, tool_input)
         ok, reason = self.quota.acquire(caller, cost=cost)
         if not ok:
-            self._audit(caller, tool_name, tool_input, allowed=False,
-                        reason=reason)
+            self._audit(caller, tool_name, tool_input, allowed=False, reason=reason)
             return _error(f"quota denied: {reason}")
 
-        self._audit(caller, tool_name, tool_input, allowed=True,
-                    reason=f"acquired cost={cost}")
+        self._audit(caller, tool_name, tool_input, allowed=True, reason=f"acquired cost={cost}")
         try:
             return handler(tool_input, caller)
         except Exception as e:
-            return _error(f"{type(e).__name__}: {e}",
-                          traceback=traceback.format_exc())
+            return _error(f"{type(e).__name__}: {e}", traceback=traceback.format_exc())
         finally:
             self.quota.release(caller)
 
@@ -511,14 +530,14 @@ class BacktestToolDispatcher:
 
     def _handlers(self) -> Dict[str, Callable[[Dict[str, Any], str], Dict[str, Any]]]:
         return {
-            "run_backtest":        self._tool_run_backtest,
-            "list_presets":        self._tool_list_presets,
-            "list_experiments":    self._tool_list_experiments,
-            "get_experiment":      self._tool_get_experiment,
+            "run_backtest": self._tool_run_backtest,
+            "list_presets": self._tool_list_presets,
+            "list_experiments": self._tool_list_experiments,
+            "get_experiment": self._tool_get_experiment,
             "compare_experiments": self._tool_compare_experiments,
-            "find_best":           self._tool_find_best,
-            "sweep_param":         self._tool_sweep_param,
-            "get_equity_curve":    self._tool_get_equity_curve,
+            "find_best": self._tool_find_best,
+            "sweep_param": self._tool_sweep_param,
+            "get_equity_curve": self._tool_get_equity_curve,
         }
 
     def _cost(self, tool_name: str, tool_input: Dict[str, Any]) -> int:
@@ -528,9 +547,7 @@ class BacktestToolDispatcher:
 
     # ---- individual tools ----
 
-    def _tool_run_backtest(
-        self, tool_input: Dict[str, Any], caller: str
-    ) -> Dict[str, Any]:
+    def _tool_run_backtest(self, tool_input: Dict[str, Any], caller: str) -> Dict[str, Any]:
         preset = tool_input.get("preset")
         hypothesis = tool_input.get("hypothesis") or ""
         if not preset:
@@ -560,6 +577,7 @@ class BacktestToolDispatcher:
 
         if mode and mode != cfg.mode:
             from dataclasses import replace
+
             cfg = replace(cfg, mode=mode)
 
         exp = new_experiment(
@@ -577,14 +595,16 @@ class BacktestToolDispatcher:
                 exp_id = self.pool.submit_experiment(exp)
             except Exception as e:
                 return _error(f"pool submit failed: {e}")
-            return _ok({
-                "status": "queued",
-                "experiment_id": exp_id,
-                "message": (
-                    "Backtest queued on BacktestWorkerPool; poll get_experiment "
-                    "for results (I1: never block the live tick)."
-                ),
-            })
+            return _ok(
+                {
+                    "status": "queued",
+                    "experiment_id": exp_id,
+                    "message": (
+                        "Backtest queued on BacktestWorkerPool; poll get_experiment "
+                        "for results (I1: never block the live tick)."
+                    ),
+                }
+            )
         # Offline / unit-test path without a pool: still synchronous.
         run_experiment(
             exp,
@@ -594,9 +614,7 @@ class BacktestToolDispatcher:
         )
         return _ok(_summarize_experiment(exp))
 
-    def _tool_list_presets(
-        self, tool_input: Dict[str, Any], caller: str
-    ) -> Dict[str, Any]:
+    def _tool_list_presets(self, tool_input: Dict[str, Any], caller: str) -> Dict[str, Any]:
         presets = load_presets(store_root=self.store.root)
         out = [
             {
@@ -609,9 +627,7 @@ class BacktestToolDispatcher:
         ]
         return _ok(out)
 
-    def _tool_list_experiments(
-        self, tool_input: Dict[str, Any], caller: str
-    ) -> Dict[str, Any]:
+    def _tool_list_experiments(self, tool_input: Dict[str, Any], caller: str) -> Dict[str, Any]:
         limit = int(tool_input.get("limit") or 50)
         status = tool_input.get("status")
         tag = tool_input.get("tag")
@@ -629,9 +645,7 @@ class BacktestToolDispatcher:
         rows = self.store.list(filter_fn=_pred, limit=limit)
         return _ok([_summarize_experiment(e) for e in rows])
 
-    def _tool_get_experiment(
-        self, tool_input: Dict[str, Any], caller: str
-    ) -> Dict[str, Any]:
+    def _tool_get_experiment(self, tool_input: Dict[str, Any], caller: str) -> Dict[str, Any]:
         eid = tool_input.get("experiment_id")
         if not eid:
             return _error("experiment_id is required")
@@ -641,9 +655,7 @@ class BacktestToolDispatcher:
             return _error("experiment not found", experiment_id=eid)
         return _ok(exp.to_dict())
 
-    def _tool_compare_experiments(
-        self, tool_input: Dict[str, Any], caller: str
-    ) -> Dict[str, Any]:
+    def _tool_compare_experiments(self, tool_input: Dict[str, Any], caller: str) -> Dict[str, Any]:
         ids: List[str] = list(tool_input.get("experiment_ids") or [])
         if len(ids) < 2:
             return _error("at least 2 experiment_ids required")
@@ -658,19 +670,18 @@ class BacktestToolDispatcher:
             return _error("experiments missing", missing_ids=missing)
         report = compare(experiments)
         # Serialize the dataclass payload
-        return _ok({
-            "experiments": report.experiments,
-            "winner_per_metric": report.winner_per_metric,
-            "rows": [asdict(r) for r in report.rows],
-            "pairwise_sharpe_p_values": {
-                f"{a}__{b}": p
-                for (a, b), p in report.pairwise_sharpe_p_values.items()
-            },
-        })
+        return _ok(
+            {
+                "experiments": report.experiments,
+                "winner_per_metric": report.winner_per_metric,
+                "rows": [asdict(r) for r in report.rows],
+                "pairwise_sharpe_p_values": {
+                    f"{a}__{b}": p for (a, b), p in report.pairwise_sharpe_p_values.items()
+                },
+            }
+        )
 
-    def _tool_find_best(
-        self, tool_input: Dict[str, Any], caller: str
-    ) -> Dict[str, Any]:
+    def _tool_find_best(self, tool_input: Dict[str, Any], caller: str) -> Dict[str, Any]:
         metric = tool_input.get("metric") or "sharpe"
         min_trades = int(tool_input.get("min_trades") or 50)
         tag = tool_input.get("tag")
@@ -680,13 +691,12 @@ class BacktestToolDispatcher:
 
         best = self.store.find_best(metric=metric, filter_fn=_pred, min_trades=min_trades)
         if best is None:
-            return _ok(None, note=f"no experiment with {metric} ≥ threshold "
-                                  f"and ≥ {min_trades} trades")
+            return _ok(
+                None, note=f"no experiment with {metric} ≥ threshold and ≥ {min_trades} trades"
+            )
         return _ok(_summarize_experiment(best))
 
-    def _tool_sweep_param(
-        self, tool_input: Dict[str, Any], caller: str
-    ) -> Dict[str, Any]:
+    def _tool_sweep_param(self, tool_input: Dict[str, Any], caller: str) -> Dict[str, Any]:
         preset = tool_input.get("preset")
         param = tool_input.get("param")
         values = tool_input.get("values") or []
@@ -727,19 +737,19 @@ class BacktestToolDispatcher:
             pool=self.pool,
         )
         if self.pool is not None:
-            return _ok({
-                "status": "queued",
-                "experiment_ids": [e.id for e in results],
-                "message": (
-                    "Sweep queued on BacktestWorkerPool; poll get_experiment "
-                    "for each id (I1: never block the live tick)."
-                ),
-            })
+            return _ok(
+                {
+                    "status": "queued",
+                    "experiment_ids": [e.id for e in results],
+                    "message": (
+                        "Sweep queued on BacktestWorkerPool; poll get_experiment "
+                        "for each id (I1: never block the live tick)."
+                    ),
+                }
+            )
         return _ok([_summarize_experiment(e) for e in results])
 
-    def _tool_get_equity_curve(
-        self, tool_input: Dict[str, Any], caller: str
-    ) -> Dict[str, Any]:
+    def _tool_get_equity_curve(self, tool_input: Dict[str, Any], caller: str) -> Dict[str, Any]:
         eid = tool_input.get("experiment_id")
         pair = tool_input.get("pair")
         downsample_to = int(tool_input.get("downsample_to") or 500)
@@ -754,11 +764,13 @@ class BacktestToolDispatcher:
         curve = exp.result.equity_curve.get(pair)
         if curve is None:
             return _error("pair not found in equity curve", available=list(exp.result.equity_curve))
-        return _ok({
-            "pair": pair,
-            "length": len(curve),
-            "values": _downsample(curve, downsample_to),
-        })
+        return _ok(
+            {
+                "pair": pair,
+                "length": len(curve),
+                "values": _downsample(curve, downsample_to),
+            }
+        )
 
     # ---- audit ----
 
@@ -783,16 +795,20 @@ class BacktestToolDispatcher:
             ov = tool_input.get("overrides") or {}
             compact_input["override_keys"] = sorted(ov.keys()) if isinstance(ov, dict) else []
         try:
-            self.store.audit_log({
-                "event": "tool_call",
-                "caller": caller,
-                "tool": tool,
-                "allowed": allowed,
-                "reason": reason,
-                "input": compact_input,
-            })
+            self.store.audit_log(
+                {
+                    "event": "tool_call",
+                    "caller": caller,
+                    "tool": tool,
+                    "allowed": allowed,
+                    "reason": reason,
+                    "input": compact_input,
+                }
+            )
         except Exception as e:
-            import logging; logging.warning(f"Ignored exception: {e}")
+            import logging
+
+            logging.warning(f"Ignored exception: {e}")
 
 
 # ═══════════════════════════════════════════════════════════════
@@ -801,6 +817,7 @@ class BacktestToolDispatcher:
 
 if __name__ == "__main__":  # pragma: no cover
     import tempfile
+
     tmp = Path(tempfile.mkdtemp(prefix="hydra-tool-smoke-"))
     print(f"[tool smoke] store: {tmp}")
     d = BacktestToolDispatcher(store_root=tmp)
@@ -810,13 +827,16 @@ if __name__ == "__main__":  # pragma: no cover
     print(f"  -> {len(out['data'])} presets")
 
     print("[tool smoke] run_backtest (divergent preset)")
-    out = d.execute("run_backtest", {
-        "preset": "divergent",
-        "hypothesis": "Loosened gates should increase trade count at possibly lower Sharpe.",
-        "n_candles": 200,
-    }, caller="brain:analyst")
-    print(f"  -> success={out['success']} "
-          f"{out.get('data', {}).get('metrics', {})}")
+    out = d.execute(
+        "run_backtest",
+        {
+            "preset": "divergent",
+            "hypothesis": "Loosened gates should increase trade count at possibly lower Sharpe.",
+            "n_candles": 200,
+        },
+        caller="brain:analyst",
+    )
+    print(f"  -> success={out['success']} {out.get('data', {}).get('metrics', {})}")
 
     print("[tool smoke] list_experiments")
     out = d.execute("list_experiments", {"limit": 5}, caller="brain:analyst")

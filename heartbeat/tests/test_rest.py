@@ -2,9 +2,13 @@
 
 import pytest
 
-from heartbeat.feed.kraken_rest import (KrakenRest, KrakenRestError,
-                                        TokenBucket, interval_minutes,
-                                        rest_pair)
+from heartbeat.feed.kraken_rest import (
+    KrakenRest,
+    KrakenRestError,
+    TokenBucket,
+    interval_minutes,
+    rest_pair,
+)
 from heartbeat.feed.tape import Side
 
 
@@ -19,13 +23,16 @@ def test_pair_and_interval_mapping():
 def test_token_bucket_enforces_rate():
     t = {"now": 0.0}
     slept = []
-    bucket = TokenBucket(rate_per_s=1.0, burst=2,
-                         clock=lambda: t["now"],
-                         sleep=lambda s: (slept.append(s),
-                                          t.__setitem__("now", t["now"] + s)))
-    bucket.acquire(); bucket.acquire()   # burst OK, no sleep
+    bucket = TokenBucket(
+        rate_per_s=1.0,
+        burst=2,
+        clock=lambda: t["now"],
+        sleep=lambda s: (slept.append(s), t.__setitem__("now", t["now"] + s)),
+    )
+    bucket.acquire()
+    bucket.acquire()  # burst OK, no sleep
     assert slept == []
-    bucket.acquire()                     # must wait ~1s
+    bucket.acquire()  # must wait ~1s
     assert len(slept) == 1 and abs(slept[0] - 1.0) < 1e-9
 
 
@@ -40,8 +47,7 @@ class FakeRest(KrakenRest):
     def _get(self, path, params):
         self.calls.append((path, dict(params)))
         if path == "/0/public/OHLC":
-            rows = [[3600 * i, "100", "101", "99", "100.5", "100.2", "5.0", 7]
-                    for i in range(4)]
+            rows = [[3600 * i, "100", "101", "99", "100.5", "100.2", "5.0", 7] for i in range(4)]
             return {"XXBTZUSD": rows, "last": 3600 * 3}
         rows, last = self.pages.pop(0)
         return {"XXBTZUSD": rows, "last": last}

@@ -76,8 +76,7 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
                 "symbol": {
                     "type": "string",
                     "description": (
-                        "Free-form symbol label (crypto or equity ticker). "
-                        "Default UNKNOWN."
+                        "Free-form symbol label (crypto or equity ticker). Default UNKNOWN."
                     ),
                     "default": "UNKNOWN",
                 },
@@ -168,6 +167,7 @@ NO ORDER PATH
 # Envelope helpers
 # ---------------------------------------------------------------------------
 
+
 def _ok(result: Any) -> dict:
     return {"ok": True, "result": result}
 
@@ -190,6 +190,7 @@ def _from_heartbeat_error(exc: HeartbeatError) -> dict:
 # ---------------------------------------------------------------------------
 # Tool implementations
 # ---------------------------------------------------------------------------
+
 
 def _tool_requirements(_arguments: Mapping[str, Any]) -> dict:
     return _ok(dataset_requirements())

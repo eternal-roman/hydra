@@ -5,6 +5,7 @@ Gate: a BUY whose strategy-implied expected move cannot clear
 fails open on missing indicators). Fee: confirmed fills debit
 lifecycle.fee_quote from engine balance exactly once.
 """
+
 import os
 import pathlib
 import sys
@@ -13,25 +14,21 @@ from types import SimpleNamespace
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from hydra_engine import HydraEngine, Signal, SignalAction, Strategy
 from hydra_agent import HydraAgent
-
+from hydra_engine import HydraEngine, Signal, SignalAction, Strategy
 
 HURDLE = HydraEngine.FRICTION_HURDLE_MULT * HydraEngine.ROUND_TRIP_FRICTION_PCT
 
 
 def _engine(balance=1_000.0):
     # Rails off: suite measures friction/fee mechanics, not hold-through
-    e = HydraEngine(
-        initial_balance=balance, asset="SOL/USD", hold_through=False
-    )
+    e = HydraEngine(initial_balance=balance, asset="SOL/USD", hold_through=False)
     e.prices.append(100.0)
     return e
 
 
 def _buy(strategy, indicators, confidence=0.80):
-    return Signal(SignalAction.BUY, confidence, "test", strategy,
-                  indicators=indicators)
+    return Signal(SignalAction.BUY, confidence, "test", strategy, indicators=indicators)
 
 
 def setup_function(_fn=None):
@@ -41,11 +38,11 @@ def setup_function(_fn=None):
 
 # ── friction gate ────────────────────────────────────────────────────────
 
+
 def test_thin_mean_reversion_buy_is_skipped():
     e = _engine()
     # bb middle only 0.3% above price — under the 0.84% hurdle
-    sig = _buy(Strategy.MEAN_REVERSION,
-               {"price": 100.0, "bb_middle": 100.3, "atr_pct": 2.0})
+    sig = _buy(Strategy.MEAN_REVERSION, {"price": 100.0, "bb_middle": 100.3, "atr_pct": 2.0})
     assert e._maybe_execute(sig) is None
     assert e.friction_skips == 1
     assert e.balance == 1_000.0  # nothing committed
@@ -53,8 +50,7 @@ def test_thin_mean_reversion_buy_is_skipped():
 
 def test_wide_mean_reversion_buy_executes():
     e = _engine()
-    sig = _buy(Strategy.MEAN_REVERSION,
-               {"price": 100.0, "bb_middle": 103.0, "atr_pct": 2.0})
+    sig = _buy(Strategy.MEAN_REVERSION, {"price": 100.0, "bb_middle": 103.0, "atr_pct": 2.0})
     trade = e._maybe_execute(sig)
     assert trade is not None and trade.action == "BUY"
     assert e.friction_skips == 0
@@ -84,9 +80,13 @@ def test_sells_are_never_gated():
     e.position.size = 5.0
     e.position.avg_entry = 90.0
     # expected move far under the hurdle — must still exit
-    sig = Signal(SignalAction.SELL, 0.80, "test", Strategy.MEAN_REVERSION,
-                 indicators={"price": 100.0, "bb_middle": 100.1,
-                             "atr_pct": 0.05})
+    sig = Signal(
+        SignalAction.SELL,
+        0.80,
+        "test",
+        Strategy.MEAN_REVERSION,
+        indicators={"price": 100.0, "bb_middle": 100.1, "atr_pct": 0.05},
+    )
     trade = e._maybe_execute(sig)
     assert trade is not None and trade.action == "SELL"
     assert e.friction_skips == 0
@@ -121,6 +121,7 @@ def test_execute_signal_path_is_gated():
     the gate must recompute expected move from engine history — the first
     implementation failed open here and 0 skips fired on real 15m data."""
     from hydra_engine import Candle
+
     e = _engine()
     e.prices.clear()
     for i in range(60):  # dead-calm tape: ATR ~0.05% of price
@@ -136,6 +137,7 @@ def test_execute_signal_path_is_gated():
 
 
 # ── fee-true accounting ──────────────────────────────────────────────────
+
 
 def _entry(fee):
     return {"lifecycle": {"state": "FILLED", "fee_quote": fee}}
@@ -203,14 +205,32 @@ def test_mr_grid_missing_bb_fails_open_not_atr():
 
 
 def test_realized_pnl_is_fee_true():
-    agent = SimpleNamespace(order_journal=[
-        {"pair": "SOL/USD", "side": "BUY", "placed_at": "1",
-         "lifecycle": {"state": "FILLED", "vol_exec": 10.0,
-                       "avg_fill_price": 100.0, "fee_quote": 1.6}},
-        {"pair": "SOL/USD", "side": "SELL", "placed_at": "2",
-         "lifecycle": {"state": "FILLED", "vol_exec": 10.0,
-                       "avg_fill_price": 110.0, "fee_quote": 1.76}},
-    ])
+    agent = SimpleNamespace(
+        order_journal=[
+            {
+                "pair": "SOL/USD",
+                "side": "BUY",
+                "placed_at": "1",
+                "lifecycle": {
+                    "state": "FILLED",
+                    "vol_exec": 10.0,
+                    "avg_fill_price": 100.0,
+                    "fee_quote": 1.6,
+                },
+            },
+            {
+                "pair": "SOL/USD",
+                "side": "SELL",
+                "placed_at": "2",
+                "lifecycle": {
+                    "state": "FILLED",
+                    "vol_exec": 10.0,
+                    "avg_fill_price": 110.0,
+                    "fee_quote": 1.76,
+                },
+            },
+        ]
+    )
     # Gross 100; fees 1.6+1.76 → 96.64
     pnl = HydraAgent._compute_pair_realized_pnl(agent, "SOL/USD")
     assert abs(pnl - 96.64) < 1e-9

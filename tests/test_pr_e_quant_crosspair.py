@@ -1,7 +1,6 @@
 """PR-E: quant kill switch, R2/R3 priority, USDT map."""
-from __future__ import annotations
 
-import os
+from __future__ import annotations
 
 import pytest
 

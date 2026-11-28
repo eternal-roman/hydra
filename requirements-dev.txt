@@ -1,0 +1,3 @@
+# Dev-only tools. CI engine-tests installs requirements.txt and must not
+# install this file. Nothing here is imported by engine modules.
+ruff==0.17.6

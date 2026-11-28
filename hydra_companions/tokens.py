@@ -8,9 +8,11 @@ Session key is generated once per coordinator startup — if the agent
 restarts, all outstanding tokens are invalidated, which is the
 conservative behavior.
 """
+
 from __future__ import annotations
-import hmac
+
 import hashlib
+import hmac
 import secrets
 import time
 from dataclasses import dataclass

@@ -4,13 +4,12 @@ Validates WS ohlc message dispatch, latest_candle storage, multi-pair
 symbol mapping, and paper-mode behavior.
 """
 
-import sys
 import os
+import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from hydra_streams import CandleStream, _is_kraken_cli_ack_noise
-
 
 PAIRS = ["SOL/USDC", "SOL/BTC", "BTC/USDC"]
 
@@ -20,7 +19,6 @@ def _make_stream(paper=False):
 
 
 class TestCandleStreamDispatch:
-
     def test_heartbeat_bumps_timestamp(self):
         cs = _make_stream()
         cs._last_heartbeat = 0.0
@@ -29,17 +27,25 @@ class TestCandleStreamDispatch:
 
     def test_ohlc_snapshot_stores_candle(self):
         cs = _make_stream()
-        cs._on_message({
-            "channel": "ohlc",
-            "type": "snapshot",
-            "data": [{
-                "symbol": "SOL/USDC",
-                "open": 82.0, "high": 83.0, "low": 81.0, "close": 82.5,
-                "volume": 100.0, "interval": 5,
-                "interval_begin": "2026-04-12T20:00:00.000000000Z",
-                "timestamp": "2026-04-12T20:05:00.000000Z",
-            }],
-        })
+        cs._on_message(
+            {
+                "channel": "ohlc",
+                "type": "snapshot",
+                "data": [
+                    {
+                        "symbol": "SOL/USDC",
+                        "open": 82.0,
+                        "high": 83.0,
+                        "low": 81.0,
+                        "close": 82.5,
+                        "volume": 100.0,
+                        "interval": 5,
+                        "interval_begin": "2026-04-12T20:00:00.000000000Z",
+                        "timestamp": "2026-04-12T20:05:00.000000Z",
+                    }
+                ],
+            }
+        )
         candle = cs.latest_candle("SOL/USDC")
         assert candle is not None
         assert candle["close"] == 82.5
@@ -48,32 +54,69 @@ class TestCandleStreamDispatch:
     def test_ohlc_update_overwrites_candle(self):
         cs = _make_stream()
         # First snapshot
-        cs._on_message({
-            "channel": "ohlc", "type": "snapshot",
-            "data": [{"symbol": "SOL/USDC", "close": 80.0, "open": 80.0,
-                       "high": 80.0, "low": 80.0, "volume": 10.0}],
-        })
+        cs._on_message(
+            {
+                "channel": "ohlc",
+                "type": "snapshot",
+                "data": [
+                    {
+                        "symbol": "SOL/USDC",
+                        "close": 80.0,
+                        "open": 80.0,
+                        "high": 80.0,
+                        "low": 80.0,
+                        "volume": 10.0,
+                    }
+                ],
+            }
+        )
         assert cs.latest_candle("SOL/USDC")["close"] == 80.0
         # Update
-        cs._on_message({
-            "channel": "ohlc", "type": "update",
-            "data": [{"symbol": "SOL/USDC", "close": 85.0, "open": 82.0,
-                       "high": 86.0, "low": 81.0, "volume": 50.0}],
-        })
+        cs._on_message(
+            {
+                "channel": "ohlc",
+                "type": "update",
+                "data": [
+                    {
+                        "symbol": "SOL/USDC",
+                        "close": 85.0,
+                        "open": 82.0,
+                        "high": 86.0,
+                        "low": 81.0,
+                        "volume": 50.0,
+                    }
+                ],
+            }
+        )
         assert cs.latest_candle("SOL/USDC")["close"] == 85.0
 
     def test_multi_pair_stored_independently(self):
         """WS v2 returns SOL/BTC and BTC/USDC — matches our canonical pair names."""
         cs = _make_stream()
-        cs._on_message({
-            "channel": "ohlc", "type": "snapshot",
-            "data": [
-                {"symbol": "SOL/USDC", "close": 82.0, "open": 82.0,
-                 "high": 82.0, "low": 82.0, "volume": 1.0},
-                {"symbol": "SOL/BTC", "close": 0.00117, "open": 0.00117,
-                 "high": 0.00117, "low": 0.00117, "volume": 0.5},
-            ],
-        })
+        cs._on_message(
+            {
+                "channel": "ohlc",
+                "type": "snapshot",
+                "data": [
+                    {
+                        "symbol": "SOL/USDC",
+                        "close": 82.0,
+                        "open": 82.0,
+                        "high": 82.0,
+                        "low": 82.0,
+                        "volume": 1.0,
+                    },
+                    {
+                        "symbol": "SOL/BTC",
+                        "close": 0.00117,
+                        "open": 0.00117,
+                        "high": 0.00117,
+                        "low": 0.00117,
+                        "volume": 0.5,
+                    },
+                ],
+            }
+        )
         sol = cs.latest_candle("SOL/USDC")
         btc = cs.latest_candle("SOL/BTC")  # queried by friendly name
         assert sol is not None and sol["close"] == 82.0
@@ -81,11 +124,22 @@ class TestCandleStreamDispatch:
 
     def test_unknown_symbol_ignored(self):
         cs = _make_stream()
-        cs._on_message({
-            "channel": "ohlc", "type": "update",
-            "data": [{"symbol": "ETH/USDC", "close": 3500.0, "open": 3500.0,
-                       "high": 3500.0, "low": 3500.0, "volume": 1.0}],
-        })
+        cs._on_message(
+            {
+                "channel": "ohlc",
+                "type": "update",
+                "data": [
+                    {
+                        "symbol": "ETH/USDC",
+                        "close": 3500.0,
+                        "open": 3500.0,
+                        "high": 3500.0,
+                        "low": 3500.0,
+                        "volume": 1.0,
+                    }
+                ],
+            }
+        )
         assert cs.latest_candle("ETH/USDC") is None
 
     def test_status_message_ignored(self):
@@ -103,10 +157,13 @@ class TestCandleStreamDispatch:
 
     def test_non_dict_data_entries_skipped(self):
         cs = _make_stream()
-        cs._on_message({
-            "channel": "ohlc", "type": "update",
-            "data": ["not a dict", None, 42],
-        })
+        cs._on_message(
+            {
+                "channel": "ohlc",
+                "type": "update",
+                "data": ["not a dict", None, 42],
+            }
+        )
         assert cs.latest_candle("SOL/USDC") is None
 
     def test_latest_candle_returns_none_before_any_data(self):
@@ -116,27 +173,48 @@ class TestCandleStreamDispatch:
     def test_ohlc_channel_bumps_heartbeat(self):
         cs = _make_stream()
         cs._last_heartbeat = 0.0
-        cs._on_message({
-            "channel": "ohlc", "type": "update",
-            "data": [{"symbol": "SOL/USDC", "close": 82.0, "open": 82.0,
-                       "high": 82.0, "low": 82.0, "volume": 1.0}],
-        })
+        cs._on_message(
+            {
+                "channel": "ohlc",
+                "type": "update",
+                "data": [
+                    {
+                        "symbol": "SOL/USDC",
+                        "close": 82.0,
+                        "open": 82.0,
+                        "high": 82.0,
+                        "low": 82.0,
+                        "volume": 1.0,
+                    }
+                ],
+            }
+        )
         assert cs._last_heartbeat > time.monotonic() - 1.0
 
     def test_btc_usdc_maps_correctly(self):
         cs = _make_stream()
-        cs._on_message({
-            "channel": "ohlc", "type": "snapshot",
-            "data": [{"symbol": "BTC/USDC", "close": 95000.0, "open": 94500.0,
-                       "high": 95500.0, "low": 94000.0, "volume": 10.0}],
-        })
+        cs._on_message(
+            {
+                "channel": "ohlc",
+                "type": "snapshot",
+                "data": [
+                    {
+                        "symbol": "BTC/USDC",
+                        "close": 95000.0,
+                        "open": 94500.0,
+                        "high": 95500.0,
+                        "low": 94000.0,
+                        "volume": 10.0,
+                    }
+                ],
+            }
+        )
         candle = cs.latest_candle("BTC/USDC")
         assert candle is not None
         assert candle["close"] == 95000.0
 
 
 class TestCandleStreamBuildCmd:
-
     def test_build_cmd_includes_pairs_and_interval(self):
         cs = _make_stream()
         cmd = cs._build_cmd()
@@ -154,7 +232,6 @@ class TestCandleStreamBuildCmd:
 
 
 class TestCandleStreamPaper:
-
     def test_paper_mode_healthy(self):
         cs = _make_stream(paper=True)
         cs.start()
@@ -167,14 +244,12 @@ class TestCandleStreamPaper:
 
 
 class TestCandleStreamLabel:
-
     def test_label(self):
         cs = _make_stream()
         assert cs._stream_label() == "CANDLE_WS"
 
 
 class TestKrakenCliAckNoise:
-
     def test_deprecated_timestamp_is_noise(self):
         line = (
             '{"level":"WARN","fields":{"message":"ack warning",'
@@ -184,21 +259,22 @@ class TestKrakenCliAckNoise:
 
     def test_deprecated_exec_fields_are_noise(self):
         line = (
-            "cancel_reason is deprecated, use reason; "
-            "stop_price is deprecated, use trigger_price"
+            "cancel_reason is deprecated, use reason; stop_price is deprecated, use trigger_price"
         )
         assert _is_kraken_cli_ack_noise(line) is True
 
     def test_real_errors_are_not_noise(self):
         assert _is_kraken_cli_ack_noise("") is False
-        assert _is_kraken_cli_ack_noise(
-            '{"level":"ERROR","fields":{"message":"subscribe failed"}}'
-        ) is False
+        assert (
+            _is_kraken_cli_ack_noise('{"level":"ERROR","fields":{"message":"subscribe failed"}}')
+            is False
+        )
 
 
 # ═══════════════════════════════════════════════════════════════
 # RUNNER
 # ═══════════════════════════════════════════════════════════════
+
 
 def run_tests():
     passed = 0
@@ -230,9 +306,9 @@ def run_tests():
                 errors.append((test_name, str(e)))
                 print(f"  FAIL  {test_name} (error): {e}")
 
-    print(f"\n  {'='*60}")
-    print(f"  CandleStream Tests: {passed}/{passed+failed} passed, {failed} failed")
-    print(f"  {'='*60}")
+    print(f"\n  {'=' * 60}")
+    print(f"  CandleStream Tests: {passed}/{passed + failed} passed, {failed} failed")
+    print(f"  {'=' * 60}")
     if errors:
         print("\n  Failures:")
         for name, err in errors:

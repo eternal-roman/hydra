@@ -6,9 +6,10 @@ test covered it. live_execution_enabled() must require the env var to be
 EXACTLY "1"; every other value (unset, "0", "false", "", "true", "yes") must
 read as OFF, and it must also be gated behind proposals being enabled.
 """
+
 import os
-import sys
 import pathlib
+import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))

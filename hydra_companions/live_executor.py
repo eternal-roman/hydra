@@ -12,7 +12,9 @@ attribute fills to this companion + proposal.
 Daily caps (per-companion) live in the coordinator, not here \u2014
 coordinator.handle_confirm runs the cap check before dispatching.
 """
+
 from __future__ import annotations
+
 import hashlib
 import json
 import time
@@ -22,7 +24,7 @@ from hydra_companions.config import PROPOSALS_LOG, live_execution_enabled
 from hydra_companions.executor import engine_order_block
 
 if TYPE_CHECKING:
-    from hydra_companions.executor import TradeProposal, LadderProposal
+    from hydra_companions.executor import LadderProposal, TradeProposal
 
 
 def _proposal_userref(proposal_id: str, rung_idx: int = 0) -> int:
@@ -44,13 +46,12 @@ class LiveExecutor:
         - Refuse real placement when agent is in --paper mode.
         """
         if not live_execution_enabled():
-            self._broadcast_failed(
-                p.proposal_id, p.companion_id, "live execution disabled")
+            self._broadcast_failed(p.proposal_id, p.companion_id, "live execution disabled")
             return {"ok": False, "error": "live execution disabled"}
         if getattr(self.agent, "paper", False):
             self._broadcast_failed(
-                p.proposal_id, p.companion_id,
-                "agent paper mode — refuse live place")
+                p.proposal_id, p.companion_id, "agent paper mode — refuse live place"
+            )
             return {"ok": False, "error": "agent paper mode — refuse live place"}
         return None
 
@@ -60,7 +61,10 @@ class LiveExecutor:
         Does not place a stop, a market order, or mutate the engine book.
         """
         reason = engine_order_block(
-            self.agent, pair=p.pair, side=p.side, size=size,
+            self.agent,
+            pair=p.pair,
+            side=p.side,
+            size=size,
         )
         if not reason:
             return None
@@ -83,8 +87,9 @@ class LiveExecutor:
             k = (p.user_id, p.companion_id)
             count_today = self.coordinator._daily_trades.get(k, 0)
             if count_today > cap:
-                self._broadcast_failed(p.proposal_id, p.companion_id,
-                                       f"daily cap hit ({count_today}/{cap})")
+                self._broadcast_failed(
+                    p.proposal_id, p.companion_id, f"daily cap hit ({count_today}/{cap})"
+                )
                 return {"ok": False, "error": "daily cap hit"}
 
         blocked = self._engine_block(p, size=float(p.size))
@@ -96,16 +101,25 @@ class LiveExecutor:
         fn = cli.order_buy if p.side == "buy" else cli.order_sell
         try:
             result = fn(
-                pair=p.pair, volume=float(p.size), price=float(p.limit_price),
-                order_type="limit", post_only=True, userref=userref,
+                pair=p.pair,
+                volume=float(p.size),
+                price=float(p.limit_price),
+                order_type="limit",
+                post_only=True,
+                userref=userref,
             )
         except Exception as e:
             self._broadcast_failed(p.proposal_id, p.companion_id, f"{type(e).__name__}: {e}")
             return {"ok": False, "error": str(e)}
 
-        self._journal(event="LIVE_PLACED", proposal=p.to_dict(), extra={
-            "userref": userref, "kraken_result": _safe_trim(result),
-        })
+        self._journal(
+            event="LIVE_PLACED",
+            proposal=p.to_dict(),
+            extra={
+                "userref": userref,
+                "kraken_result": _safe_trim(result),
+            },
+        )
 
         if result.get("error"):
             self._broadcast_failed(p.proposal_id, p.companion_id, result["error"])
@@ -133,17 +147,22 @@ class LiveExecutor:
                     pre_trade_snapshot=None,
                 )
             except Exception as reg_err:
-                print(f"  [COMPANION LIVE] execution_stream.register failed: "
-                      f"{type(reg_err).__name__}: {reg_err}")
+                print(
+                    f"  [COMPANION LIVE] execution_stream.register failed: "
+                    f"{type(reg_err).__name__}: {reg_err}"
+                )
 
-        self._broadcast("companion.trade.executed", {
-            "proposal_id": p.proposal_id,
-            "companion_id": p.companion_id,
-            "user_id": p.user_id,
-            "status": "placed",
-            "userref": userref,
-            "txid": order_id,
-        })
+        self._broadcast(
+            "companion.trade.executed",
+            {
+                "proposal_id": p.proposal_id,
+                "companion_id": p.companion_id,
+                "user_id": p.user_id,
+                "status": "placed",
+                "userref": userref,
+                "txid": order_id,
+            },
+        )
         return {"ok": True, "userref": userref, "order_id": order_id}
 
     def execute_ladder(self, p: "LadderProposal") -> dict:
@@ -161,8 +180,9 @@ class LiveExecutor:
             k = (p.user_id, p.companion_id)
             count_today = self.coordinator._daily_trades.get(k, 0)
             if count_today > cap:
-                self._broadcast_failed(p.proposal_id, p.companion_id,
-                                       f"daily cap hit ({count_today}/{cap})")
+                self._broadcast_failed(
+                    p.proposal_id, p.companion_id, f"daily cap hit ({count_today}/{cap})"
+                )
                 return {"ok": False, "error": "daily cap hit"}
 
         blocked = self._engine_block(p, size=float(p.total_size))
@@ -177,33 +197,56 @@ class LiveExecutor:
             size = p.total_size * rung.pct_of_total
             try:
                 result = fn(
-                    pair=p.pair, volume=float(size), price=float(rung.limit_price),
-                    order_type="limit", post_only=True, userref=userref,
+                    pair=p.pair,
+                    volume=float(size),
+                    price=float(rung.limit_price),
+                    order_type="limit",
+                    post_only=True,
+                    userref=userref,
                 )
             except Exception as e:
                 cancelled = self._cancel_placed_rungs(placed)
                 self._broadcast_failed(
-                    p.proposal_id, p.companion_id,
+                    p.proposal_id,
+                    p.companion_id,
                     f"rung {i}: {type(e).__name__}: {e} — "
-                    f"rolled back {len(cancelled)}/{len(placed)} placed rungs")
-                return {"ok": False, "error": str(e), "placed_rungs": placed,
-                        "cancelled_userrefs": cancelled}
+                    f"rolled back {len(cancelled)}/{len(placed)} placed rungs",
+                )
+                return {
+                    "ok": False,
+                    "error": str(e),
+                    "placed_rungs": placed,
+                    "cancelled_userrefs": cancelled,
+                }
             if result.get("error"):
                 cancelled = self._cancel_placed_rungs(placed)
                 self._broadcast_failed(
-                    p.proposal_id, p.companion_id,
+                    p.proposal_id,
+                    p.companion_id,
                     f"rung {i}: {result['error']} — "
-                    f"rolled back {len(cancelled)}/{len(placed)} placed rungs")
-                return {"ok": False, "error": result["error"], "placed_rungs": placed,
-                        "cancelled_userrefs": cancelled}
-            placed.append({
-                "idx": i, "userref": userref, "size": size,
-                "limit_price": rung.limit_price, "status": "placed",
-                "txid": result.get("txid") or result.get("ordertx"),
-            })
-            self._journal(event="LIVE_LADDER_RUNG", proposal=p.to_dict(),
-                          extra={"rung": i, "userref": userref,
-                                 "kraken_result": _safe_trim(result)})
+                    f"rolled back {len(cancelled)}/{len(placed)} placed rungs",
+                )
+                return {
+                    "ok": False,
+                    "error": result["error"],
+                    "placed_rungs": placed,
+                    "cancelled_userrefs": cancelled,
+                }
+            placed.append(
+                {
+                    "idx": i,
+                    "userref": userref,
+                    "size": size,
+                    "limit_price": rung.limit_price,
+                    "status": "placed",
+                    "txid": result.get("txid") or result.get("ordertx"),
+                }
+            )
+            self._journal(
+                event="LIVE_LADDER_RUNG",
+                proposal=p.to_dict(),
+                extra={"rung": i, "userref": userref, "kraken_result": _safe_trim(result)},
+            )
 
         # Register ladder for the watcher so invalidation cancels remaining
         # unfilled rungs. mark_fill() is the companion hook for an
@@ -218,15 +261,20 @@ class LiveExecutor:
             try:
                 watcher.register(p, placed)
             except Exception as e:
-                import logging; logging.warning(f"Ignored exception: {e}")
+                import logging
 
-        self._broadcast("companion.ladder.executed", {
-            "proposal_id": p.proposal_id,
-            "companion_id": p.companion_id,
-            "user_id": p.user_id,
-            "rungs": placed,
-            "status": "placed",
-        })
+                logging.warning(f"Ignored exception: {e}")
+
+        self._broadcast(
+            "companion.ladder.executed",
+            {
+                "proposal_id": p.proposal_id,
+                "companion_id": p.companion_id,
+                "user_id": p.user_id,
+                "rungs": placed,
+                "status": "placed",
+            },
+        )
         return {"ok": True, "rungs": placed}
 
     # ----- helpers -----
@@ -248,13 +296,18 @@ class LiveExecutor:
                 txids = txid if isinstance(txid, (list, tuple)) else [txid]
                 result = cli.cancel_order(*txids)
                 if isinstance(result, dict) and result.get("error"):
-                    import logging; logging.warning(
-                        f"ladder rollback cancel rejected (txid={txid}): {result['error']}")
+                    import logging
+
+                    logging.warning(
+                        f"ladder rollback cancel rejected (txid={txid}): {result['error']}"
+                    )
                     continue
                 rung["status"] = "cancelled"
                 cancelled.append(rung.get("userref"))
             except Exception as e:
-                import logging; logging.warning(f"ladder rollback cancel failed (txid={txid}): {e}")
+                import logging
+
+                logging.warning(f"ladder rollback cancel failed (txid={txid}): {e}")
         return cancelled
 
     def _kraken_cli(self):
@@ -263,20 +316,26 @@ class LiveExecutor:
         if cli is not None:
             return cli
         from hydra_agent import KrakenCLI
+
         return KrakenCLI
 
     def _broadcast(self, msg_type: str, payload: dict) -> None:
         try:
             self.agent.broadcaster.broadcast_message(msg_type, payload)
         except Exception as e:
-            import logging; logging.warning(f"Ignored exception: {e}")
+            import logging
+
+            logging.warning(f"Ignored exception: {e}")
 
     def _broadcast_failed(self, proposal_id: str, companion_id: str, reason: str) -> None:
-        self._broadcast("companion.trade.failed", {
-            "proposal_id": proposal_id,
-            "companion_id": companion_id,
-            "reason": reason,
-        })
+        self._broadcast(
+            "companion.trade.failed",
+            {
+                "proposal_id": proposal_id,
+                "companion_id": companion_id,
+                "reason": reason,
+            },
+        )
 
     def _journal(self, *, event: str, proposal: dict, extra: dict | None = None) -> None:
         try:
@@ -286,7 +345,9 @@ class LiveExecutor:
             with PROPOSALS_LOG.open("a", encoding="utf-8") as f:
                 f.write(json.dumps(entry) + "\n")
         except Exception as e:
-            import logging; logging.warning(f"Ignored exception: {e}")
+            import logging
+
+            logging.warning(f"Ignored exception: {e}")
 
 
 def _safe_trim(r: dict) -> dict:

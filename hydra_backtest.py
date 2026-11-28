@@ -22,13 +22,13 @@ Public API:
     result = BacktestRunner(config).run()
     print(result.metrics.sharpe, result.metrics.total_return_pct)
 """
+
 from __future__ import annotations
 
 import csv
 import hashlib
 import json
 import math
-from datetime import datetime, timezone
 import os
 import random
 import subprocess
@@ -37,16 +37,17 @@ import time
 import traceback
 import uuid
 from abc import ABC, abstractmethod
-from dataclasses import dataclass, field, asdict
+from dataclasses import asdict, dataclass, field
+from datetime import datetime, timezone
 from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple
 
 from hydra_engine import (
+    SIZING_COMPETITION,
+    SIZING_CONSERVATIVE,  # noqa: F401 — re-exported for callers
     Candle,
     CrossPairCoordinator,
     HydraEngine,
     is_protected_flatten_reason,
-    SIZING_COMPETITION,
-    SIZING_CONSERVATIVE,  # noqa: F401 — re-exported for callers
     session_confidence_delta,
 )
 
@@ -60,6 +61,7 @@ DEFAULT_WORKER_POOL_SIZE = 2
 # ═══════════════════════════════════════════════════════════════
 # Config / Result dataclasses
 # ═══════════════════════════════════════════════════════════════
+
 
 @dataclass(frozen=True)
 class BacktestConfig:
@@ -253,6 +255,7 @@ class BacktestResult:
 # Candle sources
 # ═══════════════════════════════════════════════════════════════
 
+
 class CandleSource(ABC):
     """Abstract candle provider.
 
@@ -262,12 +265,10 @@ class CandleSource(ABC):
     """
 
     @abstractmethod
-    def iter_candles(self, pair: str) -> Iterator[Candle]:
-        ...
+    def iter_candles(self, pair: str) -> Iterator[Candle]: ...
 
     @abstractmethod
-    def describe(self) -> Dict[str, Any]:
-        ...
+    def describe(self) -> Dict[str, Any]: ...
 
 
 # 2024-01-01T00:00:00Z. Synthetic bars start here regardless of wall clock.
@@ -304,6 +305,7 @@ class SyntheticSource(CandleSource):
         # reproducible across processes (stdlib hash() is PYTHONHASHSEED-
         # salted; zlib.adler32 is stable). v2.27.6 / I12.
         import zlib
+
         pair_seed = self.seed ^ (zlib.adler32(pair.encode("utf-8")) & 0xFFFF)
         rng = random.Random(pair_seed)
         price = self.start_price
@@ -317,7 +319,7 @@ class SyntheticSource(CandleSource):
             if self.kind == "gbm":
                 # d(ln P) = drift - 0.5*vol^2 + vol*N(0,1)
                 shock = rng.gauss(0.0, 1.0)
-                log_return = self.drift - 0.5 * self.volatility ** 2 + self.volatility * shock
+                log_return = self.drift - 0.5 * self.volatility**2 + self.volatility * shock
                 next_price = price * math.exp(log_return)
             elif self.kind == "mean_reverting":
                 # OU process reverting to start_price on log scale
@@ -412,13 +414,16 @@ class KrakenHistoricalSource(CandleSource):
                 with open(path, "r", encoding="utf-8") as fh:
                     rows = json.load(fh)
             except (json.JSONDecodeError, OSError, UnicodeDecodeError) as e:
-                print(f"  [BACKTEST] cache unreadable for {pair} ({type(e).__name__}: {e}); refetching")
+                print(
+                    f"  [BACKTEST] cache unreadable for {pair} ({type(e).__name__}: {e}); refetching"
+                )
                 rows = None
         if rows is None:
             cli = self._kraken_cli
             if cli is None:
                 # Lazy import to avoid import-time dependency in backtest unit tests
                 from hydra_agent import KrakenCLI
+
                 cli = KrakenCLI
             rows = cli.ohlc(pair, interval=self.interval) or []
             # Cache atomically
@@ -444,8 +449,7 @@ class SqliteSource(CandleSource):
     """Reads candles from the canonical hydra_history.sqlite store.
     Default source as of v2.20.0."""
 
-    def __init__(self, db_path: str, grain_sec: int,
-                 start_ts: int, end_ts: int):
+    def __init__(self, db_path: str, grain_sec: int, start_ts: int, end_ts: int):
         self.db_path = db_path
         self.grain_sec = grain_sec
         self.start_ts = start_ts
@@ -453,15 +457,26 @@ class SqliteSource(CandleSource):
 
     def iter_candles(self, pair: str) -> Iterator[Candle]:
         from hydra_history_store import HistoryStore
+
         store = HistoryStore(self.db_path)
         for r in store.fetch(pair, self.grain_sec, self.start_ts, self.end_ts):
-            yield Candle(open=r.open, high=r.high, low=r.low, close=r.close,
-                         volume=r.volume, timestamp=float(r.ts))
+            yield Candle(
+                open=r.open,
+                high=r.high,
+                low=r.low,
+                close=r.close,
+                volume=r.volume,
+                timestamp=float(r.ts),
+            )
 
     def describe(self) -> Dict[str, Any]:
-        return {"source": "sqlite", "db_path": self.db_path,
-                "grain_sec": self.grain_sec,
-                "start_ts": self.start_ts, "end_ts": self.end_ts}
+        return {
+            "source": "sqlite",
+            "db_path": self.db_path,
+            "grain_sec": self.grain_sec,
+            "start_ts": self.start_ts,
+            "end_ts": self.end_ts,
+        }
 
 
 def make_candle_source(cfg: BacktestConfig) -> CandleSource:
@@ -496,6 +511,7 @@ def make_candle_source(cfg: BacktestConfig) -> CandleSource:
 # ═══════════════════════════════════════════════════════════════
 # Simulated fill model (post-only)
 # ═══════════════════════════════════════════════════════════════
+
 
 @dataclass
 class PendingOrder:
@@ -724,6 +740,7 @@ def _book_net_round_trip(engine: Any, raw_profit: float, net_profit: float) -> N
 # BacktestRunner — the replay loop
 # ═══════════════════════════════════════════════════════════════
 
+
 class BacktestRunner:
     """Replay historical candles through live engine code. Zero logic drift.
 
@@ -784,6 +801,7 @@ class BacktestRunner:
             db_path = params["db_path"]
             grain = int(params.get("grain_sec") or 3600)
             from hydra_history_store import HistoryStore
+
             store = HistoryStore(db_path)
             lookback = start_ts - 430 * 86400  # MAX_DAILY_CLOSES + margin
             for pair in cfg.pairs:
@@ -791,10 +809,12 @@ class BacktestRunner:
                 for r in store.fetch(pair, grain, lookback, start_ts):
                     daily[int(r.ts // 86400)] = r.close  # last bar of the day wins
                 if daily:
-                    self.engines[pair].seed_daily_closes([
-                        {"timestamp": day * 86400, "close": close}
-                        for day, close in sorted(daily.items())
-                    ])
+                    self.engines[pair].seed_daily_closes(
+                        [
+                            {"timestamp": day * 86400, "close": close}
+                            for day, close in sorted(daily.items())
+                        ]
+                    )
         except Exception:
             # Seeding is an enhancement, never a blocker — the overlay
             # fails open without it.
@@ -831,11 +851,13 @@ class BacktestRunner:
             self._loop(result, on_tick, cancel_token)
         except Exception as e:
             result.status = "failed"
-            result.errors.append({
-                "type": type(e).__name__,
-                "message": str(e),
-                "traceback": traceback.format_exc(),
-            })
+            result.errors.append(
+                {
+                    "type": type(e).__name__,
+                    "message": str(e),
+                    "traceback": traceback.format_exc(),
+                }
+            )
         finally:
             result.wall_clock_seconds = time.time() - t0
             result.completed_at = _iso_utc_now()
@@ -866,8 +888,10 @@ class BacktestRunner:
         cancel_token: Optional[threading.Event],
     ) -> None:
         cfg = self.config
-        sources = self._sources_override if self._sources_override is not None else (
-            {p: make_candle_source(cfg) for p in cfg.pairs}
+        sources = (
+            self._sources_override
+            if self._sources_override is not None
+            else ({p: make_candle_source(cfg) for p in cfg.pairs})
         )
         iterators = {p: iter(sources[p].iter_candles(p)) for p in cfg.pairs}
         # One-candle lookahead buffer per pair, used to align on timestamp
@@ -877,7 +901,9 @@ class BacktestRunner:
         self._exhausted_pairs: set = set()
 
         tick = 0
-        pair_sleep_seconds = (cfg.candle_interval * 60) / cfg.real_time_factor if cfg.real_time_factor > 0 else 0.0
+        pair_sleep_seconds = (
+            (cfg.candle_interval * 60) / cfg.real_time_factor if cfg.real_time_factor > 0 else 0.0
+        )
 
         while tick < cfg.max_ticks:
             if cancel_token is not None and cancel_token.is_set():
@@ -912,8 +938,7 @@ class BacktestRunner:
                 break
             frontier = min(float(c.timestamp) for c in self._peeked.values())
             current_candles: Dict[str, Candle] = {}
-            for pair in [p for p, c in self._peeked.items()
-                         if float(c.timestamp) <= frontier]:
+            for pair in [p for p, c in self._peeked.items() if float(c.timestamp) <= frontier]:
                 current_candles[pair] = self._peeked.pop(pair)
             if not current_candles:
                 break
@@ -966,8 +991,9 @@ class BacktestRunner:
                             # paid them out of balance — net them into the
                             # close before win/loss and before the Monte Carlo
                             # profit, without debiting balance again.
-                            if (math.isfinite(raw_f)
-                                    and _round_trip_closed(engine, order.pre_trade_snapshot)):
+                            if math.isfinite(raw_f) and _round_trip_closed(
+                                engine, order.pre_trade_snapshot
+                            ):
                                 buy_fee = _buy_fee_for_close(
                                     result.trade_log,
                                     pair,
@@ -984,21 +1010,23 @@ class BacktestRunner:
                                 realized_profit = raw_f - sell_fee
                             else:
                                 realized_profit = raw_f
-                    result.trade_log.append({
-                        "tick": tick,
-                        "pair": pair,
-                        "side": side,
-                        "price": float(fill.fill_price),
-                        "amount": float(order.size),
-                        "value": float(fill.fill_price) * float(order.size),
-                        "reason": f"backtest_fill:{fill.reason}",
-                        "signal_reason": order.signal_reason,
-                        "confidence": order.confidence,
-                        "strategy": order.strategy,
-                        "profit": realized_profit,
-                        "timestamp": getattr(current_candles[pair], "timestamp", None),
-                        "fee_paid": float(fill.fee_paid),
-                    })
+                    result.trade_log.append(
+                        {
+                            "tick": tick,
+                            "pair": pair,
+                            "side": side,
+                            "price": float(fill.fill_price),
+                            "amount": float(order.size),
+                            "value": float(fill.fill_price) * float(order.size),
+                            "reason": f"backtest_fill:{fill.reason}",
+                            "signal_reason": order.signal_reason,
+                            "confidence": order.confidence,
+                            "strategy": order.strategy,
+                            "profit": realized_profit,
+                            "timestamp": getattr(current_candles[pair], "timestamp", None),
+                            "fee_paid": float(fill.fee_paid),
+                        }
+                    )
                 else:
                     # Post-only miss → full rollback to pre-trade snapshot.
                     engine.restore_position(order.pre_trade_snapshot)
@@ -1012,14 +1040,16 @@ class BacktestRunner:
                 if pair not in current_candles:
                     continue  # gap in this pair's series at this timestamp
                 engine = self.engines[pair]
-                engine.ingest_candle({
-                    "open": current_candles[pair].open,
-                    "high": current_candles[pair].high,
-                    "low": current_candles[pair].low,
-                    "close": current_candles[pair].close,
-                    "volume": current_candles[pair].volume,
-                    "timestamp": current_candles[pair].timestamp,
-                })
+                engine.ingest_candle(
+                    {
+                        "open": current_candles[pair].open,
+                        "high": current_candles[pair].high,
+                        "low": current_candles[pair].low,
+                        "close": current_candles[pair].close,
+                        "volume": current_candles[pair].volume,
+                        "timestamp": current_candles[pair].timestamp,
+                    }
+                )
                 state = engine.tick(generate_only=True)
                 engine_states[pair] = state
 
@@ -1028,11 +1058,10 @@ class BacktestRunner:
                 for pair, state in engine_states.items():
                     self.coordinator.update(pair, state.get("regime", "RANGING"))
                 try:
-                    price_series = {
-                        p: list(self.engines[p].prices) for p in cfg.pairs
-                    }
+                    price_series = {p: list(self.engines[p].prices) for p in cfg.pairs}
                     overrides = self.coordinator.get_overrides(
-                        engine_states, price_series=price_series,
+                        engine_states,
+                        price_series=price_series,
                     )
                 except Exception:
                     overrides = {}
@@ -1045,8 +1074,9 @@ class BacktestRunner:
                     # the breaker, hold-through and sleeve flattens are
                     # already the decision; relabelling one dropped the
                     # marker that keeps the rails from re-holding it.
-                    if (str(sig.get("action") or "") == "SELL"
-                            and is_protected_flatten_reason(sig.get("reason"))):
+                    if str(sig.get("action") or "") == "SELL" and is_protected_flatten_reason(
+                        sig.get("reason")
+                    ):
                         continue
                     sig["action"] = override.get("signal", sig["action"])
                     sig["confidence"] = override.get("confidence_adj", sig["confidence"])
@@ -1069,11 +1099,15 @@ class BacktestRunner:
             for pair, state in engine_states.items():
                 sig = state.get("signal") or {}
                 if session_mod and sig.get("action") != "HOLD":
-                    sig["confidence"] = max(0.0, min(1.0, float(sig.get("confidence") or 0.0) + session_mod))
+                    sig["confidence"] = max(
+                        0.0, min(1.0, float(sig.get("confidence") or 0.0) + session_mod)
+                    )
                 floor = float(self.engines[pair].sizer.min_confidence)
                 if sig.get("action") == "BUY" and float(sig.get("confidence") or 0.0) < floor:
                     sig["action"] = "HOLD"
-                    sig["reason"] = "[CONFIDENCE] below execution floor after book/session|" + str(sig.get("reason") or "")
+                    sig["reason"] = "[CONFIDENCE] below execution floor after book/session|" + str(
+                        sig.get("reason") or ""
+                    )
 
             total_eq = 0.0
             for pair in cfg.pairs:
@@ -1088,7 +1122,7 @@ class BacktestRunner:
             swap_pairs = set()
             pending_swaps = []
             for state in engine_states.values():
-                swap = ((state.get("cross_pair_override") or {}).get("swap"))
+                swap = (state.get("cross_pair_override") or {}).get("swap")
                 if isinstance(swap, dict):
                     pending_swaps.append(swap)
                     swap_pairs.add(swap.get("sell_pair"))
@@ -1140,7 +1174,9 @@ class BacktestRunner:
                     continue
                 sell_snap = sell_engine.snapshot_position()
                 sell_trade = sell_engine.execute_signal(
-                    "SELL", 0.85, reason=f"[SWAP] {swap.get('reason', '')}",
+                    "SELL",
+                    0.85,
+                    reason=f"[SWAP] {swap.get('reason', '')}",
                     strategy="DEFENSIVE",
                 )
                 if sell_trade is None:
@@ -1150,23 +1186,33 @@ class BacktestRunner:
                     continue
                 buy_snap = buy_engine.snapshot_position()
                 buy_trade = buy_engine.execute_signal(
-                    "BUY", 0.85, reason=f"[SWAP] {swap.get('reason', '')}",
+                    "BUY",
+                    0.85,
+                    reason=f"[SWAP] {swap.get('reason', '')}",
                     strategy="MOMENTUM",
                 )
                 if buy_trade is None:
                     sell_engine.restore_position(sell_snap)
                     continue
                 self._pending[sell_pair] = PendingOrder(
-                    pair=sell_pair, side="SELL", limit_price=sell_trade.price,
-                    size=sell_trade.amount, placed_tick=tick,
-                    pre_trade_snapshot=sell_snap, strategy=sell_trade.strategy,
+                    pair=sell_pair,
+                    side="SELL",
+                    limit_price=sell_trade.price,
+                    size=sell_trade.amount,
+                    placed_tick=tick,
+                    pre_trade_snapshot=sell_snap,
+                    strategy=sell_trade.strategy,
                     confidence=float(sell_trade.confidence),
                     signal_reason=sell_trade.reason,
                 )
                 self._pending[buy_pair] = PendingOrder(
-                    pair=buy_pair, side="BUY", limit_price=buy_trade.price,
-                    size=buy_trade.amount, placed_tick=tick,
-                    pre_trade_snapshot=buy_snap, strategy=buy_trade.strategy,
+                    pair=buy_pair,
+                    side="BUY",
+                    limit_price=buy_trade.price,
+                    size=buy_trade.amount,
+                    placed_tick=tick,
+                    pre_trade_snapshot=buy_snap,
+                    strategy=buy_trade.strategy,
                     confidence=float(buy_trade.confidence),
                     signal_reason=buy_trade.reason,
                 )
@@ -1192,12 +1238,14 @@ class BacktestRunner:
                     regime = prev[-1] if prev else "RANGING"
                     sig = {"action": "HOLD", "confidence": 0.0}
                 result.regime_ribbon[pair].append(regime)
-                result.signal_log[pair].append({
-                    "tick": tick,
-                    "action": sig.get("action", "HOLD"),
-                    "confidence": sig.get("confidence", 0.0),
-                    "timestamp": float(frontier),
-                })
+                result.signal_log[pair].append(
+                    {
+                        "tick": tick,
+                        "action": sig.get("action", "HOLD"),
+                        "confidence": sig.get("confidence", 0.0),
+                        "timestamp": float(frontier),
+                    }
+                )
 
             result.candles_processed = tick + 1
 
@@ -1206,7 +1254,11 @@ class BacktestRunner:
                 try:
                     on_tick(self._build_progress_state(tick, engine_states, result))
                 except Exception as e:
-                    import logging; logging.warning(f"Ignored exception: {e}")  # observer errors must not kill the replay
+                    import logging
+
+                    logging.warning(
+                        f"Ignored exception: {e}"
+                    )  # observer errors must not kill the replay
 
             # 8) Pace if requested (observer-mode; normally 0 for max-speed).
             if pair_sleep_seconds > 0:
@@ -1259,8 +1311,11 @@ class BacktestRunner:
                 "portfolio": {
                     "equity": engine.balance + engine.position.size * price,
                     "balance": engine.balance,
-                    "pnl_pct": ((engine.balance + engine.position.size * price) - engine.initial_balance)
-                               / max(engine.initial_balance, 1e-9) * 100.0,
+                    "pnl_pct": (
+                        (engine.balance + engine.position.size * price) - engine.initial_balance
+                    )
+                    / max(engine.initial_balance, 1e-9)
+                    * 100.0,
                     "max_drawdown_pct": engine.max_drawdown,
                 },
                 "performance": {
@@ -1321,7 +1376,9 @@ class BacktestRunner:
             starting = sum(cfg.initial_balance_per_pair for _ in cfg.pairs)
             ending = agg_equity[-1]
             agg.total_return_pct = (ending - starting) / max(starting, 1e-9) * 100.0
-            agg.annualized_return_pct = _annualize_return(agg.total_return_pct, len(agg_equity), cfg.candle_interval)
+            agg.annualized_return_pct = _annualize_return(
+                agg.total_return_pct, len(agg_equity), cfg.candle_interval
+            )
             agg.sharpe = _sharpe_from_equity(agg_equity, cfg.candle_interval)
             agg.sortino = _sortino_from_equity(agg_equity, cfg.candle_interval)
             agg.max_drawdown_pct = _max_dd_pct(agg_equity)
@@ -1337,8 +1394,10 @@ class BacktestRunner:
         # real number. Any real profit_factor over ~10 is already "too good to
         # be true", so 999 reads as "∞" without dragging non-finite floats
         # through serialisation / stats code.
-        agg.profit_factor = (gross_profit_all / gross_loss_all) if gross_loss_all > 0 else (
-            999.0 if gross_profit_all > 0 else 0.0
+        agg.profit_factor = (
+            (gross_profit_all / gross_loss_all)
+            if gross_loss_all > 0
+            else (999.0 if gross_profit_all > 0 else 0.0)
         )
         agg.avg_win = (gross_profit_all / wins_all) if wins_all > 0 else 0.0
         agg.avg_loss = (gross_loss_all / losses_all) if losses_all > 0 else 0.0
@@ -1346,7 +1405,11 @@ class BacktestRunner:
         rejects_total = result.rejects
         agg.fills = fills_total
         agg.rejects = rejects_total
-        agg.fill_rate = (fills_total / (fills_total + rejects_total)) if (fills_total + rejects_total) > 0 else 0.0
+        agg.fill_rate = (
+            (fills_total / (fills_total + rejects_total))
+            if (fills_total + rejects_total) > 0
+            else 0.0
+        )
         # Aggregate avg_holding_ticks: mean across pairs weighted by pair's
         # completed round-trip count. Unweighted mean would let a rarely-
         # traded pair skew the portfolio stat.
@@ -1359,6 +1422,7 @@ class BacktestRunner:
 # ═══════════════════════════════════════════════════════════════
 # Metric helpers (basic; advanced metrics ship in Phase 2)
 # ═══════════════════════════════════════════════════════════════
+
 
 def _annualize_return(total_return_pct: float, n_ticks: int, candle_interval_min: int) -> float:
     if n_ticks <= 0:
@@ -1585,7 +1649,9 @@ def _compute_basic_metrics(
     starting = engine.initial_balance
     ending = equity_curve[-1]
     m.total_return_pct = (ending - starting) / max(starting, 1e-9) * 100.0
-    m.annualized_return_pct = _annualize_return(m.total_return_pct, len(equity_curve), candle_interval_min)
+    m.annualized_return_pct = _annualize_return(
+        m.total_return_pct, len(equity_curve), candle_interval_min
+    )
     m.sharpe = _sharpe_from_equity(equity_curve, candle_interval_min)
     m.sortino = _sortino_from_equity(equity_curve, candle_interval_min)
     m.max_drawdown_pct = max(engine.max_drawdown, _max_dd_pct(equity_curve))
@@ -1596,8 +1662,10 @@ def _compute_basic_metrics(
     m.win_rate_pct = (engine.win_count / denom * 100.0) if denom > 0 else 0.0
     # Finite sentinel 999.0 when there are no losing trades — see note on the
     # aggregate path above. Keeps metrics strictly-numeric across save/reload.
-    m.profit_factor = (engine.gross_profit / engine.gross_loss) if engine.gross_loss > 0 else (
-        999.0 if engine.gross_profit > 0 else 0.0
+    m.profit_factor = (
+        (engine.gross_profit / engine.gross_loss)
+        if engine.gross_loss > 0
+        else (999.0 if engine.gross_profit > 0 else 0.0)
     )
     m.avg_win = (engine.gross_profit / engine.win_count) if engine.win_count > 0 else 0.0
     m.avg_loss = (engine.gross_loss / engine.loss_count) if engine.loss_count > 0 else 0.0
@@ -1607,6 +1675,7 @@ def _compute_basic_metrics(
 # ═══════════════════════════════════════════════════════════════
 # Convenience helpers
 # ═══════════════════════════════════════════════════════════════
+
 
 def new_experiment_id() -> str:
     return str(uuid.uuid4())
@@ -1623,20 +1692,24 @@ def make_quick_config(
     overrides: Optional[Dict[str, Dict[str, float]]] = None,
 ) -> BacktestConfig:
     """Build a backtest config with synthetic data — handy for tests and demos."""
-    return finalize_stamps(BacktestConfig(
-        name=name,
-        pairs=pairs,
-        mode=mode,
-        data_source="synthetic",
-        data_source_params_json=json.dumps({
-            "kind": kind,
-            "n_candles": n_candles,
-            "seed": seed,
-            "volatility": 0.02,
-        }),
-        param_overrides_json=json.dumps(overrides or {}),
-        random_seed=seed,
-    ))
+    return finalize_stamps(
+        BacktestConfig(
+            name=name,
+            pairs=pairs,
+            mode=mode,
+            data_source="synthetic",
+            data_source_params_json=json.dumps(
+                {
+                    "kind": kind,
+                    "n_candles": n_candles,
+                    "seed": seed,
+                    "volatility": 0.02,
+                }
+            ),
+            param_overrides_json=json.dumps(overrides or {}),
+            random_seed=seed,
+        )
+    )
 
 
 if __name__ == "__main__":  # simple CLI demo
@@ -1644,6 +1717,10 @@ if __name__ == "__main__":  # simple CLI demo
     print(f"[backtest] running demo: {cfg.name}  git={cfg.git_sha[:7]}  hash={cfg.param_hash[:8]}")
     res = BacktestRunner(cfg).run()
     m = res.metrics
-    print(f"[backtest] status={res.status}  ticks={res.candles_processed}  wall={res.wall_clock_seconds:.2f}s")
-    print(f"[backtest] return={m.total_return_pct:.2f}%  sharpe={m.sharpe:.2f}  "
-          f"maxDD={m.max_drawdown_pct:.2f}%  trades={m.total_trades}  win%={m.win_rate_pct:.1f}")
+    print(
+        f"[backtest] status={res.status}  ticks={res.candles_processed}  wall={res.wall_clock_seconds:.2f}s"
+    )
+    print(
+        f"[backtest] return={m.total_return_pct:.2f}%  sharpe={m.sharpe:.2f}  "
+        f"maxDD={m.max_drawdown_pct:.2f}%  trades={m.total_trades}  win%={m.win_rate_pct:.1f}"
+    )

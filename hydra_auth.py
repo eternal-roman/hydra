@@ -17,18 +17,20 @@ v2.17.1 hardening:
       python hydra_auth.py create-user <username> [--admin]
       python hydra_auth.py reset-password <username>
 """
-import sqlite3
+
+import base64
+import getpass
+import json
 import os
+import sqlite3
 import sys
 import time
-import json
-import getpass
-import jwt
-import base64
 from pathlib import Path
+from typing import Dict, Optional, Tuple
+
+import jwt
 from cryptography.fernet import Fernet
 from passlib.context import CryptContext
-from typing import Optional, Dict, Tuple
 
 JWT_ALGORITHM = "HS256"
 ACCESS_TOKEN_EXPIRE_MINUTES = 60 * 24 * 7  # 7 days
@@ -59,8 +61,7 @@ def _persist_state_file(state: dict) -> None:
             # Windows ACLs differ; best-effort only.
             pass
     except OSError as e:
-        print(f"[AUTH] WARNING: could not persist {AUTH_STATE_PATH}: {e}",
-              file=sys.stderr)
+        print(f"[AUTH] WARNING: could not persist {AUTH_STATE_PATH}: {e}", file=sys.stderr)
 
 
 def _resolve_secrets() -> Tuple[str, str]:
@@ -130,7 +131,7 @@ def init_db():
     """
     conn = sqlite3.connect(DB_PATH)
     c = conn.cursor()
-    c.execute('''
+    c.execute("""
         CREATE TABLE IF NOT EXISTS users (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             username TEXT UNIQUE NOT NULL,
@@ -138,9 +139,9 @@ def init_db():
             role TEXT DEFAULT 'user',
             created_at REAL
         )
-    ''')
+    """)
 
-    c.execute('''
+    c.execute("""
         CREATE TABLE IF NOT EXISTS api_keys (
             user_id INTEGER NOT NULL,
             exchange TEXT NOT NULL,
@@ -150,7 +151,7 @@ def init_db():
             PRIMARY KEY (user_id, exchange),
             FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
         )
-    ''')
+    """)
 
     c.execute("SELECT COUNT(*) FROM users")
     if c.fetchone()[0] == 0:
@@ -179,8 +180,10 @@ def create_user(username: str, password: str, role: str = "user") -> bool:
     try:
         conn = sqlite3.connect(DB_PATH)
         c = conn.cursor()
-        c.execute("INSERT INTO users (username, password_hash, role, created_at) VALUES (?, ?, ?, ?)",
-                  (username, password_hash, role, time.time()))
+        c.execute(
+            "INSERT INTO users (username, password_hash, role, created_at) VALUES (?, ?, ?, ?)",
+            (username, password_hash, role, time.time()),
+        )
         conn.commit()
         return True
     except sqlite3.IntegrityError:
@@ -214,8 +217,7 @@ def authenticate_user(username: str, password: str) -> Optional[Dict]:
     conn = sqlite3.connect(DB_PATH)
     c = conn.cursor()
     c.execute(
-        "SELECT id, username, password_hash, role FROM users "
-        "WHERE username = ? COLLATE NOCASE",
+        "SELECT id, username, password_hash, role FROM users WHERE username = ? COLLATE NOCASE",
         (username,),
     )
     user = c.fetchone()
@@ -268,18 +270,22 @@ def save_api_keys(user_id: int, exchange: str, api_key: str, api_secret: str) ->
     try:
         conn = sqlite3.connect(DB_PATH)
         c = conn.cursor()
-        c.execute("""
+        c.execute(
+            """
             INSERT INTO api_keys (user_id, exchange, api_key, api_secret_encrypted, created_at)
             VALUES (?, ?, ?, ?, ?)
             ON CONFLICT(user_id, exchange) DO UPDATE SET
             api_key = excluded.api_key,
             api_secret_encrypted = excluded.api_secret_encrypted,
             created_at = excluded.created_at
-        """, (user_id, exchange, api_key, encrypted_secret, time.time()))
+        """,
+            (user_id, exchange, api_key, encrypted_secret, time.time()),
+        )
         conn.commit()
         return True
     except Exception as e:
         import logging
+
         logging.error(f"Failed to save API keys: {e}")
         return False
     finally:
@@ -290,7 +296,10 @@ def get_api_keys(user_id: int, exchange: str) -> Optional[Dict[str, str]]:
     """Retrieve and decrypt API keys for a user/exchange."""
     conn = sqlite3.connect(DB_PATH)
     c = conn.cursor()
-    c.execute("SELECT api_key, api_secret_encrypted FROM api_keys WHERE user_id = ? AND exchange = ?", (user_id, exchange))
+    c.execute(
+        "SELECT api_key, api_secret_encrypted FROM api_keys WHERE user_id = ? AND exchange = ?",
+        (user_id, exchange),
+    )
     row = c.fetchone()
     conn.close()
 
@@ -303,6 +312,7 @@ def get_api_keys(user_id: int, exchange: str) -> Optional[Dict[str, str]]:
         return {"api_key": api_key, "api_secret": decrypted_secret}
     except Exception as e:
         import logging
+
         logging.error(f"Failed to decrypt API secret for user {user_id}: {e}")
         return None
 

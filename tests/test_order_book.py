@@ -5,16 +5,16 @@ wall detection, spread calculation, and edge cases.
 All tests use deterministic synthetic depth data.
 """
 
-import sys
 import os
+import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from hydra_engine import OrderBookAnalyzer
 
-
 # ═══════════════════════════════════════════════════════════════
 # HELPERS
 # ═══════════════════════════════════════════════════════════════
+
 
 def make_depth(bid_prices, bid_volumes, ask_prices, ask_volumes, nested=False):
     """Build a synthetic Kraken depth dict.
@@ -48,7 +48,7 @@ def bullish_depth(price=100.0, levels=5):
     bid_prices = [price - i * 0.1 for i in range(levels)]
     ask_prices = [price + 0.1 + i * 0.1 for i in range(levels)]
     bid_vols = [20.0] * levels  # 100 total
-    ask_vols = [5.0] * levels   # 25 total → ratio = 4.0
+    ask_vols = [5.0] * levels  # 25 total → ratio = 4.0
     return make_depth(bid_prices, bid_vols, ask_prices, ask_vols)
 
 
@@ -56,7 +56,7 @@ def bearish_depth(price=100.0, levels=5):
     """Heavy ask side — 3x more ask volume than bid."""
     bid_prices = [price - i * 0.1 for i in range(levels)]
     ask_prices = [price + 0.1 + i * 0.1 for i in range(levels)]
-    bid_vols = [5.0] * levels   # 25 total
+    bid_vols = [5.0] * levels  # 25 total
     ask_vols = [20.0] * levels  # 100 total → ratio = 0.25
     return make_depth(bid_prices, bid_vols, ask_prices, ask_vols)
 
@@ -64,6 +64,7 @@ def bearish_depth(price=100.0, levels=5):
 # ═══════════════════════════════════════════════════════════════
 # 1. BASIC PARSING
 # ═══════════════════════════════════════════════════════════════
+
 
 class TestParsing:
     def test_direct_format(self):
@@ -74,8 +75,10 @@ class TestParsing:
 
     def test_nested_format(self):
         depth = make_depth(
-            [100, 99.9], [10, 10],
-            [100.1, 100.2], [10, 10],
+            [100, 99.9],
+            [10, 10],
+            [100.1, 100.2],
+            [10, 10],
             nested=True,
         )
         result = OrderBookAnalyzer.analyze(depth)
@@ -116,6 +119,7 @@ class TestParsing:
 # 2. IMBALANCE RATIO
 # ═══════════════════════════════════════════════════════════════
 
+
 class TestImbalanceRatio:
     def test_balanced_ratio_is_one(self):
         depth = balanced_depth()
@@ -134,8 +138,10 @@ class TestImbalanceRatio:
 
     def test_exact_ratio_calculation(self):
         depth = make_depth(
-            [100], [30],
-            [100.1], [10],
+            [100],
+            [30],
+            [100.1],
+            [10],
         )
         result = OrderBookAnalyzer.analyze(depth)
         assert result["imbalance_ratio"] == 3.0
@@ -145,11 +151,14 @@ class TestImbalanceRatio:
 # 3. SPREAD CALCULATION
 # ═══════════════════════════════════════════════════════════════
 
+
 class TestSpread:
     def test_spread_bps(self):
         depth = make_depth(
-            [99.95], [10],
-            [100.05], [10],
+            [99.95],
+            [10],
+            [100.05],
+            [10],
         )
         result = OrderBookAnalyzer.analyze(depth)
         # Spread = 0.10, mid = 100.0, bps = 0.10/100.0 * 10000 = 10.0
@@ -157,16 +166,20 @@ class TestSpread:
 
     def test_tight_spread(self):
         depth = make_depth(
-            [99.999], [10],
-            [100.001], [10],
+            [99.999],
+            [10],
+            [100.001],
+            [10],
         )
         result = OrderBookAnalyzer.analyze(depth)
         assert result["spread_bps"] < 1.0
 
     def test_wide_spread(self):
         depth = make_depth(
-            [99.0], [10],
-            [101.0], [10],
+            [99.0],
+            [10],
+            [101.0],
+            [10],
         )
         result = OrderBookAnalyzer.analyze(depth)
         assert result["spread_bps"] > 100.0
@@ -175,6 +188,7 @@ class TestSpread:
 # ═══════════════════════════════════════════════════════════════
 # 4. WALL DETECTION
 # ═══════════════════════════════════════════════════════════════
+
 
 class TestWallDetection:
     def test_no_wall_uniform_volume(self):
@@ -186,8 +200,10 @@ class TestWallDetection:
     def test_bid_wall_detected(self):
         """A single bid level with >3x the average should trigger wall detection."""
         depth = make_depth(
-            [100, 99.9, 99.8, 99.7, 99.6], [100, 5, 5, 5, 5],  # avg=24, 100 > 24*3=72
-            [100.1, 100.2, 100.3, 100.4, 100.5], [10, 10, 10, 10, 10],
+            [100, 99.9, 99.8, 99.7, 99.6],
+            [100, 5, 5, 5, 5],  # avg=24, 100 > 24*3=72
+            [100.1, 100.2, 100.3, 100.4, 100.5],
+            [10, 10, 10, 10, 10],
         )
         result = OrderBookAnalyzer.analyze(depth)
         assert result["bid_wall"] is True
@@ -195,23 +211,29 @@ class TestWallDetection:
 
     def test_ask_wall_detected(self):
         depth = make_depth(
-            [100, 99.9, 99.8, 99.7, 99.6], [10, 10, 10, 10, 10],
-            [100.1, 100.2, 100.3, 100.4, 100.5], [5, 5, 5, 5, 100],  # avg=24, 100 > 24*3=72
+            [100, 99.9, 99.8, 99.7, 99.6],
+            [10, 10, 10, 10, 10],
+            [100.1, 100.2, 100.3, 100.4, 100.5],
+            [5, 5, 5, 5, 100],  # avg=24, 100 > 24*3=72
         )
         result = OrderBookAnalyzer.analyze(depth)
         assert result["ask_wall"] is True
 
     def test_both_walls(self):
         depth = make_depth(
-            [100, 99.9, 99.8], [200, 5, 5],  # avg=70, 200 > 70*3=210? No. Use bigger.
-            [100.1, 100.2, 100.3], [5, 5, 200],  # same
+            [100, 99.9, 99.8],
+            [200, 5, 5],  # avg=70, 200 > 70*3=210? No. Use bigger.
+            [100.1, 100.2, 100.3],
+            [5, 5, 200],  # same
         )
         # avg_bid = 210/3 = 70, 200 > 70*3=210? No. Let's use [500, 5, 5]: avg=170, 500>510? No.
         # Need single level > 3x avg. With [1000, 1, 1]: avg=334, 1000>1002? No.
         # The wall IS the average. Use more levels: [100, 1, 1, 1, 1]: avg=20.8, 100>62.4 YES.
         depth = make_depth(
-            [100, 99.9, 99.8, 99.7, 99.6], [100, 1, 1, 1, 1],  # avg=20.8, 100 > 62.4
-            [100.1, 100.2, 100.3, 100.4, 100.5], [1, 1, 1, 1, 100],  # avg=20.8, 100 > 62.4
+            [100, 99.9, 99.8, 99.7, 99.6],
+            [100, 1, 1, 1, 1],  # avg=20.8, 100 > 62.4
+            [100.1, 100.2, 100.3, 100.4, 100.5],
+            [1, 1, 1, 1, 100],  # avg=20.8, 100 > 62.4
         )
         result = OrderBookAnalyzer.analyze(depth)
         assert result["bid_wall"] is True
@@ -221,6 +243,7 @@ class TestWallDetection:
 # ═══════════════════════════════════════════════════════════════
 # 5. CONFIDENCE MODIFIER — BUY SIGNALS
 # ═══════════════════════════════════════════════════════════════
+
 
 class TestModifierBuy:
     def test_bullish_book_boosts_buy(self):
@@ -243,16 +266,20 @@ class TestModifierBuy:
     def test_modifier_capped_at_007(self):
         """Even with extreme imbalance, modifier should not exceed 0.07."""
         depth = make_depth(
-            [100], [1000],
-            [100.1], [1],
+            [100],
+            [1000],
+            [100.1],
+            [1],
         )
         result = OrderBookAnalyzer.analyze(depth, signal_action="BUY")
         assert result["confidence_modifier"] <= 0.07
 
     def test_negative_modifier_capped_at_minus_007(self):
         depth = make_depth(
-            [100], [1],
-            [100.1], [1000],
+            [100],
+            [1],
+            [100.1],
+            [1000],
         )
         result = OrderBookAnalyzer.analyze(depth, signal_action="BUY")
         assert result["confidence_modifier"] >= -0.07
@@ -260,8 +287,10 @@ class TestModifierBuy:
     def test_modifier_range_max_positive(self):
         """Strongly bullish book + BUY should not exceed +0.07."""
         depth = make_depth(
-            [100, 99, 98], [500, 400, 300],
-            [101, 102, 103], [50, 40, 30],
+            [100, 99, 98],
+            [500, 400, 300],
+            [101, 102, 103],
+            [50, 40, 30],
         )
         result = OrderBookAnalyzer.analyze(depth, signal_action="BUY")
         assert result["confidence_modifier"] <= 0.07
@@ -270,8 +299,10 @@ class TestModifierBuy:
     def test_modifier_range_max_negative(self):
         """Strongly bearish book + BUY should not go below -0.07."""
         depth = make_depth(
-            [100, 99, 98], [50, 40, 30],
-            [101, 102, 103], [500, 400, 300],
+            [100, 99, 98],
+            [50, 40, 30],
+            [101, 102, 103],
+            [500, 400, 300],
         )
         result = OrderBookAnalyzer.analyze(depth, signal_action="BUY")
         assert result["confidence_modifier"] >= -0.07
@@ -281,6 +312,7 @@ class TestModifierBuy:
 # ═══════════════════════════════════════════════════════════════
 # 6. CONFIDENCE MODIFIER — SELL SIGNALS
 # ═══════════════════════════════════════════════════════════════
+
 
 class TestModifierSell:
     def test_bullish_book_reduces_sell(self):
@@ -305,6 +337,7 @@ class TestModifierSell:
 # 7. CONFIDENCE MODIFIER — HOLD SIGNALS
 # ═══════════════════════════════════════════════════════════════
 
+
 class TestModifierHold:
     def test_hold_always_zero_modifier(self):
         """HOLD signals should never get a confidence modifier."""
@@ -316,6 +349,7 @@ class TestModifierHold:
 # ═══════════════════════════════════════════════════════════════
 # 8. EDGE CASES
 # ═══════════════════════════════════════════════════════════════
+
 
 class TestEdgeCases:
     def test_single_level_each_side(self):
@@ -338,8 +372,10 @@ class TestEdgeCases:
     def test_very_small_prices(self):
         """SOL/BTC trades at ~0.0012 — verify no division issues."""
         depth = make_depth(
-            [0.001200, 0.001199], [100, 100],
-            [0.001201, 0.001202], [100, 100],
+            [0.001200, 0.001199],
+            [100, 100],
+            [0.001201, 0.001202],
+            [100, 100],
         )
         result = OrderBookAnalyzer.analyze(depth)
         assert result["spread_bps"] > 0
@@ -372,12 +408,15 @@ class TestEdgeCases:
 #    plus the agent-level clamp formula: max(0.0, min(1.0, conf + mod))
 # ═══════════════════════════════════════════════════════════════
 
+
 class TestTotalModifierCap:
     def test_extreme_bullish_buy_capped_at_max(self):
         """Massively lopsided bid book on BUY must not exceed MAX_BOOK_MODIFIER (+0.07)."""
         depth = make_depth(
-            [100, 99, 98, 97, 96], [10000, 10000, 10000, 10000, 10000],
-            [101, 102, 103, 104, 105], [1, 1, 1, 1, 1],
+            [100, 99, 98, 97, 96],
+            [10000, 10000, 10000, 10000, 10000],
+            [101, 102, 103, 104, 105],
+            [1, 1, 1, 1, 1],
         )
         result = OrderBookAnalyzer.analyze(depth, signal_action="BUY")
         assert result["confidence_modifier"] > 0
@@ -386,8 +425,10 @@ class TestTotalModifierCap:
     def test_extreme_bearish_buy_capped_at_neg_max(self):
         """Massively lopsided ask book on BUY must not go below -MAX_BOOK_MODIFIER (-0.07)."""
         depth = make_depth(
-            [100, 99, 98, 97, 96], [1, 1, 1, 1, 1],
-            [101, 102, 103, 104, 105], [10000, 10000, 10000, 10000, 10000],
+            [100, 99, 98, 97, 96],
+            [1, 1, 1, 1, 1],
+            [101, 102, 103, 104, 105],
+            [10000, 10000, 10000, 10000, 10000],
         )
         result = OrderBookAnalyzer.analyze(depth, signal_action="BUY")
         assert result["confidence_modifier"] < 0
@@ -396,8 +437,10 @@ class TestTotalModifierCap:
     def test_extreme_bearish_sell_capped_at_max(self):
         """Massively lopsided ask book on SELL must not exceed MAX_BOOK_MODIFIER (+0.07)."""
         depth = make_depth(
-            [100, 99, 98, 97, 96], [1, 1, 1, 1, 1],
-            [101, 102, 103, 104, 105], [10000, 10000, 10000, 10000, 10000],
+            [100, 99, 98, 97, 96],
+            [1, 1, 1, 1, 1],
+            [101, 102, 103, 104, 105],
+            [10000, 10000, 10000, 10000, 10000],
         )
         result = OrderBookAnalyzer.analyze(depth, signal_action="SELL")
         assert result["confidence_modifier"] > 0
@@ -412,8 +455,10 @@ class TestTotalModifierCap:
         the agent formula to a low starting confidence.
         """
         depth = make_depth(
-            [100, 99, 98, 97, 96], [1, 1, 1, 1, 1],
-            [101, 102, 103, 104, 105], [10000, 10000, 10000, 10000, 10000],
+            [100, 99, 98, 97, 96],
+            [1, 1, 1, 1, 1],
+            [101, 102, 103, 104, 105],
+            [10000, 10000, 10000, 10000, 10000],
         )
         result = OrderBookAnalyzer.analyze(depth, signal_action="BUY")
         mod = result["confidence_modifier"]
@@ -429,8 +474,10 @@ class TestTotalModifierCap:
         Same agent formula as above, applied to a high starting confidence.
         """
         depth = make_depth(
-            [100, 99, 98, 97, 96], [10000, 10000, 10000, 10000, 10000],
-            [101, 102, 103, 104, 105], [1, 1, 1, 1, 1],
+            [100, 99, 98, 97, 96],
+            [10000, 10000, 10000, 10000, 10000],
+            [101, 102, 103, 104, 105],
+            [1, 1, 1, 1, 1],
         )
         result = OrderBookAnalyzer.analyze(depth, signal_action="BUY")
         mod = result["confidence_modifier"]
@@ -444,6 +491,7 @@ class TestTotalModifierCap:
 # ═══════════════════════════════════════════════════════════════
 # TEST RUNNER
 # ═══════════════════════════════════════════════════════════════
+
 
 def run_tests():
     test_classes = [
@@ -482,9 +530,9 @@ def run_tests():
                 errors.append((cls.__name__, method_name, e))
                 print(f"  ERROR {cls.__name__}.{method_name}: {e}")
 
-    print(f"\n  {'='*60}")
+    print(f"\n  {'=' * 60}")
     print(f"  Order Book Tests: {passed}/{total} passed, {failed} failed")
-    print(f"  {'='*60}")
+    print(f"  {'=' * 60}")
 
     if errors:
         print("\n  FAILURES:")

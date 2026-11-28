@@ -1,4 +1,5 @@
 """DailyBarSeries: 1h → UTC-day aggregation, seeding, forming-day exclusion."""
+
 import sys
 from pathlib import Path
 
@@ -31,8 +32,8 @@ def test_forming_day_excluded_until_complete():
     s = DailyBarSeries()
     base = 100 * DAY
     s.update_1h(base, 10, 12, 9, 11, 1.0)
-    assert s.completed_bars(now_ts=base + 3600) == []          # still forming
-    assert len(s.completed_bars(now_ts=base + DAY)) == 1        # boundary = complete
+    assert s.completed_bars(now_ts=base + 3600) == []  # still forming
+    assert len(s.completed_bars(now_ts=base + DAY)) == 1  # boundary = complete
 
 
 def test_seed_never_overwrites_1h_built_day():
@@ -42,8 +43,8 @@ def test_seed_never_overwrites_1h_built_day():
     s.seed([h(base, 99, 99, 99, 99, 99.0), h(base - DAY, 5, 6, 4, 5, 1.0)])
     bars = s.completed_bars(now_ts=base + 2 * DAY)
     assert [b.day for b in bars] == [99, 100]
-    assert bars[1].close == 11                                  # 1h data won
-    assert bars[0].close == 5                                   # seed filled the gap
+    assert bars[1].close == 11  # 1h data won
+    assert bars[0].close == 5  # seed filled the gap
 
 
 def test_seed_idempotent_and_sorted():

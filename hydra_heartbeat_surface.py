@@ -23,8 +23,10 @@ from collections import deque
 from pathlib import Path
 from typing import Any, Deque, Dict, List, Optional
 
-# Assets whose flow classifier failed the real-tape promote gate
-# (HONEST_FINDINGS). Surface still shows p_up if a process is running,
+# SOL and ZEC failed the flow promote gate. BTC and ETH also miss the
+# 0.70 bar on the leak-fixed rescore and stay display-only
+# (research/ORDER_FLOW_S3_RESULTS.md). Surface still shows p_up if a
+# process is running,
 # but flags flow_gate_fail so the UI does not present them as edge.
 # Bases — quote does not change the verdict (ZEC/USDC is still ZEC flow).
 FLOW_GATE_FAIL_ASSETS = frozenset({"SOL/USD", "ZEC/USD"})
@@ -97,20 +99,24 @@ def read_status(
     try:
         raw = json.loads(Path(path).read_text(encoding="utf-8"))
     except (OSError, ValueError, TypeError, json.JSONDecodeError):
-        return {"status": "no_opinion", "why": "missing", "p_up": None,
-                "active": False}
+        return {"status": "no_opinion", "why": "missing", "p_up": None, "active": False}
 
     if raw.get("tainted"):
-        return {"status": "no_opinion", "why": "tainted", "p_up": None,
-                "active": False, "ts": raw.get("ts"), "tainted": True}
+        return {
+            "status": "no_opinion",
+            "why": "tainted",
+            "p_up": None,
+            "active": False,
+            "ts": raw.get("ts"),
+            "tainted": True,
+        }
 
     try:
         ts = float(raw.get("ts") or 0.0)
     except (TypeError, ValueError):
         ts = 0.0
     if now - ts > stale_s:
-        return {"status": "no_opinion", "why": "stale", "p_up": None,
-                "active": False, "ts": ts}
+        return {"status": "no_opinion", "why": "stale", "p_up": None, "active": False, "ts": ts}
 
     p_up = raw.get("p_up")
     try:
@@ -163,7 +169,9 @@ class HeartbeatSurface:
             return {}
         now = time.time()
         block: Dict[str, Any] = {
-            "status": "no_opinion", "why": "missing", "p_up": None,
+            "status": "no_opinion",
+            "why": "missing",
+            "p_up": None,
             "active": False,
         }
         chosen = None
@@ -190,11 +198,13 @@ class HeartbeatSurface:
             prev = self._last_ts.get(pair)
             hist = self._history.setdefault(pair, deque(maxlen=HISTORY_MAX))
             if prev is None or ts != prev:
-                hist.append({
-                    "ts": ts,
-                    "p_up": float(block["p_up"]),
-                    "L": block.get("L"),
-                })
+                hist.append(
+                    {
+                        "ts": ts,
+                        "p_up": float(block["p_up"]),
+                        "L": block.get("L"),
+                    }
+                )
                 self._last_ts[pair] = ts
             block["history"] = list(hist)
         else:

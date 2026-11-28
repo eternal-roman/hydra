@@ -5,6 +5,7 @@ PLACEMENT_FAILED rows, so a failure loop evicted real fills (then deleted from
 disk by the next rolling write) and could evict a PLACED row, after which its
 terminal event was dropped and the engine kept a phantom position.
 """
+
 import os
 import sys
 
@@ -25,9 +26,11 @@ def _agent(rows, cap):
 
 
 def test_failures_go_first_and_placed_rows_survive():
-    rows = ([_row("PLACED", "0-working")]
-            + [_row("FILLED", f"1-fill-{i}") for i in range(3)]
-            + [_row("PLACEMENT_FAILED", f"2-fail-{i}") for i in range(5)])
+    rows = (
+        [_row("PLACED", "0-working")]
+        + [_row("FILLED", f"1-fill-{i}") for i in range(3)]
+        + [_row("PLACEMENT_FAILED", f"2-fail-{i}") for i in range(5)]
+    )
     a = _agent(rows, cap=4)
     a._trim_journal()
     tags = [r["placed_at"] for r in a.order_journal]
@@ -35,8 +38,7 @@ def test_failures_go_first_and_placed_rows_survive():
 
 
 def test_oldest_terminal_rows_go_after_failures_but_never_placed():
-    rows = ([_row("PLACED", "0-working")]
-            + [_row("FILLED", f"1-fill-{i}") for i in range(4)])
+    rows = [_row("PLACED", "0-working")] + [_row("FILLED", f"1-fill-{i}") for i in range(4)]
     a = _agent(rows, cap=2)
     a._trim_journal()
     tags = [r["placed_at"] for r in a.order_journal]

@@ -35,14 +35,14 @@ from .features import compute_features, fresh_low_days
 from .model import Artifact, gate as model_gate, score as model_score
 from .setups import Setup, causal_setups, entry_index
 
-MIN_BARS = 90          # ATR14 + swing/vol/shock lookbacks + margin
+MIN_BARS = 90  # ATR14 + swing/vol/shock lookbacks + margin
 
 
 @dataclass
 class S3Signal:
     asset: str
     model_loaded: bool
-    stage: str                      # none | scored_b0 | entryable_b1
+    stage: str  # none | scored_b0 | entryable_b1
     score: Optional[float] = None
     gated: bool = False
     degraded: bool = False
@@ -53,25 +53,25 @@ class S3Signal:
 
 
 class S3Strategy:
-    def __init__(self, artifact: Artifact,
-                 universe: tuple[str, ...] = ("BTC/USD", "ETH/USD", "ZEC/USD")):
+    def __init__(
+        self, artifact: Artifact, universe: tuple[str, ...] = ("BTC/USD", "ETH/USD", "ZEC/USD")
+    ):
         self.artifact = artifact
         self.universe = tuple(universe)
-        self.series: dict[str, DailyBarSeries] = {a: DailyBarSeries()
-                                                  for a in self.universe}
+        self.series: dict[str, DailyBarSeries] = {a: DailyBarSeries() for a in self.universe}
 
     def seed(self, asset: str, rows: list[dict]) -> None:
         self.series[asset].seed(rows)
 
-    def on_1h(self, asset: str, ts: float, o: float, h: float, low: float,
-              c: float, v: float) -> None:
+    def on_1h(
+        self, asset: str, ts: float, o: float, h: float, low: float, c: float, v: float
+    ) -> None:
         self.series[asset].update_1h(ts, o, h, low, c, v)
 
     def evaluate(self, asset: str, now_ts: Optional[float] = None) -> S3Signal:
         now_ts = _time.time() if now_ts is None else now_ts
         model = self.artifact.models.get(asset)
-        sig = S3Signal(asset=asset, model_loaded=model is not None,
-                       stage="none")
+        sig = S3Signal(asset=asset, model_loaded=model is not None, stage="none")
         bars = self.series[asset].completed_bars(now_ts)
         sig.n_bars = len(bars)
         if model is None:
@@ -86,8 +86,7 @@ class S3Strategy:
         breadth_ok = True
         for member in self.universe:
             mbars = self.series[member].completed_bars(now_ts)
-            if len(mbars) < 21 or (mbars and bars and
-                                   mbars[-1].day < bars[-1].day - 2):
+            if len(mbars) < 21 or (mbars and bars and mbars[-1].day < bars[-1].day - 2):
                 breadth_ok = False
                 sig.reasons.append(f"breadth_member_missing:{member}")
             low_days[member] = fresh_low_days(mbars)
@@ -95,9 +94,12 @@ class S3Strategy:
         setups = causal_setups(bars)
         last_idx = len(bars) - 1
         b0 = [s for s in setups if s.bounce_idx == last_idx]
-        b1 = [s for s in setups if s.bounce_idx == last_idx - 1
-              and entry_index(bars, s, 1) == last_idx]
-        picked = (b1 or b0)
+        b1 = [
+            s
+            for s in setups
+            if s.bounce_idx == last_idx - 1 and entry_index(bars, s, 1) == last_idx
+        ]
+        picked = b1 or b0
         if not picked:
             return sig
         s = picked[-1]

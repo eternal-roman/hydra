@@ -38,13 +38,12 @@ class DailyBar:
 
 
 class _DayAgg:
-    __slots__ = ("open", "high", "low", "close", "volume",
-                 "first_1h", "last_1h")
+    __slots__ = ("open", "high", "low", "close", "volume", "first_1h", "last_1h")
 
     def __init__(self, o, h, low, c, v, first_1h=None, last_1h=None):
         self.open, self.high, self.low, self.close = o, h, low, c
         self.volume = v
-        self.first_1h = first_1h      # None => seed-built day
+        self.first_1h = first_1h  # None => seed-built day
         self.last_1h = last_1h
 
 
@@ -52,17 +51,15 @@ class DailyBarSeries:
     def __init__(self) -> None:
         self._days: dict[int, _DayAgg] = {}
 
-    def update_1h(self, ts: float, o: float, h: float, low: float,
-                  c: float, v: float) -> None:
+    def update_1h(self, ts: float, o: float, h: float, low: float, c: float, v: float) -> None:
         """Fold one completed 1h candle (ts = its OPEN, seconds) into its
         UTC day. Handles out-of-order delivery: open/close follow the
         earliest/latest 1h timestamp seen, extremes and volume always
         accumulate."""
         day = int(ts) // DAY_S
         cur = self._days.get(day)
-        if cur is None or cur.first_1h is None:   # new day or seed-built
-            self._days[day] = _DayAgg(o, h, low, c, v,
-                                      first_1h=float(ts), last_1h=float(ts))
+        if cur is None or cur.first_1h is None:  # new day or seed-built
+            self._days[day] = _DayAgg(o, h, low, c, v, first_1h=float(ts), last_1h=float(ts))
             return
         cur.high = max(cur.high, h)
         cur.low = min(cur.low, low)
@@ -81,15 +78,27 @@ class DailyBarSeries:
             cur = self._days.get(day)
             if cur is not None and cur.first_1h is not None:
                 continue
-            self._days[day] = _DayAgg(float(r["open"]), float(r["high"]),
-                                      float(r["low"]), float(r["close"]),
-                                      float(r["volume"]))
+            self._days[day] = _DayAgg(
+                float(r["open"]),
+                float(r["high"]),
+                float(r["low"]),
+                float(r["close"]),
+                float(r["volume"]),
+            )
 
     def completed_bars(self, now_ts: float) -> list[DailyBar]:
         """All bars whose UTC day has fully elapsed at now_ts, ascending.
         A day D is complete iff (D+1)*86400 <= now_ts."""
         last_complete = int((now_ts - DAY_S) // DAY_S)
-        return [DailyBar(open_ts=float(day * DAY_S), open=a.open, high=a.high,
-                         low=a.low, close=a.close, volume=a.volume)
-                for day, a in sorted(self._days.items())
-                if day <= last_complete]
+        return [
+            DailyBar(
+                open_ts=float(day * DAY_S),
+                open=a.open,
+                high=a.high,
+                low=a.low,
+                close=a.close,
+                volume=a.volume,
+            )
+            for day, a in sorted(self._days.items())
+            if day <= last_complete
+        ]

@@ -3,6 +3,7 @@
 Covers every rule R1–R10 in both firing and non-firing configurations,
 plus stacking behavior and force_hold precedence.
 """
+
 import os
 
 import pytest
@@ -16,16 +17,11 @@ from hydra_quant_rules import (
     FUNDING_EXTREME_BPS,
     MULTIPLIER_CLAMP_MAX,
     QFE_MIN_PROFIT_PCT,
-    QfeResult,
-    RuleFiring,
-    RuleResult,
     SQUEEZE_PENALTY,
     STALENESS_SECONDS_MAX,
-    STALE_FIELDS_FOR_FORCE_HOLD,
     apply_rules,
     evaluate_qfe,
 )
-
 
 FRESH_INDICATORS_BALANCED = {
     "funding_bps_8h": 5.0,
@@ -178,21 +174,18 @@ def test_r7_does_not_fire_below_threshold():
 
 
 def test_r8_boost_on_crowded_long_sell():
-    r = apply_rules("SELL", {"positioning_bias": "crowded_long"},
-                    FRESH_INDICATORS_BALANCED)
+    r = apply_rules("SELL", {"positioning_bias": "crowded_long"}, FRESH_INDICATORS_BALANCED)
     assert "R8" in [f.rule_id for f in r.triggered]
     assert r.size_multiplier == pytest.approx(CONTRARIAN_BOOST)
 
 
 def test_r8_boost_on_crowded_short_buy():
-    r = apply_rules("BUY", {"positioning_bias": "crowded_short"},
-                    FRESH_INDICATORS_BALANCED)
+    r = apply_rules("BUY", {"positioning_bias": "crowded_short"}, FRESH_INDICATORS_BALANCED)
     assert "R8" in [f.rule_id for f in r.triggered]
 
 
 def test_r8_does_not_fire_on_aligned_direction():
-    r = apply_rules("BUY", {"positioning_bias": "crowded_long"},
-                    FRESH_INDICATORS_BALANCED)
+    r = apply_rules("BUY", {"positioning_bias": "crowded_long"}, FRESH_INDICATORS_BALANCED)
     assert "R8" not in [f.rule_id for f in r.triggered]
 
 
@@ -200,9 +193,14 @@ def test_r8_does_not_fire_on_aligned_direction():
 
 
 def test_r10_force_hold_on_multiple_null_indicators():
-    qi = {"funding_bps_8h": None, "oi_price_regime": None,
-          "basis_apr_pct": 10.0, "cvd_divergence_sigma": 0.5,
-          "oi_delta_1h_pct": 0.1, "staleness_s": 30}
+    qi = {
+        "funding_bps_8h": None,
+        "oi_price_regime": None,
+        "basis_apr_pct": 10.0,
+        "cvd_divergence_sigma": 0.5,
+        "oi_delta_1h_pct": 0.1,
+        "staleness_s": 30,
+    }
     # 2 nulls (funding, oi_regime) → R10 fires
     r = apply_rules("BUY", {}, qi)
     assert r.force_hold is True
@@ -315,10 +313,12 @@ def test_r10_synthetic_with_stale_funding_and_cvd_still_trips():
 
 def test_multiple_size_rules_stack_multiplicatively():
     # R3 (0.5) + R5 (0.7) + R7 (0.5) = 0.175
-    qi = dict(FRESH_INDICATORS_BALANCED,
-              oi_price_regime="short_squeeze",
-              basis_apr_pct=BASIS_EUPHORIC_APR_PCT + 5,
-              cvd_divergence_sigma=-2.5)
+    qi = dict(
+        FRESH_INDICATORS_BALANCED,
+        oi_price_regime="short_squeeze",
+        basis_apr_pct=BASIS_EUPHORIC_APR_PCT + 5,
+        cvd_divergence_sigma=-2.5,
+    )
     r = apply_rules("BUY", {}, qi)
     ids = {f.rule_id for f in r.triggered}
     assert {"R3", "R5", "R7"} <= ids
@@ -336,15 +336,12 @@ def test_r8_boost_stacks_with_penalties():
     ids = {f.rule_id for f in r.triggered}
     assert "R7" in ids
     assert "R8" in ids
-    assert r.size_multiplier == pytest.approx(
-        CVD_DIVERGENCE_PENALTY * CONTRARIAN_BOOST
-    )
+    assert r.size_multiplier == pytest.approx(CVD_DIVERGENCE_PENALTY * CONTRARIAN_BOOST)
 
 
 def test_size_multiplier_clamped_max():
     # No rule produces > 1.5 today, but defend the invariant anyway.
-    r = apply_rules("HOLD", {"positioning_bias": "balanced"},
-                    FRESH_INDICATORS_BALANCED)
+    r = apply_rules("HOLD", {"positioning_bias": "balanced"}, FRESH_INDICATORS_BALANCED)
     assert r.size_multiplier <= MULTIPLIER_CLAMP_MAX
 
 
@@ -579,9 +576,13 @@ def test_qfe_integration_with_r1_force_hold_on_prior_buy_context():
 def test_qfe_integration_with_r10_force_hold():
     """Simulate R10 (stale data) blocking a profitable exit.
     QFE should override if position is in profit and no squeeze catalyst."""
-    qi = {"funding_bps_8h": None, "oi_price_regime": None,
-          "basis_apr_pct": None, "cvd_divergence_sigma": None,
-          "oi_delta_1h_pct": None}
+    qi = {
+        "funding_bps_8h": None,
+        "oi_price_regime": None,
+        "basis_apr_pct": None,
+        "cvd_divergence_sigma": None,
+        "oi_delta_1h_pct": None,
+    }
     rule_result = apply_rules("SELL", {}, qi)
     assert rule_result.force_hold is True, "R10 should fire"
 
@@ -600,8 +601,14 @@ def test_module_contains_no_order_placement_references():
     path = os.path.join(os.path.dirname(__file__), "..", "hydra_quant_rules.py")
     src = open(path, encoding="utf-8").read()
     for pattern in (
-        "place_order", "sendOrder", "sendorder", "api_key", "apiKey",
-        "futures.order", "futures_order", "open_position",
+        "place_order",
+        "sendOrder",
+        "sendorder",
+        "api_key",
+        "apiKey",
+        "futures.order",
+        "futures_order",
+        "open_position",
     ):
         assert pattern not in src, (
             f"SPOT-ONLY INVARIANT VIOLATED: '{pattern}' in hydra_quant_rules.py"

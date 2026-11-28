@@ -21,6 +21,7 @@ Usage:
     python tools/abi_quantum_kernel_killtest.py \
         [--out research/data/abi/quantum_kernel_killtest.json]
 """
+
 from __future__ import annotations
 
 import argparse
@@ -51,6 +52,7 @@ MIN_AUC_EDGE = 0.03
 
 # ── features ────────────────────────────────────────────────────────────
 
+
 def _wilder_rsi(closes: np.ndarray, t: int, period: int = 14) -> float:
     if t < period:
         return 50.0
@@ -73,19 +75,21 @@ def featurize(closes: np.ndarray):
     logc = np.log(closes)
     r1 = np.diff(logc, prepend=np.nan)
     for t in range(21, len(closes) - 1):
-        win = closes[t - 19: t + 1]
+        win = closes[t - 19 : t + 1]
         sd = win.std()
-        rv = np.nanstd(r1[t - 19: t + 1])
+        rv = np.nanstd(r1[t - 19 : t + 1])
         if sd <= 0 or rv <= 0:
             continue
-        xs.append([
-            logc[t] - logc[t - 1],
-            logc[t] - logc[t - 5],
-            logc[t] - logc[t - 20],
-            _wilder_rsi(closes, t) / 100.0,
-            (closes[t] - win.mean()) / sd,
-            math.log(rv),
-        ])
+        xs.append(
+            [
+                logc[t] - logc[t - 1],
+                logc[t] - logc[t - 5],
+                logc[t] - logc[t - 20],
+                _wilder_rsi(closes, t) / 100.0,
+                (closes[t] - win.mean()) / sd,
+                math.log(rv),
+            ]
+        )
         nxt = closes[t + 1] / closes[t] - 1.0
         ys.append(1 if nxt > 0 else 0)
         rets.append(nxt)
@@ -95,14 +99,18 @@ def featurize(closes: np.ndarray):
 
 # ── quantum kernel (numpy statevector, verified against Qiskit) ─────────
 
+
 def _zz_phase_table(n: int):
     """Bit matrix for all 2^n basis states (qubit i = bit i, little-endian
     like Qiskit) and pair-parity matrix for the full-entanglement ZZ map."""
-    idx = np.arange(2 ** n)
+    idx = np.arange(2**n)
     bits = ((idx[:, None] >> np.arange(n)[None, :]) & 1).astype(float)
     pairs = [(i, j) for i in range(n) for j in range(i + 1, n)]
-    parity = np.stack([np.logical_xor(bits[:, i], bits[:, j]) for i, j in pairs],
-                      axis=1).astype(float) if pairs else np.zeros((2 ** n, 0))
+    parity = (
+        np.stack([np.logical_xor(bits[:, i], bits[:, j]) for i, j in pairs], axis=1).astype(float)
+        if pairs
+        else np.zeros((2**n, 0))
+    )
     return bits, parity, pairs
 
 
@@ -111,7 +119,7 @@ def zz_states(X: np.ndarray, reps: int = REPS) -> np.ndarray:
     [0, pi]). U = prod_reps [diag(exp(i*2*phase(b))) H^n], phase(b) =
     sum_i x_i b_i + sum_{i<j} (pi-x_i)(pi-x_j) (b_i XOR b_j)."""
     n = X.shape[1]
-    dim = 2 ** n
+    dim = 2**n
     bits, parity, pairs = _zz_phase_table(n)
     # H^n as a dense matrix (dim <= 64 here)
     h1 = np.array([[1, 1], [1, -1]]) / math.sqrt(2)
@@ -154,9 +162,8 @@ def qiskit_crosscheck(X: np.ndarray) -> dict:
 
 # ── walk-forward ────────────────────────────────────────────────────────
 
-ARMS = ("logistic", "rbf_svm", "poly2_svm", "rbf_svm_cv", "quantum_svm",
-        "quantum_svm_bw")
-PRIMARY_QK = "quantum_svm_bw"          # Amendment A1: the steelman arm
+ARMS = ("logistic", "rbf_svm", "poly2_svm", "rbf_svm_cv", "quantum_svm", "quantum_svm_bw")
+PRIMARY_QK = "quantum_svm_bw"  # Amendment A1: the steelman arm
 CLASSICAL = ("logistic", "rbf_svm", "poly2_svm", "rbf_svm_cv")
 QK_BANDWIDTHS = (0.05, 0.1, 0.2, 0.5, 1.0)
 RBF_GAMMAS = (0.01, 0.03, 0.1, 0.3, 1.0)
@@ -178,8 +185,10 @@ def _qk_fit(Xtr, ytr, s):
 def _qk_scores(Xtr, ytr, Xte, s):
     m, Str = _qk_fit(Xtr, ytr, s)
     Ste = zz_states(_qk_angles(Xtr, Xte, s))
-    return (m.decision_function(fidelity_kernel(Ste, Str)),
-            m.decision_function(fidelity_kernel(Str, Str)))
+    return (
+        m.decision_function(fidelity_kernel(Ste, Str)),
+        m.decision_function(fidelity_kernel(Str, Str)),
+    )
 
 
 def _inner_pick(Xtr, ytr, candidates, score_fn):
@@ -211,17 +220,20 @@ def _fit_predict(arm: str, Xtr, ytr, Xte):
         m = SVC(C=1.0, kernel="poly", degree=2).fit(Ztr, ytr)
         return m.decision_function(Zte), m.decision_function(Ztr)
     if arm == "rbf_svm_cv":
+
         def _rbf(aX, ay, bX, g):
             m_ = SVC(C=1.0, kernel="rbf", gamma=g).fit(aX, ay)
             return m_.decision_function(bX)
+
         g = _inner_pick(Ztr, ytr, RBF_GAMMAS, _rbf)
         m = SVC(C=1.0, kernel="rbf", gamma=g).fit(Ztr, ytr)
         return m.decision_function(Zte), m.decision_function(Ztr)
     if arm == "quantum_svm":
         return _qk_scores(Xtr, ytr, Xte, 1.0)
     if arm == "quantum_svm_bw":
-        s_bw = _inner_pick(Xtr, ytr, QK_BANDWIDTHS,
-                           lambda aX, ay, bX, c: _qk_scores(aX, ay, bX, c)[0])
+        s_bw = _inner_pick(
+            Xtr, ytr, QK_BANDWIDTHS, lambda aX, ay, bX, c: _qk_scores(aX, ay, bX, c)[0]
+        )
         return _qk_scores(Xtr, ytr, Xte, s_bw)
     raise ValueError(arm)
 
@@ -241,9 +253,11 @@ def walk_forward(X, y, folds):
             scores[arm].append(s_te)
             thresholds[arm].append(np.full(len(te), np.median(s_tr)))
         order.extend(te)
-    return ({a: np.concatenate(v) if v else np.array([]) for a, v in scores.items()},
-            {a: np.concatenate(v) if v else np.array([]) for a, v in thresholds.items()},
-            np.array(order, dtype=int))
+    return (
+        {a: np.concatenate(v) if v else np.array([]) for a, v in scores.items()},
+        {a: np.concatenate(v) if v else np.array([]) for a, v in thresholds.items()},
+        np.array(order, dtype=int),
+    )
 
 
 def expanding_folds(n: int):
@@ -287,8 +301,11 @@ def judge(y, scores, rng):
         "qk_minus_best_classical": round(edge, 4),
         "diff_ci95": [round(float(d_lo), 4), round(float(d_hi), 4)],
         "qk_auc_ci95": [round(float(q_lo), 4), round(float(q_hi), 4)],
-        "criteria": {"c1_edge_ge_0.03": bool(c1), "c2_diff_ci_excludes_0": bool(c2),
-                     "c3_qk_ci_excludes_0.5": bool(c3)},
+        "criteria": {
+            "c1_edge_ge_0.03": bool(c1),
+            "c2_diff_ci_excludes_0": bool(c2),
+            "c3_qk_ci_excludes_0.5": bool(c3),
+        },
         "verdict": "SURVIVES" if (c1 and c2 and c3) else "KILLED",
     }
 
@@ -301,20 +318,23 @@ def economic_readout(y_rets, scores, thresholds):
         equity, prev = 1.0, False
         for want, r in zip(long, y_rets):
             if want != prev:
-                equity *= (1.0 - FEE_PER_SIDE)
+                equity *= 1.0 - FEE_PER_SIDE
             if want:
-                equity *= (1.0 + r)
+                equity *= 1.0 + r
             prev = want
         if prev:
-            equity *= (1.0 - FEE_PER_SIDE)
-        out[arm] = {"ret_pct": round((equity - 1.0) * 100.0, 2),
-                    "time_in_market": round(float(long.mean()), 3)}
+            equity *= 1.0 - FEE_PER_SIDE
+        out[arm] = {
+            "ret_pct": round((equity - 1.0) * 100.0, 2),
+            "time_in_market": round(float(long.mean()), 3),
+        }
     bh = float(np.prod(1.0 + y_rets)) * (1.0 - FEE_PER_SIDE) ** 2
     out["always_long"] = {"ret_pct": round((bh - 1.0) * 100.0, 2), "time_in_market": 1.0}
     return out
 
 
 # ── datasets ────────────────────────────────────────────────────────────
+
 
 def _segments_daily():
     for p in PAIRS:
@@ -341,13 +361,18 @@ def run_candle_dataset(segments, rng):
         X, y, rets, _ = featurize(closes)
         if feature_sample is None and len(X) >= 24:
             lo, hi = X.min(0), X.max(0)
-            feature_sample = np.clip((X[:24] - lo) / np.where(hi > lo, hi - lo, 1.0), 0, 1) * math.pi
+            feature_sample = (
+                np.clip((X[:24] - lo) / np.where(hi > lo, hi - lo, 1.0), 0, 1) * math.pi
+            )
         scores, thr, order = walk_forward(X, y, expanding_folds(len(X)))
         if len(order) == 0:
             continue
-        per_segment[name] = {"n_samples": int(len(X)), "n_oos": int(len(order)),
-                             "auc": {a: round(_auc(y[order], scores[a]), 4) for a in ARMS},
-                             "up_rate_oos": round(float(y[order].mean()), 3)}
+        per_segment[name] = {
+            "n_samples": int(len(X)),
+            "n_oos": int(len(order)),
+            "auc": {a: round(_auc(y[order], scores[a]), 4) for a in ARMS},
+            "up_rate_oos": round(float(y[order].mean()), 3),
+        }
         all_y.append(y[order])
         all_r.append(rets[order])
         for a in ARMS:
@@ -357,8 +382,11 @@ def run_candle_dataset(segments, rng):
     r = np.concatenate(all_r)
     scores = {a: np.concatenate(v) for a, v in all_scores.items()}
     thr = {a: np.concatenate(v) for a, v in all_thr.items()}
-    return {"per_segment": per_segment, "pooled": judge(y, scores, rng),
-            "economic_long_only": economic_readout(r, scores, thr)}, feature_sample
+    return {
+        "per_segment": per_segment,
+        "pooled": judge(y, scores, rng),
+        "economic_long_only": economic_readout(r, scores, thr),
+    }, feature_sample
 
 
 def run_s3_dataset(rng):
@@ -383,8 +411,9 @@ def run_s3_dataset(rng):
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--out", default=str(ROOT / "research" / "data" / "abi"
-                                         / "quantum_kernel_killtest.json"))
+    ap.add_argument(
+        "--out", default=str(ROOT / "research" / "data" / "abi" / "quantum_kernel_killtest.json")
+    )
     args = ap.parse_args()
     rng = np.random.default_rng(SEED)
 
@@ -394,21 +423,36 @@ def main() -> None:
     d3 = run_s3_dataset(rng)
     result = {
         "registration": "research/data/abi/quantum_kernel_REGISTRATION.md",
-        "feature_map": {"name": "ZZFeatureMap", "reps": REPS, "entanglement": "full",
-                        "qubits": 6, "simulation": "exact statevector (numpy)"},
+        "feature_map": {
+            "name": "ZZFeatureMap",
+            "reps": REPS,
+            "entanglement": "full",
+            "qubits": 6,
+            "simulation": "exact statevector (numpy)",
+        },
         "qiskit_crosscheck": crosscheck,
-        "fixed_hyperparameters": {"svm_C": 1.0, "rbf_gamma": "scale", "poly_degree": 2,
-                                  "logistic_C": 1.0, "first_train": FIRST_TRAIN,
-                                  "test_block": TEST_BLOCK, "bootstrap": BOOT, "seed": SEED},
+        "fixed_hyperparameters": {
+            "svm_C": 1.0,
+            "rbf_gamma": "scale",
+            "poly_degree": 2,
+            "logistic_C": 1.0,
+            "first_train": FIRST_TRAIN,
+            "test_block": TEST_BLOCK,
+            "bootstrap": BOOT,
+            "seed": SEED,
+        },
         "D1_next_day_direction": d1,
         "D2_next_hour_direction": d2,
         "D3_s3_second_stage": d3,
     }
-    verdicts = {k: result[k]["pooled"]["verdict"] if "pooled" in result[k] else result[k]["verdict"]
-                for k in ("D1_next_day_direction", "D2_next_hour_direction", "D3_s3_second_stage")}
-    result["verdict"] = {"per_dataset": verdicts,
-                         "frame": "SURVIVES" if any(v == "SURVIVES" for v in verdicts.values())
-                         else "KILLED"}
+    verdicts = {
+        k: result[k]["pooled"]["verdict"] if "pooled" in result[k] else result[k]["verdict"]
+        for k in ("D1_next_day_direction", "D2_next_hour_direction", "D3_s3_second_stage")
+    }
+    result["verdict"] = {
+        "per_dataset": verdicts,
+        "frame": "SURVIVES" if any(v == "SURVIVES" for v in verdicts.values()) else "KILLED",
+    }
     Path(args.out).parent.mkdir(parents=True, exist_ok=True)
     Path(args.out).write_text(json.dumps(result, indent=2) + "\n")
     print(json.dumps(result["verdict"], indent=2))

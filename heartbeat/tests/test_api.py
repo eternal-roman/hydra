@@ -3,17 +3,19 @@
 import asyncio
 import json
 
+from helpers import base_config, mk_trade
+
 from heartbeat.api import TcpStatusServer, status_payload, write_status_file
 from heartbeat.engine.pipeline import HeartbeatPipeline
-from helpers import base_config, mk_trade
 
 
 def _pipe_with_data():
     cfg = base_config()
     pipe = HeartbeatPipeline(cfg, "BTC/USD", "1h")
     for i in range(10):
-        pipe.feed_trade(mk_trade(3600.0 + i * 10, 100.0 + i,
-                                 side="buy" if i % 2 else "sell", tid=i + 1))
+        pipe.feed_trade(
+            mk_trade(3600.0 + i * 10, 100.0 + i, side="buy" if i % 2 else "sell", tid=i + 1)
+        )
     return pipe
 
 
@@ -43,8 +45,7 @@ def test_tcp_query_roundtrip():
     pipe = _pipe_with_data()
 
     async def scenario():
-        server = TcpStatusServer(
-            lambda: status_payload("BTC/USD", "1h", pipe, pipe.monitor))
+        server = TcpStatusServer(lambda: status_payload("BTC/USD", "1h", pipe, pipe.monitor))
         await server.start("127.0.0.1", 0)  # ephemeral port
         reader, writer = await asyncio.open_connection("127.0.0.1", server.port)
         for _ in range(3):  # repeated queries on one connection
