@@ -1,5 +1,5 @@
 {
-  "purpose": "Re-score heartbeat after the resolve_idx labeler fix. A checkpoint at or after the resolving candle is dropped. Historical PASS AUCs in HONEST_FINDINGS predate this fix.",
+  "purpose": "Re-score heartbeat after the resolve_idx labeler fix. A checkpoint at or after the resolving candle is dropped. The July PASS table in research/ORDER_FLOW_S3_RESULTS.md predates this fix.",
   "weights_written": false,
   "enabled_tiers_in_replay": [
     0,

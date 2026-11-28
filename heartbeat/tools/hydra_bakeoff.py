@@ -9,8 +9,8 @@ Protocol (data decides; no hand-tuned thresholds):
      when the pair's P(up) at the just-closed candle is below a
      threshold. Thresholds are per-pair percentiles (P20/P35/P50/P65) of
      that pair's own posterior distribution over the TRAIN segment —
-     never hand-picked absolutes (HONEST_FINDINGS #4: the absolute level
-     is regime-dominated).                                 -> GATED arms.
+     never hand-picked absolutes (the absolute level is regime-dominated;
+     see research/ORDER_FLOW_S3_RESULTS.md).               -> GATED arms.
   4. INVERSE control: veto BUYs when P(up) is ABOVE the same thresholds.
      If gating low-P(up) helps while gating high-P(up) hurts, the signal
      direction is consistent; if both "help", the gate is just trading
