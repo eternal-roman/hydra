@@ -391,26 +391,29 @@ class TestEmptyDbAndBrokenKeys(unittest.TestCase):
     def test_empty_db_login_offers_create_and_does_not_insert(self):
         with tempfile.TemporaryDirectory() as tmp:
             env = _fresh_auth_env(Path(tmp))
-            r = _run_in_subprocess(env, (
-                "import json, hydra_auth, hydra_ws_server;"
-                "from pathlib import Path;"
-                + self._broadcaster() +
-                "ack = hydra_ws_server.DashboardBroadcaster._handle_login("
-                "b, {'username': 'new-operator', 'password': 'first-pw'});"
-                "assert ack.get('code') == 'account_required', ack;"
-                "assert ack.get('can_create') is True, ack;"
-                "assert ack.get('bootstrap_required') is True, ack;"
-                "assert ack.get('success') is False;"
-                "assert 'c0de00' not in json.dumps(ack);"
-                "assert hydra_auth.count_users() == 0;"
-                "tok = Path(hydra_auth.DB_PATH).parent / 'ws_token.json';"
-                "b.TOKEN_FILES = [tok];"
-                "b.TOKEN_FILE_SENTINELS = {};"
-                "b._write_token_files();"
-                "body = tok.read_text();"
-                "assert 'c0de00' not in body and 'bootstrap' not in body, body;"
-                "print('OK')"
-            ))
+            r = _run_in_subprocess(
+                env,
+                (
+                    "import json, hydra_auth, hydra_ws_server;"
+                    "from pathlib import Path;"
+                    + self._broadcaster()
+                    + "ack = hydra_ws_server.DashboardBroadcaster._handle_login("
+                    "b, {'username': 'new-operator', 'password': 'first-pw'});"
+                    "assert ack.get('code') == 'account_required', ack;"
+                    "assert ack.get('can_create') is True, ack;"
+                    "assert ack.get('bootstrap_required') is True, ack;"
+                    "assert ack.get('success') is False;"
+                    "assert 'c0de00' not in json.dumps(ack);"
+                    "assert hydra_auth.count_users() == 0;"
+                    "tok = Path(hydra_auth.DB_PATH).parent / 'ws_token.json';"
+                    "b.TOKEN_FILES = [tok];"
+                    "b.TOKEN_FILE_SENTINELS = {};"
+                    "b._write_token_files();"
+                    "body = tok.read_text();"
+                    "assert 'c0de00' not in body and 'bootstrap' not in body, body;"
+                    "print('OK')"
+                ),
+            )
             self.assertEqual(r.returncode, 0, r.stderr)
             self.assertIn("OK", r.stdout)
 
@@ -419,8 +422,8 @@ class TestEmptyDbAndBrokenKeys(unittest.TestCase):
             env = _fresh_auth_env(Path(tmp))
             script = (
                 "import asyncio, json, hydra_auth, hydra_ws_server\n"
-                + self._broadcaster().replace(";", "\n") +
-                "\n"
+                + self._broadcaster().replace(";", "\n")
+                + "\n"
                 "class WS:\n"
                 "    def __init__(self):\n"
                 "        self.sent = []\n"
@@ -534,22 +537,28 @@ class TestEmptyDbAndBrokenKeys(unittest.TestCase):
 
     def test_bad_encryption_key_still_allows_login(self):
         with tempfile.TemporaryDirectory() as tmp:
-            env = _fresh_auth_env(Path(tmp), {
-                "HYDRA_ENCRYPTION_KEY": "not-a-valid-fernet-key",
-            })
-            r = _run_in_subprocess(env, (
-                "import hydra_auth, hydra_ws_server;"
-                "assert hydra_auth.fernet is None;"
-                "assert hydra_auth.create_user('op', 'pw', role='admin');"
-                "b = hydra_ws_server.DashboardBroadcaster.__new__("
-                "hydra_ws_server.DashboardBroadcaster);"
-                "ack = hydra_ws_server.DashboardBroadcaster._handle_login("
-                "b, {'username': 'op', 'password': 'pw'});"
-                "assert ack.get('success') and ack.get('keys_status') == 'unreadable', ack;"
-                "saved = hydra_auth.save_api_keys(ack['user']['id'], 'kraken', 'k', 's');"
-                "assert saved is False;"
-                "print('OK')"
-            ))
+            env = _fresh_auth_env(
+                Path(tmp),
+                {
+                    "HYDRA_ENCRYPTION_KEY": "not-a-valid-fernet-key",
+                },
+            )
+            r = _run_in_subprocess(
+                env,
+                (
+                    "import hydra_auth, hydra_ws_server;"
+                    "assert hydra_auth.fernet is None;"
+                    "assert hydra_auth.create_user('op', 'pw', role='admin');"
+                    "b = hydra_ws_server.DashboardBroadcaster.__new__("
+                    "hydra_ws_server.DashboardBroadcaster);"
+                    "ack = hydra_ws_server.DashboardBroadcaster._handle_login("
+                    "b, {'username': 'op', 'password': 'pw'});"
+                    "assert ack.get('success') and ack.get('keys_status') == 'unreadable', ack;"
+                    "saved = hydra_auth.save_api_keys(ack['user']['id'], 'kraken', 'k', 's');"
+                    "assert saved is False;"
+                    "print('OK')"
+                ),
+            )
             self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
             self.assertIn("unusable", r.stderr)
             self.assertIn("OK", r.stdout)
@@ -557,19 +566,22 @@ class TestEmptyDbAndBrokenKeys(unittest.TestCase):
     def test_login_server_start_is_idempotent(self):
         with tempfile.TemporaryDirectory() as tmp:
             env = _fresh_auth_env(Path(tmp))
-            r = _run_in_subprocess(env, (
-                "import hydra_ws_server\n"
-                "class T:\n"
-                "    def is_alive(self):\n"
-                "        return True\n"
-                "b = hydra_ws_server.DashboardBroadcaster.__new__("
-                "hydra_ws_server.DashboardBroadcaster)\n"
-                "t = T()\n"
-                "b._thread = t\n"
-                "b.start()\n"
-                "assert b._thread is t\n"
-                "print('OK')\n"
-            ))
+            r = _run_in_subprocess(
+                env,
+                (
+                    "import hydra_ws_server\n"
+                    "class T:\n"
+                    "    def is_alive(self):\n"
+                    "        return True\n"
+                    "b = hydra_ws_server.DashboardBroadcaster.__new__("
+                    "hydra_ws_server.DashboardBroadcaster)\n"
+                    "t = T()\n"
+                    "b._thread = t\n"
+                    "b.start()\n"
+                    "assert b._thread is t\n"
+                    "print('OK')\n"
+                ),
+            )
             self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
             self.assertIn("OK", r.stdout)
 

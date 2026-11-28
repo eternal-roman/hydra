@@ -231,10 +231,13 @@ def authenticate_user(username: str, password: str) -> Optional[Dict]:
         verified = pwd_context.verify(password, p_hash)
     except Exception as e:
         import logging
+
         # A reset that left a non-bcrypt hash must not take the login
         # server down. The caller reports it as a failed sign-in.
         logging.error(
-            "password verify failed for %s: %s", u_name, type(e).__name__,
+            "password verify failed for %s: %s",
+            u_name,
+            type(e).__name__,
         )
         return None
     if verified:
@@ -264,6 +267,7 @@ def save_api_keys(user_id: int, exchange: str, api_key: str, api_secret: str) ->
     """Securely encrypt and save API keys for a user/exchange."""
     if fernet is None:
         import logging
+
         logging.error("Refusing to save API keys: encryption key is unusable")
         return False
     encrypted_secret = fernet.encrypt(api_secret.encode()).decode()
@@ -353,8 +357,7 @@ def get_user(username: str) -> Optional[Dict]:
     conn = sqlite3.connect(DB_PATH)
     try:
         row = conn.execute(
-            "SELECT id, username, role FROM users "
-            "WHERE username = ? COLLATE NOCASE",
+            "SELECT id, username, role FROM users WHERE username = ? COLLATE NOCASE",
             (username,),
         ).fetchone()
     finally:
