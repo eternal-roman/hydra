@@ -80,6 +80,7 @@ _RETRY_SAFE_HEADS = frozenset(
     }
 )
 
+import hydra_platform
 from hydra_pair_registry import (
     ASSET_ALIASES as _REGISTRY_ASSET_ALIASES,
     STAKED_SUFFIXES as _REGISTRY_STAKED_SUFFIXES,
@@ -233,10 +234,10 @@ class KrakenCLI:
 
     @staticmethod
     def version() -> str:
-        """Return the installed kraken-cli version from WSL, or 'unknown' on failure."""
+        """Return the installed kraken-cli version, or 'unknown' on failure."""
         try:
-            result = subprocess.run(
-                [
+            if hydra_platform.uses_wsl():
+                cmd = [
                     "wsl",
                     "-d",
                     WSL_DISTRO,
@@ -244,7 +245,11 @@ class KrakenCLI:
                     "bash",
                     "-c",
                     "source ~/.cargo/env && kraken --version 2>/dev/null",
-                ],
+                ]
+            else:
+                cmd = ["kraken", "--version"]
+            result = subprocess.run(
+                cmd,
                 capture_output=True,
                 text=True,
                 timeout=5,
@@ -309,17 +314,54 @@ class KrakenCLI:
         return cmd_str, env
 
     @classmethod
+    def _native_argv(cls, shell_body: str) -> tuple:
+        """(argv, env) for a kraken shell body on Linux or macOS.
+
+        ``kraken`` is taken from PATH. ``source ~/.cargo/env`` is a WSL
+        install detail and is not required. Credentials stay in the
+        child environment and are never placed on argv.
+        """
+        body = shell_body.strip()
+        prefix = "source ~/.cargo/env && "
+        if body.startswith(prefix):
+            body = body[len(prefix) :].strip()
+        if body.startswith("exec "):
+            body = body[5:].strip()
+        body = body.replace("2>/dev/null", "").strip()
+        env = os.environ.copy()
+        if any(tok in body for tok in ("&&", ";", "|", ">", "<")):
+            return ["bash", "-c", body], env
+        return shlex.split(body), env
+
+    @classmethod
+    def wrap_shell(cls, shell_body: str) -> tuple:
+        """(argv, env) for a long-lived or one-shot kraken shell body.
+
+        Windows: ``wsl -d $HYDRA_WSL_DISTRO -- bash -c ...`` with
+        credentials forwarded via ``WSLENV`` (see ``forward_credentials``).
+        Linux and macOS: ``kraken`` on PATH, no WSL.
+        """
+        if hydra_platform.uses_wsl():
+            cmd_str, env = cls.forward_credentials(shell_body)
+            return ["wsl", "-d", WSL_DISTRO, "--", "bash", "-c", cmd_str], env
+        return cls._native_argv(shell_body)
+
+    @classmethod
     def _build_invocation(cls, args: list) -> tuple:
         """Return (argv, env) for a kraken CLI call.
 
         Every arg is passed through `shlex.quote` before being joined
-        into the bash -c string — internal callers use typed numerics
-        and known-good pair names today, but the companion/dashboard
+        into the bash -c string on Windows — internal callers use typed
+        numerics and known-good pair names today, but the companion/dashboard
         surface is growing and a single unescaped caller would grant
         RCE in the WSL environment. v2.15.0 hardens the boundary.
+        Linux and macOS pass the same args as a direct ``kraken`` argv.
 
-        Credential handling lives in `forward_credentials`.
+        Credential handling on Windows lives in `forward_credentials`.
+        Native calls never put secrets on argv.
         """
+        if not hydra_platform.uses_wsl():
+            return ["kraken", *[str(a) for a in args], "-o", "json"], os.environ.copy()
         quoted = " ".join(shlex.quote(str(a)) for a in args)
         cmd_str, env = cls.forward_credentials("source ~/.cargo/env")
         cmd_str += f" && kraken {quoted} -o json 2>/dev/null"

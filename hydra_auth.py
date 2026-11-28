@@ -7,17 +7,28 @@ v2.17.1 hardening:
   the state file is a fallback so that a forgotten env var does not
   invalidate all sessions or make previously-encrypted API secrets
   undecryptable on the next process start.
-- No hardcoded `admin/admin` default. First-run admin creation requires
-  `HYDRA_ADMIN_PASSWORD`; otherwise a bootstrap instruction is printed
-  and no user is seeded. For manual provisioning use the CLI:
+- No hardcoded `admin/admin` default. An empty users table gets one
+  local admin with a random password that is never printed and never
+  sent to the dashboard. That row stays unconfirmed until this machine
+  sets a username and password. `HYDRA_ADMIN_PASSWORD`, when set on an
+  empty table, seeds `admin` already confirmed. A table that already
+  has accounts is marked confirmed and is not replaced. A typed login
+  never inserts a user.
+  For manual provisioning use the CLI:
       python hydra_auth.py create-user <username> [--admin]
       python hydra_auth.py reset-password <username>
+
+  A new install keeps the users database, the auth state, and `.env`
+  in the per-user runtime directory. An existing file in the repo stays
+  there. `python hydra_auth.py` points the path variables at those files.
+  Importing this module does not.
 """
 
 import base64
 import getpass
 import json
 import os
+import secrets
 import sqlite3
 import sys
 import time
@@ -28,8 +39,17 @@ import jwt
 from cryptography.fernet import Fernet
 from passlib.context import CryptContext
 
+import hydra_platform
+
 JWT_ALGORITHM = "HS256"
 ACCESS_TOKEN_EXPIRE_MINUTES = 60 * 24 * 7  # 7 days
+
+# `python hydra_auth.py` on a new install uses the runtime directory.
+# Importing this module (tests, the agent) does not redirect: the agent
+# and the launchers set HYDRA_AUTH_* before this import when they are
+# the process entry. An existing repo file is left where it is.
+if __name__ == "__main__":
+    hydra_platform.apply_runtime_secret_env()
 
 DB_PATH = os.environ.get("HYDRA_AUTH_DB_PATH", "hydra_users.db")
 AUTH_STATE_PATH = Path(os.environ.get("HYDRA_AUTH_STATE_PATH", "hydra_auth_state.json"))
@@ -98,65 +118,108 @@ def _resolve_secrets() -> Tuple[str, str]:
     return jwt_secret, enc_key
 
 
+def _build_fernet(key: str):
+    """None when the key cannot encrypt. Sign-in must still work."""
+    try:
+        return Fernet(key.encode() if isinstance(key, str) else key)
+    except Exception as e:
+        print(
+            "[AUTH] WARNING: encryption key is unusable "
+            f"({type(e).__name__}). Sign-in still works. Stored API secrets "
+            "cannot be read until HYDRA_ENCRYPTION_KEY or "
+            f"{AUTH_STATE_PATH} holds a valid Fernet key.",
+            file=sys.stderr,
+        )
+        return None
+
+
 SECRET_KEY, ENCRYPTION_KEY = _resolve_secrets()
-fernet = Fernet(ENCRYPTION_KEY.encode())
+fernet = _build_fernet(ENCRYPTION_KEY)
 
 pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
+
+
+def _ensure_setup_column(conn: sqlite3.Connection) -> None:
+    """Existing accounts are confirmed. A new install sets the flag itself."""
+    cols = {row[1] for row in conn.execute("PRAGMA table_info(users)")}
+    if "setup_confirmed" not in cols:
+        conn.execute("ALTER TABLE users ADD COLUMN setup_confirmed INTEGER NOT NULL DEFAULT 1")
 
 
 def init_db():
     """Initialize the SQLite database for user credentials.
 
-    Seeds an admin user iff `HYDRA_ADMIN_PASSWORD` is set and the users
-    table is empty. Never seeds a default/known password.
+    An empty table with `HYDRA_ADMIN_PASSWORD` set seeds a confirmed
+    admin. Otherwise it seeds one unconfirmed local admin whose password
+    is random and is not printed. A table that already has rows is left
+    in place and marked confirmed.
     """
-    conn = sqlite3.connect(DB_PATH)
-    c = conn.cursor()
-    c.execute("""
-        CREATE TABLE IF NOT EXISTS users (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            username TEXT UNIQUE NOT NULL,
-            password_hash TEXT NOT NULL,
-            role TEXT DEFAULT 'user',
-            created_at REAL
-        )
-    """)
-
-    c.execute("""
-        CREATE TABLE IF NOT EXISTS api_keys (
-            user_id INTEGER NOT NULL,
-            exchange TEXT NOT NULL,
-            api_key TEXT NOT NULL,
-            api_secret_encrypted TEXT NOT NULL,
-            created_at REAL,
-            PRIMARY KEY (user_id, exchange),
-            FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
-        )
-    """)
-
-    c.execute("SELECT COUNT(*) FROM users")
-    if c.fetchone()[0] == 0:
-        admin_password = os.environ.get("HYDRA_ADMIN_PASSWORD")
-        if admin_password:
-            admin_hash = pwd_context.hash(admin_password)
-            c.execute(
-                "INSERT INTO users (username, password_hash, role, created_at) VALUES (?, ?, ?, ?)",
-                ("admin", admin_hash, "admin", time.time()),
+    conn = sqlite3.connect(DB_PATH, timeout=5)
+    try:
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS users (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                username TEXT UNIQUE NOT NULL,
+                password_hash TEXT NOT NULL,
+                role TEXT DEFAULT 'user',
+                created_at REAL,
+                setup_confirmed INTEGER NOT NULL DEFAULT 1
             )
-            print("[AUTH] Seeded admin user from HYDRA_ADMIN_PASSWORD.", file=sys.stderr)
-        else:
-            print(
-                "[AUTH] No users in auth DB. Set HYDRA_ADMIN_PASSWORD and "
-                "restart, or run: python hydra_auth.py create-user <username>",
-                file=sys.stderr,
+        """)
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS api_keys (
+                user_id INTEGER NOT NULL,
+                exchange TEXT NOT NULL,
+                api_key TEXT NOT NULL,
+                api_secret_encrypted TEXT NOT NULL,
+                created_at REAL,
+                PRIMARY KEY (user_id, exchange),
+                FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
             )
-    conn.commit()
-    conn.close()
+        """)
+        _ensure_setup_column(conn)
+        conn.commit()
+        conn.execute("BEGIN IMMEDIATE")
+        count = conn.execute("SELECT COUNT(*) FROM users").fetchone()[0]
+        if count == 0:
+            admin_password = os.environ.get("HYDRA_ADMIN_PASSWORD")
+            if admin_password:
+                admin_hash = pwd_context.hash(admin_password)
+                conn.execute(
+                    "INSERT INTO users "
+                    "(username, password_hash, role, created_at, setup_confirmed) "
+                    "VALUES (?, ?, ?, ?, 1)",
+                    ("admin", admin_hash, "admin", time.time()),
+                )
+                print("[AUTH] Seeded admin user from HYDRA_ADMIN_PASSWORD.", file=sys.stderr)
+            else:
+                # Random name and password. Neither is printed or returned.
+                conn.execute(
+                    "INSERT INTO users "
+                    "(username, password_hash, role, created_at, setup_confirmed) "
+                    "VALUES (?, ?, ?, ?, 0)",
+                    (
+                        secrets.token_hex(8),
+                        pwd_context.hash(secrets.token_urlsafe(32)),
+                        "admin",
+                        time.time(),
+                    ),
+                )
+                print("[AUTH] This machine is waiting for local setup.", file=sys.stderr)
+        conn.commit()
+    finally:
+        conn.close()
 
 
 def create_user(username: str, password: str, role: str = "user") -> bool:
-    """Create a new user. Returns True if successful, False if exists."""
+    """Create a new user. Returns True if successful, False if exists.
+
+    Refuses while local setup is still pending so a second row cannot
+    hide the unconfirmed account. Claim that row with confirm_local_setup.
+    """
     username = (username or "").strip()
+    if not username or not password or setup_pending():
+        return False
     password_hash = pwd_context.hash(password)
     try:
         conn = sqlite3.connect(DB_PATH)
@@ -208,7 +271,20 @@ def authenticate_user(username: str, password: str) -> Optional[Dict]:
         return None
 
     user_id, u_name, p_hash, role = user
-    if pwd_context.verify(password, p_hash):
+    try:
+        verified = pwd_context.verify(password, p_hash)
+    except Exception as e:
+        import logging
+
+        # A reset that left a non-bcrypt hash must not take the login
+        # server down. The caller reports it as a failed sign-in.
+        logging.error(
+            "password verify failed for %s: %s",
+            u_name,
+            type(e).__name__,
+        )
+        return None
+    if verified:
         return {"id": user_id, "username": u_name, "role": role}
     return None
 
@@ -233,6 +309,11 @@ def verify_token(token: str) -> Optional[Dict]:
 
 def save_api_keys(user_id: int, exchange: str, api_key: str, api_secret: str) -> bool:
     """Securely encrypt and save API keys for a user/exchange."""
+    if fernet is None:
+        import logging
+
+        logging.error("Refusing to save API keys: encryption key is unusable")
+        return False
     encrypted_secret = fernet.encrypt(api_secret.encode()).decode()
     try:
         conn = sqlite3.connect(DB_PATH)
@@ -299,6 +380,121 @@ def get_api_keys_by_username(username: str, exchange: str) -> Optional[Dict[str,
     return get_api_keys(row[0], exchange)
 
 
+def setup_pending() -> bool:
+    """True only when the single account has not been confirmed."""
+    conn = sqlite3.connect(DB_PATH, timeout=5)
+    try:
+        rows = conn.execute("SELECT setup_confirmed FROM users").fetchall()
+    finally:
+        conn.close()
+    return len(rows) == 1 and int(rows[0][0] or 0) == 0
+
+
+def confirm_local_setup(
+    username: str,
+    password: str,
+    role: Optional[str] = None,
+) -> Optional[Dict]:
+    """Replace the one unconfirmed account. None when setup is not pending.
+
+    Does not reveal the previous username. `role`, when passed, is
+    `admin` or `user`; otherwise the seeded role is kept.
+    """
+    username = (username or "").strip()
+    if not username or not password:
+        return None
+    if role is not None and role not in ("admin", "user"):
+        return None
+    try:
+        password_hash = pwd_context.hash(password)
+    except Exception:
+        return None
+    conn = sqlite3.connect(DB_PATH, timeout=5)
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        rows = conn.execute("SELECT id, setup_confirmed FROM users").fetchall()
+        if len(rows) != 1 or int(rows[0][1] or 0) != 0:
+            conn.rollback()
+            return None
+        user_id = rows[0][0]
+        if role is None:
+            conn.execute(
+                "UPDATE users SET username = ?, password_hash = ?, "
+                "setup_confirmed = 1 WHERE id = ?",
+                (username, password_hash, user_id),
+            )
+        else:
+            conn.execute(
+                "UPDATE users SET username = ?, password_hash = ?, role = ?, "
+                "setup_confirmed = 1 WHERE id = ?",
+                (username, password_hash, role, user_id),
+            )
+        conn.commit()
+    except sqlite3.IntegrityError:
+        conn.rollback()
+        return None
+    finally:
+        conn.close()
+    return get_user(username)
+
+
+def count_users() -> int:
+    conn = sqlite3.connect(DB_PATH)
+    try:
+        row = conn.execute("SELECT COUNT(*) FROM users").fetchone()
+        return int(row[0] if row else 0)
+    finally:
+        conn.close()
+
+
+def user_exists(username: str) -> bool:
+    return get_user(username) is not None
+
+
+def get_user(username: str) -> Optional[Dict]:
+    """id, username, and role from the database. No password."""
+    username = (username or "").strip()
+    if not username:
+        return None
+    conn = sqlite3.connect(DB_PATH)
+    try:
+        row = conn.execute(
+            "SELECT id, username, role FROM users WHERE username = ? COLLATE NOCASE",
+            (username,),
+        ).fetchone()
+    finally:
+        conn.close()
+    if not row:
+        return None
+    return {"id": row[0], "username": row[1], "role": row[2]}
+
+
+def kraken_key_status(username: str, exchange: str = "kraken") -> str:
+    """`ready`, `missing`, or `unreadable`. Never raises or returns secrets."""
+    if fernet is None:
+        return "unreadable"
+    username = (username or "").strip()
+    if not username:
+        return "missing"
+    conn = sqlite3.connect(DB_PATH)
+    try:
+        row = conn.execute(
+            "SELECT k.api_secret_encrypted FROM api_keys k "
+            "JOIN users u ON u.id = k.user_id "
+            "WHERE u.username = ? COLLATE NOCASE AND k.exchange = ?",
+            (username, exchange),
+        ).fetchone()
+    finally:
+        conn.close()
+    if not row or not row[0]:
+        return "missing"
+    try:
+        fernet.decrypt(str(row[0]).encode())
+    except Exception:
+        return "unreadable"
+    return "ready"
+
+
 def _read_cli_password(username: str) -> Optional[str]:
     password = os.environ.get("HYDRA_NEW_USER_PASSWORD") or getpass.getpass(
         f"Password for {username}: "
@@ -318,6 +514,13 @@ def _cli_create_user(argv):
     password = _read_cli_password(username)
     if password is None:
         return 2
+    if setup_pending():
+        if confirm_local_setup(username, password, role=role):
+            label = "admin user" if role == "admin" else "user"
+            print(f"[AUTH] Created {label} '{username}'.")
+            return 0
+        print("[AUTH] Could not save this account.", file=sys.stderr)
+        return 1
     if create_user(username, password, role=role):
         label = "admin user" if role == "admin" else "user"
         print(f"[AUTH] Created {label} '{username}'.")

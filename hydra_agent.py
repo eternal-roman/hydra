@@ -48,20 +48,20 @@ for _stream in (sys.stdout, sys.stderr):
 
         logging.warning(f"Ignored exception: {e}")
 
-# Load .env file if present (no dependency needed)
-_env_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env")
-if os.path.exists(_env_path):
-    with open(_env_path) as _f:
-        for _line in _f:
-            _line = _line.strip()
-            if _line and not _line.startswith("#") and "=" in _line:
-                _k, _v = _line.split("=", 1)
-                _v = _v.strip()
-                # Strip surrounding quotes (single or double)
-                if len(_v) >= 2 and _v[0] == _v[-1] and _v[0] in ('"', "'"):
-                    _v = _v[1:-1]
-                if _v and _k.strip() not in os.environ:
-                    os.environ[_k.strip()] = _v
+# Secret paths before any import that binds hydra_auth.DB_PATH.
+# `python hydra_agent.py` and the launchers resolve the per-user runtime
+# directory when the repo file is absent. A library import (tests) only
+# reads a repo `.env` that is already there, and does not open the
+# operator profile.
+import hydra_platform
+
+if __name__ == "__main__":
+    hydra_platform.apply_runtime_secret_env()
+    hydra_platform.load_dotenv_file()
+else:
+    _repo_env = hydra_platform.repo_root() / ".env"
+    if _repo_env.is_file():
+        hydra_platform.load_dotenv_file(_repo_env)
 
 from hydra_engine import (
     SIZING_COMPETITION,
@@ -415,6 +415,7 @@ class HydraAgent:
         reset_params: bool = False,
         resume: bool = False,
         demo: bool = False,
+        broadcaster: Optional[DashboardBroadcaster] = None,
     ):
         self.pairs = pairs
         # Derive the active TradingTriangle from the pair list. None when
@@ -447,6 +448,7 @@ class HydraAgent:
         self.demo = bool(demo)
         self.paper = True if self.demo else paper
         self.candle_interval = candle_interval
+        print(hydra_platform.platform_boot_line())
         self.running = True
         self.start_time = None
         self.order_journal: List[Dict[str, Any]] = []
@@ -590,8 +592,9 @@ class HydraAgent:
         except Exception as e:
             print(f"  [WARN] Heartbeat surface unavailable: {e}")
 
-        # Dashboard broadcaster
-        self.broadcaster = DashboardBroadcaster(port=ws_port)
+        # Dashboard broadcaster. main() may already be listening so a
+        # Kraken failure during pair discovery cannot take sign-in down.
+        self.broadcaster = broadcaster or DashboardBroadcaster(port=ws_port)
 
         # ─── Backtest subsystem (v2.10.0, Phase 6) ─────────────────────
         # Strictly additive. Kill-switchable via HYDRA_BACKTEST_DISABLED=1
@@ -6611,6 +6614,7 @@ class HydraAgent:
             # "Total Balance" showed real money next to paper P&L and fills.
             "paper": bool(getattr(self, "paper", False)),
             "demo": bool(getattr(self, "demo", False)),
+            "platform": hydra_platform.platform_fact(),
             "ai_brain": self.brain.get_stats() if self.brain else None,
         }
 
@@ -6689,8 +6693,9 @@ class HydraAgent:
             print(f"  Trading: {trade_mode} | Sizing: {sizing_mode} | No Kraken / no API keys")
         else:
             cli_version = KrakenCLI.version()
+            via = "WSL" if hydra_platform.uses_wsl() else "PATH"
             print(
-                f"  Trading: {trade_mode} | Sizing: {sizing_mode} | Kraken CLI v{cli_version} (WSL)"
+                f"  Trading: {trade_mode} | Sizing: {sizing_mode} | Kraken CLI v{cli_version} ({via})"
             )
         print(f"  {brain_status}")
         if is_demo:
@@ -7186,6 +7191,11 @@ def main():
     add_config_args(parser)
 
     args = parser.parse_args()
+    # Login, account create, and Settings live on this socket. Bind it
+    # before any Kraken call so a bad API key cannot take the UI down.
+    login_ws = DashboardBroadcaster(port=args.ws_port)
+    login_ws.start()
+    print(f"  [WS] Login server starting on ws://{login_ws.host}:{login_ws.port}")
     if args.pairs.strip().lower() == "auto":
         if args.demo:
             print("  [AUTO-PAIRS] --demo has no exchange account; using the default core pairs")
@@ -7196,7 +7206,14 @@ def main():
                 f"\n  [AUTO-PAIRS] Discovering held assets (quote preference: "
                 f"USDC if funded, else {_dq})..."
             )
-            pairs = discover_portfolio_pairs(default_quote=_dq)
+            try:
+                pairs = discover_portfolio_pairs(default_quote=_dq)
+            except Exception as e:
+                print(
+                    f"  [AUTO-PAIRS] discovery failed ({type(e).__name__}: {e}) "
+                    f"— using the default cores. Sign-in stays up."
+                )
+                pairs = [f"BTC/{_dq}", f"ETH/{_dq}", f"ZEC/{_dq}"]
     else:
         pairs = [p.strip() for p in args.pairs.split(",")]
     candle_interval = args.candle_interval
@@ -7245,6 +7262,7 @@ def main():
         reset_params=args.reset_params,
         resume=args.resume and not args.demo,
         demo=args.demo,
+        broadcaster=login_ws,
     )
     agent.run()
 
