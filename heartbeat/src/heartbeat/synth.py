@@ -15,7 +15,7 @@ ground truth to find:
 IMPORTANT HONESTY NOTE: metrics computed on this tape validate the
 MACHINERY (the pipeline can separate the two archetypes when they exist),
 not the market hypothesis. Real-market numbers require the real tape
-(see HONEST_FINDINGS.md).
+(see research/ORDER_FLOW_S3_RESULTS.md).
 
 Everything derives from random.Random(seed) — no wall clock anywhere.
 """

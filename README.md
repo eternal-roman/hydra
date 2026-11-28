@@ -133,7 +133,7 @@ Harness modes are `smoke`, `mock`, `validate` and `live` (explicit flag); see [`
 | [`docs/TRADE_PLAN.md`](docs/TRADE_PLAN.md) | The plan each pair trades (trend sleeve or hold-through rails), the evidence behind each rule, the per-session routine |
 | [`docs/BACKTEST.md`](docs/BACKTEST.md) | Backtest runbook and design archive (code wins on defaults) |
 | [`docs/COMPANION_SPEC.md`](docs/COMPANION_SPEC.md) | Companion system |
-| [`heartbeat/README.md`](heartbeat/README.md) · [`HONEST_FINDINGS.md`](heartbeat/HONEST_FINDINGS.md) | Order-flow posterior and the evidence ledger |
+| [`research/README.md`](research/README.md) · [`ORDER_FLOW_S3_RESULTS.md`](research/ORDER_FLOW_S3_RESULTS.md) | Research index, and the order-flow and S3 results |
 | [`research/`](research/) | Papers and promoted study data |
 | [`CHANGELOG.md`](CHANGELOG.md) | Version history |
 

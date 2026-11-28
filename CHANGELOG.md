@@ -236,7 +236,7 @@ Audit patch. Accounting, rails, dashboard, and docs. No new live gates
 
 ### Not done (evidence / scope)
 
-S3 and heartbeat stay off the live BUY/SELL path (`HONEST_FINDINGS`).
+S3 and heartbeat stay off the live BUY/SELL path (`research/ORDER_FLOW_S3_RESULTS.md`).
 Companion live-exec rails, same-tick CB flatten, and Lab worker-pool
 cap remain follow-ups.
 
@@ -805,7 +805,7 @@ corpus consolidated into `research/`.
 - `heartbeat/tools/export_s3_model.py` cross-check extended: hard-fails
   if the artifact ever promotes a trail arm past its gate decision or
   drifts a premium cut.
-- `heartbeat/HONEST_FINDINGS.md` compacted into a verdict ledger
+- `heartbeat/HONEST_FINDINGS.md` compacted into a verdict ledger (now `research/ORDER_FLOW_S3_RESULTS.md`)
   (narratives moved to the research paper); killed-line bakeoff JSONs
   and the hold-horizon study relocated to `research/data/s3/` with all
   tool/artifact pointers updated.
@@ -853,7 +853,7 @@ CIs; ETH K=60 shadow arm only; ZEC excluded).
   Offline gates pass (70 tests: no-lookahead, determinism,
   hand-computed fixtures, mocked-transport reconnect/backfill);
   real-tape gates and the promote/kill decision are pending network
-  access — see `heartbeat/HONEST_FINDINGS.md`.
+  access — see `research/ORDER_FLOW_S3_RESULTS.md`.
 
 ---
 

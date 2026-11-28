@@ -22,7 +22,7 @@ profit claim. Default **hold-through** + **daily trend overlay**
 preservation rails; sqlite replays still show absolute losses on some windows.
 **Research surfaces** (S3 bounce QI / optional shadow; heartbeat P(up) display)
 never place orders — see `CLAUDE.md` product thesis and
-`heartbeat/HONEST_FINDINGS.md`.
+`research/ORDER_FLOW_S3_RESULTS.md`.
 
 Matrix:
 

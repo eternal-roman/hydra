@@ -1,7 +1,8 @@
 # ABI Funnel 2026-07-19 — Hydra trading + heartbeat
 
 > Evidence-only cycle on **v2.30.1**. Survivors need `/bakeoff` — never promote
-> here. Hot ledger: `HONEST_FINDINGS.md`. Absorbs prior ABI_FUNNEL_* / s3_trail.
+> here. The July flow pass in this note was withdrawn on 2026-10-02.
+> Current results: `research/ORDER_FLOW_S3_RESULTS.md`. Absorbs prior ABI_FUNNEL_* / s3_trail.
 
 ## Thesis (locked)
 
@@ -19,7 +20,7 @@ for display/shadow co-log — not a 1h P&L engine.
 | P4 | overlay is the product | ON vs OFF 1y +0.01 vs −0.39; 6/6 windows | `trend_overlay_gate.json` |
 | P5 | daily entry + 1h exit whipsaws | entry ON 2y **−5.37%** vs OFF **+0.09%** | `trend_entry_gate.json` |
 | P7 | bridge dead | 0 trades 1y; 2y Sharpe −0.99 vs no-bridge −0.63 | `bridge_isolation.json` |
-| H1 | flow AUC liquidity-stratified | BTC mean **0.76 PASS**; ETH **0.73 PASS**; SOL **0.56 FAIL**; ZEC **0.61 FAIL** | `HONEST_FINDINGS.md` |
+| H1 | flow AUC liquidity-stratified | BTC mean **0.76 PASS**; ETH **0.73 PASS**; SOL **0.56 FAIL**; ZEC **0.61 FAIL** | `research/ORDER_FLOW_S3_RESULTS.md` |
 | H2 | "flow" often candle-shape | ETH clv **+0.885** vs ofi **+0.033** | `real_tape/weights_*` |
 | H3 | uncalibrated ≈ coin | BTC AUC **0.55**; high bins miscalibrated | `eval_BTC_USD_1h.md` |
 | S1 | S3 gated BTC/ETH positive | BTC +1.03%/trade n=23; ETH +2.25% n=30; ZEC FAIL | `s3_daily_classifier.json` |
