@@ -30,7 +30,7 @@ sys.path.insert(0, str(HEARTBEAT_ROOT / "src"))
 import pyarrow.parquet as pq  # noqa: E402
 
 from heartbeat.config import load_config  # noqa: E402
-from heartbeat.store import Store         # noqa: E402
+from heartbeat.store import Store  # noqa: E402
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS trades (
@@ -48,8 +48,7 @@ CREATE INDEX IF NOT EXISTS idx_trades_pair_ts ON trades (pair, ts);
 """
 
 
-def sync_pair(con: sqlite3.Connection, store: Store, pair: str,
-              tf: str = "1h") -> tuple[int, int]:
+def sync_pair(con: sqlite3.Connection, store: Store, pair: str, tf: str = "1h") -> tuple[int, int]:
     """Stream part files -> INSERT OR IGNORE batches. Returns (seen, new)."""
     d = store.dir_for(pair, tf, "tape")
     now = int(time.time())
@@ -64,16 +63,29 @@ def sync_pair(con: sqlite3.Connection, store: Store, pair: str,
                 # No exchange id: derive a stable surrogate from the tuple
                 # so reruns stay idempotent (collision-free in practice for
                 # same-pair duplicates, which is all the guard must catch).
-                tid = -abs(hash((cols["ts"][j], cols["price"][j],
-                                 cols["qty"][j], cols["side"][j]))) or -1
-            rows.append((pair, tid, cols["ts"][j], cols["price"][j],
-                         cols["qty"][j], cols["side"][j],
-                         cols["ord_type"][j], now))
+                tid = (
+                    -abs(hash((cols["ts"][j], cols["price"][j], cols["qty"][j], cols["side"][j])))
+                    or -1
+                )
+            rows.append(
+                (
+                    pair,
+                    tid,
+                    cols["ts"][j],
+                    cols["price"][j],
+                    cols["qty"][j],
+                    cols["side"][j],
+                    cols["ord_type"][j],
+                    now,
+                )
+            )
         seen += len(rows)
         cur = con.executemany(
             "INSERT OR IGNORE INTO trades "
             "(pair, trade_id, ts, price, qty, side, ord_type, ingested_at) "
-            "VALUES (?,?,?,?,?,?,?,?)", rows)
+            "VALUES (?,?,?,?,?,?,?,?)",
+            rows,
+        )
         new += cur.rowcount
     con.commit()
     return seen, new
@@ -82,8 +94,7 @@ def sync_pair(con: sqlite3.Connection, store: Store, pair: str,
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--pairs", default="SOL/USD,BTC/USD,ETH/USD")
-    ap.add_argument("--db", default=str(HEARTBEAT_ROOT.parent /
-                                        "hydra_history.sqlite"))
+    ap.add_argument("--db", default=str(HEARTBEAT_ROOT.parent / "hydra_history.sqlite"))
     ap.add_argument("--tf", default="1h")
     args = ap.parse_args()
 
@@ -99,11 +110,14 @@ def main() -> int:
         t0 = time.time()
         seen, new = sync_pair(con, store, pair, args.tf)
         total, lo, hi = con.execute(
-            "SELECT COUNT(*), MIN(ts), MAX(ts) FROM trades WHERE pair=?",
-            (pair,)).fetchone()
+            "SELECT COUNT(*), MIN(ts), MAX(ts) FROM trades WHERE pair=?", (pair,)
+        ).fetchone()
         span = (hi - lo) / 86400 if lo else 0
-        print(f"{pair}: {seen} tape rows -> {new} new, {total} total in db "
-              f"({span:.1f} days, {time.time() - t0:.0f}s)", flush=True)
+        print(
+            f"{pair}: {seen} tape rows -> {new} new, {total} total in db "
+            f"({span:.1f} days, {time.time() - t0:.0f}s)",
+            flush=True,
+        )
         if seen == 0:
             rc = max(rc, 1)
     con.close()

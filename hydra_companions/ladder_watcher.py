@@ -12,12 +12,12 @@ ExecutionStream's userref-attributed fill tracking. For Phase 4,
 cancellation is best-effort; the user ultimately still sees remaining
 orders on Kraken if the cancel fails.
 """
+
 from __future__ import annotations
+
 import threading
-import time
 from dataclasses import dataclass, field
 from typing import Optional
-
 
 POLL_INTERVAL_S = 2.0
 
@@ -28,10 +28,10 @@ class ActiveLadder:
     companion_id: str
     user_id: str
     pair: str
-    side: str                # "buy" | "sell"
+    side: str  # "buy" | "sell"
     invalidation_price: float
     stop_loss: float
-    rungs: list              # placed-rung dicts from live_executor
+    rungs: list  # placed-rung dicts from live_executor
     cancelled: bool = False
     filled_idx: set = field(default_factory=set)
 
@@ -93,7 +93,9 @@ class LadderWatcher:
             try:
                 self._tick()
             except Exception as e:
-                import logging; logging.warning(f"Ignored exception: {e}")
+                import logging
+
+                logging.warning(f"Ignored exception: {e}")
             if self._stop.wait(POLL_INTERVAL_S):
                 return
 
@@ -109,8 +111,9 @@ class LadderWatcher:
             price = pdata.get("price")
             if not isinstance(price, (int, float)):
                 continue
-            invalidated = (lad.side == "buy" and price < lad.invalidation_price) \
-                       or (lad.side == "sell" and price > lad.invalidation_price)
+            invalidated = (lad.side == "buy" and price < lad.invalidation_price) or (
+                lad.side == "sell" and price > lad.invalidation_price
+            )
             if invalidated:
                 self._invalidate(lad, price)
 
@@ -121,6 +124,7 @@ class LadderWatcher:
         if cli is not None:
             return cli
         from hydra_agent import KrakenCLI
+
         return KrakenCLI
 
     def _invalidate(self, lad: ActiveLadder, current_price: float) -> None:
@@ -143,19 +147,27 @@ class LadderWatcher:
                     txids = txid if isinstance(txid, (list, tuple)) else [txid]
                     result = cli.cancel_order(*txids)
                     if isinstance(result, dict) and result.get("error"):
-                        import logging; logging.warning(
-                            f"ladder rung cancel rejected (txid={txid}): {result['error']}")
+                        import logging
+
+                        logging.warning(
+                            f"ladder rung cancel rejected (txid={txid}): {result['error']}"
+                        )
                         continue
                     cancelled_userrefs.append(userref)
                 except Exception as e:
-                    import logging; logging.warning(f"ladder rung cancel failed (txid={txid}): {e}")
+                    import logging
+
+                    logging.warning(f"ladder rung cancel failed (txid={txid}): {e}")
         except Exception as e:
-            import logging; logging.warning(f"Ignored exception: {e}")
+            import logging
+
+            logging.warning(f"Ignored exception: {e}")
         with self._lock:
             lad.cancelled = True
         try:
             self.broadcaster.broadcast_message(
-                "companion.ladder.invalidation_triggered", {
+                "companion.ladder.invalidation_triggered",
+                {
                     "proposal_id": lad.proposal_id,
                     "companion_id": lad.companion_id,
                     "user_id": lad.user_id,
@@ -166,4 +178,6 @@ class LadderWatcher:
                 },
             )
         except Exception as e:
-            import logging; logging.warning(f"Ignored exception: {e}")
+            import logging
+
+            logging.warning(f"Ignored exception: {e}")

@@ -11,18 +11,17 @@ always SOL/BTC.
 
 from __future__ import annotations
 
-import os
 import argparse
+import os
 from dataclasses import dataclass
 from typing import Optional
 
 from hydra_pair_registry import (
+    STABLE_QUOTES,
     Pair,
     PairRegistry,
-    STABLE_QUOTES,
     default_registry,
 )
-
 
 # ═══════════════════════════════════════════════════════════════════
 # Defaults
@@ -45,6 +44,7 @@ _STABLE_BASES = ("SOL", "BTC")
 # Triangle
 # ═══════════════════════════════════════════════════════════════════
 
+
 @dataclass(frozen=True)
 class TradingTriangle:
     """Role-bound trio of Pairs that defines Hydra's trading universe.
@@ -57,6 +57,7 @@ class TradingTriangle:
 
     Strategy code references these by role, never by Kraken pair name.
     """
+
     stable_sol: Pair
     stable_btc: Pair
     bridge: Pair
@@ -75,9 +76,7 @@ class TradingTriangle:
                 f"stable_btc quote {self.stable_btc.quote!r} ≠ triangle quote {self.quote!r}"
             )
         if self.bridge.base != _BRIDGE_BASE or self.bridge.quote != _BRIDGE_QUOTE:
-            raise ValueError(
-                f"bridge {self.bridge.cli_format} ≠ {_BRIDGE_BASE}/{_BRIDGE_QUOTE}"
-            )
+            raise ValueError(f"bridge {self.bridge.cli_format} ≠ {_BRIDGE_BASE}/{_BRIDGE_QUOTE}")
 
     def as_tuple(self) -> tuple[Pair, Pair, Pair]:
         """(stable_sol, stable_btc, bridge) — useful for iteration."""
@@ -88,9 +87,11 @@ class TradingTriangle:
 # Top-level config
 # ═══════════════════════════════════════════════════════════════════
 
+
 @dataclass(frozen=True)
 class HydraConfig:
     """Boot-time configuration, threaded through every subsystem."""
+
     quote: str
     registry: PairRegistry
     triangle: TradingTriangle
@@ -130,26 +131,20 @@ class HydraConfig:
         q = (quote or "").strip().upper()
         if q not in STABLE_QUOTES:
             raise ValueError(
-                f"Unsupported quote {q!r}; supported stable quotes: "
-                f"{sorted(STABLE_QUOTES)}"
+                f"Unsupported quote {q!r}; supported stable quotes: {sorted(STABLE_QUOTES)}"
             )
         reg = registry if registry is not None else default_registry()
 
         stable_sol = reg.get(f"SOL/{q}")
         if stable_sol is None:
-            raise ValueError(
-                f"Registry missing SOL/{q} — required for triangle"
-            )
+            raise ValueError(f"Registry missing SOL/{q} — required for triangle")
         stable_btc = reg.get(f"BTC/{q}")
         if stable_btc is None:
-            raise ValueError(
-                f"Registry missing BTC/{q} — required for triangle"
-            )
+            raise ValueError(f"Registry missing BTC/{q} — required for triangle")
         bridge = reg.get(f"{_BRIDGE_BASE}/{_BRIDGE_QUOTE}")
         if bridge is None:
             raise ValueError(
-                f"Registry missing {_BRIDGE_BASE}/{_BRIDGE_QUOTE} — "
-                f"required as triangle bridge"
+                f"Registry missing {_BRIDGE_BASE}/{_BRIDGE_QUOTE} — required as triangle bridge"
             )
 
         triangle = TradingTriangle(
@@ -179,6 +174,7 @@ class HydraConfig:
 # ═══════════════════════════════════════════════════════════════════
 # CLI integration
 # ═══════════════════════════════════════════════════════════════════
+
 
 def add_config_args(parser: argparse.ArgumentParser) -> None:
     """Register quote-selection args on an existing parser.

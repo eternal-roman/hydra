@@ -1,5 +1,6 @@
 import datetime as dt
-from hydra_walk_forward import build_quarterly_folds, WalkForwardSpec
+
+from hydra_walk_forward import WalkForwardSpec, build_quarterly_folds
 
 
 def _ts(year, month, day=1):
@@ -12,7 +13,7 @@ def test_builds_quarterly_folds():
     # 2022 → 4 OOS quarters: Q1 (Jan-Mar), Q2 (Apr-Jun), Q3, Q4. But the FIRST
     # fold needs at least 1 quarter of IS, so Q1 2022 is skipped.
     assert len(folds) == 3
-    f0 = folds[0]   # IS = Q1 2022, OOS = Q2 2022
+    f0 = folds[0]  # IS = Q1 2022, OOS = Q2 2022
     assert f0.is_start == _ts(2022, 1, 1)
     assert f0.is_end == _ts(2022, 4, 1)
     assert f0.oos_start == _ts(2022, 4, 1)
@@ -25,7 +26,7 @@ def test_is_lookback_capped():
     folds = build_quarterly_folds(_ts(2020, 1, 1), _ts(2023, 1, 1), spec)
     last = folds[-1]
     is_quarters = (last.is_end - last.is_start) // (90 * 86400)
-    assert is_quarters <= 2 + 1   # ±1 for 90-vs-91-day months
+    assert is_quarters <= 2 + 1  # ±1 for 90-vs-91-day months
 
 
 def test_walk_forward_slices_pairs_on_one_timestamp_clock(monkeypatch):
@@ -35,8 +36,17 @@ def test_walk_forward_slices_pairs_on_one_timestamp_clock(monkeypatch):
     from hydra_backtest import BacktestConfig, Candle
 
     def series(start_h, n):
-        return [Candle(open=1, high=1.01, low=0.99, close=1, volume=1,
-                       timestamp=float((start_h + i) * 3600)) for i in range(n)]
+        return [
+            Candle(
+                open=1,
+                high=1.01,
+                low=0.99,
+                close=1,
+                volume=1,
+                timestamp=float((start_h + i) * 3600),
+            )
+            for i in range(n)
+        ]
 
     full = {"BTC/USD": series(0, 2000), "SOL/USD": series(500, 1500)}
     monkeypatch.setattr(m, "_materialize_candles", lambda cfg: full)
@@ -44,8 +54,12 @@ def test_walk_forward_slices_pairs_on_one_timestamp_clock(monkeypatch):
 
     class _Runner:
         def __init__(self, cfg, sources_override=None):
-            seen.append({p: [c.timestamp for c in src.iter_candles(p)]
-                         for p, src in sources_override.items()})
+            seen.append(
+                {
+                    p: [c.timestamp for c in src.iter_candles(p)]
+                    for p, src in sources_override.items()
+                }
+            )
 
         def run(self):
             class _M:
@@ -58,6 +72,7 @@ def test_walk_forward_slices_pairs_on_one_timestamp_clock(monkeypatch):
             class _R:
                 metrics = _M()
                 equity_curve = {}
+
             return _R()
 
     monkeypatch.setattr(m, "BacktestRunner", _Runner)

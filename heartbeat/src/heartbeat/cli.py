@@ -48,10 +48,17 @@ def _fmt(x, nd=4) -> str:
 
 
 def _hb_line(pair: str, tf: str, out, progress: float) -> str:
-    parts = [f"{out.ts:.3f}", pair, tf, f"{progress:.3f}",
-             f"{out.p_up:.5f}", f"{out.L:+.5f}",
-             _fmt(out.raw.get('ofi')), _fmt(out.raw.get('clv')),
-             _fmt(out.raw.get('vol_z'), 2)]
+    parts = [
+        f"{out.ts:.3f}",
+        pair,
+        tf,
+        f"{progress:.3f}",
+        f"{out.p_up:.5f}",
+        f"{out.L:+.5f}",
+        _fmt(out.raw.get("ofi")),
+        _fmt(out.raw.get("clv")),
+        _fmt(out.raw.get("vol_z"), 2),
+    ]
     if out.tainted:
         parts.append("TAINTED")
     return " ".join(parts)
@@ -59,10 +66,12 @@ def _hb_line(pair: str, tf: str, out, progress: float) -> str:
 
 def _close_line(pair: str, tf: str, row: dict) -> str:
     t = " TAINTED" if row["tainted"] else ""
-    return (f"CLOSE {row['ts']:.0f} {pair} {tf} O={row['open']:.1f} "
-            f"H={row['high']:.1f} L={row['low']:.1f} C={row['close']:.1f} "
-            f"V={row['volume']:.4f} n={row['trade_count']} "
-            f"P_up={row['p_up']:.5f} L={row['L']:+.5f}{t}")
+    return (
+        f"CLOSE {row['ts']:.0f} {pair} {tf} O={row['open']:.1f} "
+        f"H={row['high']:.1f} L={row['low']:.1f} C={row['close']:.1f} "
+        f"V={row['volume']:.4f} n={row['trade_count']} "
+        f"P_up={row['p_up']:.5f} L={row['L']:+.5f}{t}"
+    )
 
 
 def _rows_digest(rows: list[dict]) -> str:
@@ -73,6 +82,7 @@ def _rows_digest(rows: list[dict]) -> str:
 # --------------------------------------------------------------------------- #
 # subcommands
 # --------------------------------------------------------------------------- #
+
 
 def cmd_backfill(args, cfg) -> int:
     """Pull `--days` of trades via REST (paginated `since` cursor), build
@@ -90,8 +100,11 @@ def cmd_backfill(args, cfg) -> int:
     ts_start = now - args.days * 86400
     last = store.last_tape_ts(args.pair, args.tf)
     if last is not None and last > ts_start:
-        print(f"resuming: store already holds tape through {last:.0f} "
-              f"({(now - last) / 86400:.1f} days behind now)", flush=True)
+        print(
+            f"resuming: store already holds tape through {last:.0f} "
+            f"({(now - last) / 86400:.1f} days behind now)",
+            flush=True,
+        )
         ts_start = last
     total = 0
     pages = 0
@@ -106,17 +119,20 @@ def cmd_backfill(args, cfg) -> int:
             covered = page[-1].ts - ts_start
             frac = max(covered / (now - ts_start), 1e-9)
             eta_s = (time.time() - t0) * (1.0 - frac) / frac
-            print(f"backfill {args.pair}: {total} trades, tape "
-                  f"{frac * 100:.1f}% covered, ETA {eta_s / 3600:.2f}h",
-                  flush=True)
+            print(
+                f"backfill {args.pair}: {total} trades, tape "
+                f"{frac * 100:.1f}% covered, ETA {eta_s / 3600:.2f}h",
+                flush=True,
+            )
 
-    _, complete = rest.trades_range(args.pair, ts_start, now,
-                                    on_page=on_page, collect=False)
-    print(f"backfill complete={complete}: {total} new trades stored "
-          f"({time.time() - t0:.0f}s)")
+    _, complete = rest.trades_range(args.pair, ts_start, now, on_page=on_page, collect=False)
+    print(f"backfill complete={complete}: {total} new trades stored ({time.time() - t0:.0f}s)")
     if not complete:
-        print("WARNING: pagination did not reach the requested end — "
-              "the uncovered tail must be treated as tainted", file=sys.stderr)
+        print(
+            "WARNING: pagination did not reach the requested end — "
+            "the uncovered tail must be treated as tainted",
+            file=sys.stderr,
+        )
     # Also snapshot OHLC (720 most recent) for scaler warmup cross-checks.
     ohlc = rest.ohlc(args.pair, args.tf)
     print(f"OHLC bootstrap: {len(ohlc)} candles from REST")
@@ -128,21 +144,25 @@ def cmd_run(args, cfg) -> int:
     serve P(up) via the status file + TCP API (see README contract)."""
     pair, tf = args.pair, args.tf
     store = Store(cfg["store"]["root"])
-    rest = KrakenRest(cfg["feed"]["rest_url"], cfg["feed"]["rest_rate_per_s"],
-                      cfg["feed"]["rest_burst"])
+    rest = KrakenRest(
+        cfg["feed"]["rest_url"], cfg["feed"]["rest_rate_per_s"], cfg["feed"]["rest_burst"]
+    )
     monitor = TapeMonitor(cfg["feed"]["clock_skew_alert_s"])
     # H3: uncalibrated weights ≈ coin flip. Prefer committed real-tape
     # weights so Hydra's confirmer/surface sees a meaningful p_up.
     from .weights_io import apply_weights_to_config, find_weights
+
     found = find_weights(pair, tf, store_root=cfg["store"]["root"])
     if found:
         weights, wpath = found
         apply_weights_to_config(cfg, weights)
         print(f"loaded calibrated weights from {wpath}")
     else:
-        print(f"WARNING: no calibrated weights for {pair} {tf} — "
-              f"p_up uses default_weight (≈ coin flip until calibrate)",
-              file=sys.stderr)
+        print(
+            f"WARNING: no calibrated weights for {pair} {tf} — "
+            f"p_up uses default_weight (≈ coin flip until calibrate)",
+            file=sys.stderr,
+        )
     engine = PosteriorEngine(cfg)
     scaler_state = store.load_scalers(pair, tf)
     if scaler_state:
@@ -173,14 +193,27 @@ def cmd_run(args, cfg) -> int:
         try:
             ohlc = rest.ohlc(pair, tf)
             from .engine.candle import ClosedCandle, tf_seconds
-            hist = [ClosedCandle(o.ts, o.ts + tf_seconds(tf), o.open, o.high,
-                                 o.low, o.close, o.volume, 0.0, 0.0, o.count,
-                                 o.vwap) for o in ohlc]
+
+            hist = [
+                ClosedCandle(
+                    o.ts,
+                    o.ts + tf_seconds(tf),
+                    o.open,
+                    o.high,
+                    o.low,
+                    o.close,
+                    o.volume,
+                    0.0,
+                    0.0,
+                    o.count,
+                    o.vwap,
+                )
+                for o in ohlc
+            ]
             pushed = pipe.bootstrap(hist)
             print(f"bootstrap: {len(hist)} OHLC candles, {pushed} scaler values")
         except Exception as e:  # noqa: BLE001
-            print(f"WARNING: OHLC bootstrap failed ({e}); scalers warm from live",
-                  file=sys.stderr)
+            print(f"WARNING: OHLC bootstrap failed ({e}); scalers warm from live", file=sys.stderr)
 
     async def on_trade(trade, local_ts):
         pending_trades.append(trade)
@@ -189,10 +222,15 @@ def cmd_run(args, cfg) -> int:
             pending_trades.clear()
         pipe.feed_trade(trade, local_ts=local_ts, observe=False)
 
-    ws = KrakenWsClient(pair, on_trade, monitor, rest=rest,
-                        ws_url=cfg["feed"]["ws_url"],
-                        reconnect_base_s=cfg["feed"]["reconnect_base_s"],
-                        reconnect_max_s=cfg["feed"]["reconnect_max_s"])
+    ws = KrakenWsClient(
+        pair,
+        on_trade,
+        monitor,
+        rest=rest,
+        ws_url=cfg["feed"]["ws_url"],
+        reconnect_base_s=cfg["feed"]["reconnect_base_s"],
+        reconnect_max_s=cfg["feed"]["reconnect_max_s"],
+    )
     # WS client observes trades into the monitor itself; pipeline must not
     # double-observe (observe=False above).
 
@@ -219,6 +257,7 @@ def _write_status(cfg, pair, tf, pipe, monitor) -> None:
     # Multi-pair path: generic status_file → heartbeat_status_BTC_USD.json
     # so Hydra's S3 confirmer + dashboard surface can poll without clobber.
     from .api import resolve_status_path
+
     path = resolve_status_path(cfg["api"]["status_file"], pair)
     write_status_file(path, status_payload(pair, tf, pipe, monitor))
 
@@ -230,9 +269,12 @@ async def _serve_tcp(cfg, pair, tf, pipe, monitor):
     except OSError as e:
         # Second pair (ETH) shares the default 8790. Status files are the
         # Hydra contract; TCP is optional. Don't kill the WS feed.
-        print(f"WARNING: TCP status {cfg['api']['tcp_host']}:"
-              f"{cfg['api']['tcp_port']} unavailable ({e}); "
-              f"status file still live", file=sys.stderr)
+        print(
+            f"WARNING: TCP status {cfg['api']['tcp_host']}:"
+            f"{cfg['api']['tcp_port']} unavailable ({e}); "
+            f"status file still live",
+            file=sys.stderr,
+        )
         return
     await server.serve_forever()
 
@@ -250,8 +292,7 @@ def cmd_eval(args, cfg) -> int:
     store = Store(cfg["store"]["root"])
     trades = store.read_tape(args.pair, args.tf)
     if not trades:
-        print(f"no tape stored for {args.pair} {args.tf}; run backfill or synth",
-              file=sys.stderr)
+        print(f"no tape stored for {args.pair} {args.tf}; run backfill or synth", file=sys.stderr)
         return 2
     candles, rows = _posterior_series(cfg, args.pair, args.tf, trades)
     p_up = [r["p_up"] for r in rows]
@@ -279,37 +320,51 @@ def cmd_calibrate(args, cfg) -> int:
         clean = [e for e in events if not e.tainted]
         names = [f.name for f in PosteriorEngine(cfg).features]
         vecs = event_vectors(clean, rows, names)
-        print(f"\n== {pair} {args.tf}: {len(clean)} events "
-              f"({sum(1 for e in clean if e.label=='reversal')} reversal / "
-              f"{sum(1 for e in clean if e.label=='fake')} fake)")
+        print(
+            f"\n== {pair} {args.tf}: {len(clean)} events "
+            f"({sum(1 for e in clean if e.label == 'reversal')} reversal / "
+            f"{sum(1 for e in clean if e.label == 'fake')} fake)"
+        )
         if args.walk_forward:
-            folds = walk_forward(vecs, names,
-                                 folds=int(ccfg.get("walk_forward_folds", 4)),
-                                 min_train=int(ccfg.get("min_train_events", 20)),
-                                 l2=float(ccfg.get("l2", 1.0)),
-                                 lr=float(ccfg.get("lr", 0.05)),
-                                 iters=int(ccfg.get("iters", 2000)))
-            print(f"{'fold':>4} {'train range':>24} {'test range':>24} "
-                  f"{'n':>4} {'AUC+1':>7} {'AUC+2':>7} {'AUC+3':>7} overlap")
+            folds = walk_forward(
+                vecs,
+                names,
+                folds=int(ccfg.get("walk_forward_folds", 4)),
+                min_train=int(ccfg.get("min_train_events", 20)),
+                l2=float(ccfg.get("l2", 1.0)),
+                lr=float(ccfg.get("lr", 0.05)),
+                iters=int(ccfg.get("iters", 2000)),
+            )
+            print(
+                f"{'fold':>4} {'train range':>24} {'test range':>24} "
+                f"{'n':>4} {'AUC+1':>7} {'AUC+2':>7} {'AUC+3':>7} overlap"
+            )
             for f in folds:
-                print(f"{f['fold']:>4} {f['train_range']:>24} "
-                      f"{f['test_range']:>24} {f['test_n']:>4} "
-                      f"{str(f['auc_bounce1']):>7} {str(f['auc_bounce2']):>7} "
-                      f"{str(f['auc_bounce3']):>7} "
-                      f"{'NONE' if f['no_overlap'] else 'OVERLAP!'}")
+                print(
+                    f"{f['fold']:>4} {f['train_range']:>24} "
+                    f"{f['test_range']:>24} {f['test_n']:>4} "
+                    f"{str(f['auc_bounce1']):>7} {str(f['auc_bounce2']):>7} "
+                    f"{str(f['auc_bounce3']):>7} "
+                    f"{'NONE' if f['no_overlap'] else 'OVERLAP!'}"
+                )
         try:
-            weights = fit_weights(vecs, names,
-                                  l2=float(ccfg.get("l2", 1.0)),
-                                  lr=float(ccfg.get("lr", 0.05)),
-                                  iters=int(ccfg.get("iters", 2000)))
+            weights = fit_weights(
+                vecs,
+                names,
+                l2=float(ccfg.get("l2", 1.0)),
+                lr=float(ccfg.get("lr", 0.05)),
+                iters=int(ccfg.get("iters", 2000)),
+            )
         except ValueError as e:
             print(f"{pair}: cannot fit weights ({e})", file=sys.stderr)
             continue
-        out = Path(cfg["store"]["root"]) / "reports" / \
-            f"weights_{pair.replace('/', '_')}_{args.tf}.json"
+        out = (
+            Path(cfg["store"]["root"])
+            / "reports"
+            / f"weights_{pair.replace('/', '_')}_{args.tf}.json"
+        )
         out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_text(json.dumps({"pair": pair, "tf": args.tf,
-                                   "weights": weights}, indent=2))
+        out.write_text(json.dumps({"pair": pair, "tf": args.tf, "weights": weights}, indent=2))
         print(f"final weights (fit on all {len(vecs)} events) -> {out}")
         for k, v in weights.items():
             print(f"    {k:>16}: {v:+.4f}")
@@ -332,14 +387,14 @@ def cmd_replay(args, cfg) -> int:
     rows = run_tape(cfg, pair, tf, trades, on_heartbeat=on_hb)
     for row in rows if args.verbose else rows[-3:]:
         print(_close_line(pair, tf, row))
-    print(f"replay: {len(trades)} trades -> {printed[0]} heartbeats, "
-          f"{len(rows)} candles")
+    print(f"replay: {len(trades)} trades -> {printed[0]} heartbeats, {len(rows)} candles")
     print(f"digest: {_rows_digest(rows)}")
     return 0
 
 
 def cmd_status(args, cfg) -> int:
     from .api import resolve_status_path
+
     pair = getattr(args, "pair", None) or cfg.get("pair") or "BTC/USD"
     path = resolve_status_path(cfg["api"]["status_file"], pair)
     if not path.exists():
@@ -348,8 +403,7 @@ def cmd_status(args, cfg) -> int:
         if legacy.exists():
             path = legacy
         else:
-            print(f"no status file at {path} — is `heartbeat run` active?",
-                  file=sys.stderr)
+            print(f"no status file at {path} — is `heartbeat run` active?", file=sys.stderr)
             return 2
     print(path.read_text())
     return 0
@@ -358,16 +412,18 @@ def cmd_status(args, cfg) -> int:
 def cmd_synth(args, cfg) -> int:
     """Generate the deterministic synthetic tape into the store (offline
     pipeline validation; see synth.py honesty note)."""
-    from .synth import SynthSpec, generate_tape
     from .engine.candle import tf_seconds
-    spec = SynthSpec(seed=args.seed, days=args.days,
-                     tf_s=tf_seconds(args.tf))
+    from .synth import SynthSpec, generate_tape
+
+    spec = SynthSpec(seed=args.seed, days=args.days, tf_s=tf_seconds(args.tf))
     trades, injected = generate_tape(spec)
     store = Store(cfg["store"]["root"])
     p = store.append_tape(args.pair, args.tf, trades)
-    print(f"synth tape: {len(trades)} trades, {len(injected)} injected events "
-          f"({sum(1 for e in injected if e['kind']=='reversal')} reversal / "
-          f"{sum(1 for e in injected if e['kind']=='fake')} fake) -> {p}")
+    print(
+        f"synth tape: {len(trades)} trades, {len(injected)} injected events "
+        f"({sum(1 for e in injected if e['kind'] == 'reversal')} reversal / "
+        f"{sum(1 for e in injected if e['kind'] == 'fake')} fake) -> {p}"
+    )
     return 0
 
 
@@ -419,6 +475,7 @@ def cmd_run_dataset(args, cfg) -> int:
 
 # --------------------------------------------------------------------------- #
 
+
 def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(prog="heartbeat")
     ap.add_argument("--config", help="user config yaml merged over default")
@@ -439,8 +496,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument(
         "--symbol",
         default=None,
-        help="free-form symbol label (crypto or equity ticker); "
-             "default: config pair or UNKNOWN",
+        help="free-form symbol label (crypto or equity ticker); default: config pair or UNKNOWN",
     )
     p.add_argument(
         "--tf",
@@ -458,14 +514,21 @@ def build_parser() -> argparse.ArgumentParser:
         help="emit full IndicatorResult as JSON on stdout",
     )
 
-    p = sub.add_parser("backfill"); common(p)
+    p = sub.add_parser("backfill")
+    common(p)
     p.add_argument("--days", type=int, default=90)
-    p.add_argument("--rate", type=float, default=None,
-                   help="REST requests/s override (default: config "
-                        "feed.rest_rate_per_s)")
-    p = sub.add_parser("run"); common(p)
-    p = sub.add_parser("eval"); common(p)
-    p = sub.add_parser("calibrate"); common(p, pairs=True)
+    p.add_argument(
+        "--rate",
+        type=float,
+        default=None,
+        help="REST requests/s override (default: config feed.rest_rate_per_s)",
+    )
+    p = sub.add_parser("run")
+    common(p)
+    p = sub.add_parser("eval")
+    common(p)
+    p = sub.add_parser("calibrate")
+    common(p, pairs=True)
     p.add_argument("--walk-forward", action="store_true")
     p = sub.add_parser("replay")
     p.add_argument("--tape", required=True)
@@ -473,15 +536,15 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--tf", default=None)
     p.add_argument("--verbose", action="store_true")
     sub.add_parser("status")
-    p = sub.add_parser("synth"); common(p)
+    p = sub.add_parser("synth")
+    common(p)
     p.add_argument("--days", type=int, default=90)
     p.add_argument("--seed", type=int, default=7)
     return ap
 
 
 def main(argv=None) -> int:
-    logging.basicConfig(level=logging.INFO,
-                        format="%(asctime)s %(name)s %(levelname)s %(message)s")
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
     args = build_parser().parse_args(argv)
     cfg = load_config(args.config)
     if getattr(args, "pair", None) is None and hasattr(args, "pair"):

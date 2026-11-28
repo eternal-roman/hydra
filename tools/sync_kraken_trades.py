@@ -15,6 +15,7 @@ Two modes:
 
 Stdlib only.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -28,8 +29,7 @@ from typing import Optional
 from hydra_kraken_trades import KrakenTradesStore
 
 
-def _kraken_trades_history_page(start_ts: Optional[float] = None,
-                                offset: int = 0) -> dict:
+def _kraken_trades_history_page(start_ts: Optional[float] = None, offset: int = 0) -> dict:
     """One page of Kraken's private trades-history (default 50 per page).
 
     Uses bash -c with `source ~/.cargo/env` per CLAUDE.md WSL-Kraken
@@ -44,11 +44,13 @@ def _kraken_trades_history_page(start_ts: Optional[float] = None,
     return json.loads(out)
 
 
-def _iter_kraken_trades_pages(start_ts: Optional[float] = None,
-                              start_offset: int = 0,
-                              sleep_sec: float = 5.0,
-                              max_pages: int = 500,
-                              max_retries: int = 5):
+def _iter_kraken_trades_pages(
+    start_ts: Optional[float] = None,
+    start_offset: int = 0,
+    sleep_sec: float = 5.0,
+    max_pages: int = 500,
+    max_retries: int = 5,
+):
     """Yield (offset, target_count, trades_dict) per page from Kraken's
     trades-history. Caller persists incrementally so a mid-stream failure
     doesn't lose progress.
@@ -74,9 +76,11 @@ def _iter_kraken_trades_pages(start_ts: Optional[float] = None,
                 break
             except subprocess.CalledProcessError as e:
                 last_exc = e
-                wait = sleep_sec * (2 ** attempt)
-                print(f"  [KRAKEN-TRADES] offset={offset} attempt {attempt + 1}/{max_retries} "
-                      f"failed (rc={e.returncode}); retrying in {wait:.1f}s")
+                wait = sleep_sec * (2**attempt)
+                print(
+                    f"  [KRAKEN-TRADES] offset={offset} attempt {attempt + 1}/{max_retries} "
+                    f"failed (rc={e.returncode}); retrying in {wait:.1f}s"
+                )
                 time.sleep(wait)
         if data is None:
             raise RuntimeError(
@@ -108,10 +112,12 @@ def bootstrap_from_dump(store: KrakenTradesStore, dump_path: str) -> int:
     return n
 
 
-def _stream_pages_into_store(store: KrakenTradesStore,
-                             start_ts: Optional[float],
-                             start_offset: int = 0,
-                             sleep_sec: float = 5.0) -> int:
+def _stream_pages_into_store(
+    store: KrakenTradesStore,
+    start_ts: Optional[float],
+    start_offset: int = 0,
+    sleep_sec: float = 5.0,
+) -> int:
     """Pull pages and persist each one before continuing. Restartable —
     if anything raises, what's been written stays written."""
     total_inserted = 0
@@ -122,11 +128,15 @@ def _stream_pages_into_store(store: KrakenTradesStore,
         n = store.upsert_kraken_trades(page_trades)
         total_inserted += n
         pages_seen += 1
-        print(f"  [KRAKEN-TRADES] offset={offset} page+{len(page_trades)} "
-              f"inserted={n} (cumulative new={total_inserted}); "
-              f"store.count()={store.count()}/{target_count}")
-    print(f"  [KRAKEN-TRADES] stream done: {pages_seen} pages, "
-          f"{total_inserted} new rows inserted; total in store: {store.count()}")
+        print(
+            f"  [KRAKEN-TRADES] offset={offset} page+{len(page_trades)} "
+            f"inserted={n} (cumulative new={total_inserted}); "
+            f"store.count()={store.count()}/{target_count}"
+        )
+    print(
+        f"  [KRAKEN-TRADES] stream done: {pages_seen} pages, "
+        f"{total_inserted} new rows inserted; total in store: {store.count()}"
+    )
     return total_inserted
 
 
@@ -144,24 +154,35 @@ def full_pull(store: KrakenTradesStore, start_offset: int = 0) -> int:
 
     Pass start_offset=N to resume from a specific page count after a
     previous failure (e.g., --full-pull --resume-offset 1150)."""
-    print(f"  [KRAKEN-TRADES] full historical pull (paginated, "
-          f"resume_offset={start_offset})...")
-    return _stream_pages_into_store(store, start_ts=None,
-                                    start_offset=start_offset)
+    print(f"  [KRAKEN-TRADES] full historical pull (paginated, resume_offset={start_offset})...")
+    return _stream_pages_into_store(store, start_ts=None, start_offset=start_offset)
 
 
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--db", default="hydra_kraken_trades.sqlite")
     g = ap.add_mutually_exclusive_group(required=True)
-    g.add_argument("--bootstrap-from", metavar="PATH",
-                   help="Roll a Kraken trades-history JSON dump into the store")
-    g.add_argument("--full-pull", action="store_true",
-                   help="Exhaustive paginated pull from offset=0 (one-time bootstrap)")
-    g.add_argument("--incremental", action="store_true",
-                   help="Pull only trades since the latest time_unix in store")
-    ap.add_argument("--resume-offset", type=int, default=0,
-                    help="With --full-pull, start from this offset instead of 0")
+    g.add_argument(
+        "--bootstrap-from",
+        metavar="PATH",
+        help="Roll a Kraken trades-history JSON dump into the store",
+    )
+    g.add_argument(
+        "--full-pull",
+        action="store_true",
+        help="Exhaustive paginated pull from offset=0 (one-time bootstrap)",
+    )
+    g.add_argument(
+        "--incremental",
+        action="store_true",
+        help="Pull only trades since the latest time_unix in store",
+    )
+    ap.add_argument(
+        "--resume-offset",
+        type=int,
+        default=0,
+        help="With --full-pull, start from this offset instead of 0",
+    )
     args = ap.parse_args()
 
     store = KrakenTradesStore(args.db)

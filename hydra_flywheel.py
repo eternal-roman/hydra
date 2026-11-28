@@ -55,6 +55,7 @@ CLI
 
 Stdlib only (engine-side purity rule applies here too).
 """
+
 from __future__ import annotations
 
 import argparse
@@ -65,7 +66,7 @@ import os
 import sqlite3
 import sys
 import time
-from dataclasses import dataclass, field, asdict
+from dataclasses import asdict, dataclass, field
 from typing import Dict, List, Optional, Tuple
 
 # ── constants ────────────────────────────────────────────────────────────
@@ -75,27 +76,27 @@ STATE_FILE = "state.json"
 
 ASSETS = ("BTC/USD", "SOL/USD")
 
-SPOT_FEE_BPS = 16.0          # Kraken base maker tier, per side
-PERP_FEE_BPS = 5.0           # Kraken Futures taker, per side (conservative)
-CASH_APY_PCT = 4.0           # USD/USDC rewards assumption; CLI-overridable
+SPOT_FEE_BPS = 16.0  # Kraken base maker tier, per side
+PERP_FEE_BPS = 5.0  # Kraken Futures taker, per side (conservative)
+CASH_APY_PCT = 4.0  # USD/USDC rewards assumption; CLI-overridable
 # Net of Kraken's commission (25% bonded tier under $1M AUM on ~6.5-7%
 # gross). US staking (relaunched 2025, ~39 states) is BONDED ONLY: 2-4 day
 # unbond during which rewards stop and the asset cannot be sold — so the
 # carry sleeve treats staking as an optional enhancement on capital
 # committed across multiple roll cycles, never as the liquid leg. Set
 # --staking-apy 0 to model unstaked basis-carry only.
-SOL_STAKING_APY_PCT = 5.0    # CLI-overridable
+SOL_STAKING_APY_PCT = 5.0  # CLI-overridable
 
-VOL_TARGET = 0.30            # 30% annualized per trend asset
+VOL_TARGET = 0.30  # 30% annualized per trend asset
 VOL_LOOKBACK_DAYS = 30
 TREND_VARIANT_WEIGHTS = {"sma200": 0.4, "ema20x100": 0.4, "don55": 0.2}
 
 # Allocation policy (fractions of total equity)
-TREND_BUDGET = 0.50          # split across ASSETS, scaled by trend exposure
-CARRY_BUDGET_RICH = 0.35     # funding climate rich
-CARRY_BUDGET_POOR = 0.15     # staking yield alone still clears cash hurdle
-MIN_CASH = 0.10              # never fully deployed
-REBALANCE_BAND = 0.05        # skip rebalance if |target-current| under this
+TREND_BUDGET = 0.50  # split across ASSETS, scaled by trend exposure
+CARRY_BUDGET_RICH = 0.35  # funding climate rich
+CARRY_BUDGET_POOR = 0.15  # staking yield alone still clears cash hurdle
+MIN_CASH = 0.10  # never fully deployed
+REBALANCE_BAND = 0.05  # skip rebalance if |target-current| under this
 
 # Evidence gate thresholds for the legacy engine sleeve
 ENGINE_GATE = {"min_sharpe": 0.8, "max_drawdown_pct": 35.0}
@@ -105,6 +106,7 @@ TRAILING_FUNDING_HOURS = 7 * 24
 
 
 # ── trend signal (pure functions) ────────────────────────────────────────
+
 
 def _sma(xs: List[float], n: int) -> Optional[float]:
     if len(xs) < n:
@@ -120,13 +122,13 @@ def _ema_last(xs: List[float], n: int) -> float:
     return e
 
 
-def realized_vol_annualized(closes: List[float],
-                            lookback: int = VOL_LOOKBACK_DAYS) -> Optional[float]:
+def realized_vol_annualized(
+    closes: List[float], lookback: int = VOL_LOOKBACK_DAYS
+) -> Optional[float]:
     """Annualized close-to-close vol over the trailing `lookback` days."""
     if len(closes) < lookback + 1:
         return None
-    rets = [math.log(closes[i] / closes[i - 1])
-            for i in range(len(closes) - lookback, len(closes))]
+    rets = [math.log(closes[i] / closes[i - 1]) for i in range(len(closes) - lookback, len(closes))]
     mean = sum(rets) / len(rets)
     var = sum((r - mean) ** 2 for r in rets) / max(1, len(rets) - 1)
     return math.sqrt(var) * math.sqrt(365.0)
@@ -141,8 +143,8 @@ def _don55_stateful(closes: List[float]) -> bool:
     in_pos = False
     for i in range(len(closes)):
         if i >= 55:
-            hi55 = max(closes[i - 55:i])
-            lo20 = min(closes[i - 20:i])
+            hi55 = max(closes[i - 55 : i])
+            lo20 = min(closes[i - 20 : i])
             if not in_pos and closes[i] > hi55:
                 in_pos = True
             elif in_pos and closes[i] < lo20:
@@ -181,6 +183,7 @@ def trend_exposure(closes: List[float]) -> float:
 
 # ── carry monitor (pure functions) ───────────────────────────────────────
 
+
 def funding_apr_pct(hourly_relative_rates: List[float]) -> Optional[float]:
     """Trailing-mean hourly relative funding rate, annualized, in percent."""
     if not hourly_relative_rates:
@@ -189,9 +192,11 @@ def funding_apr_pct(hourly_relative_rates: List[float]) -> Optional[float]:
     return mean * 24 * 365 * 100.0
 
 
-def carry_expected_apy_pct(funding_apr: Optional[float],
-                           staking_apy: float = SOL_STAKING_APY_PCT,
-                           cycles_per_year: float = 2.0) -> float:
+def carry_expected_apy_pct(
+    funding_apr: Optional[float],
+    staking_apy: float = SOL_STAKING_APY_PCT,
+    cycles_per_year: float = 2.0,
+) -> float:
     """Expected APY of the hedged staked-SOL carry.
 
     staking + funding received - amortized round-trip costs. Funding may be
@@ -205,8 +210,7 @@ def carry_expected_apy_pct(funding_apr: Optional[float],
     return staking_apy + f - rt_cost_pct * cycles_per_year
 
 
-def carry_budget(expected_apy_pct: float,
-                 cash_apy_pct: float = CASH_APY_PCT) -> float:
+def carry_budget(expected_apy_pct: float, cash_apy_pct: float = CASH_APY_PCT) -> float:
     """Size the carry sleeve by what it is expected to EARN vs parked cash.
 
     >= cash + 4pts  -> rich budget (funding climate is paying)
@@ -223,6 +227,7 @@ def carry_budget(expected_apy_pct: float,
 
 
 # ── evidence gate ────────────────────────────────────────────────────────
+
 
 def engine_sleeve_allowed(flywheel_dir: str = FLYWHEEL_DIR) -> Tuple[bool, str]:
     """The legacy 15m engine gets capital ONLY if its real-data validation
@@ -245,22 +250,28 @@ def engine_sleeve_allowed(flywheel_dir: str = FLYWHEEL_DIR) -> Tuple[bool, str]:
         if not isinstance(bh, dict):
             bh = {}
         bench_best = max(
-            (v.get("total_pct", 0.0) for v in bh.values() if isinstance(v, dict)),
-            default=0.0)
-        if (s.get("sharpe", 0.0) >= ENGINE_GATE["min_sharpe"]
-                and s.get("max_drawdown_pct", 100.0) <= ENGINE_GATE["max_drawdown_pct"]
-                and s.get("total_return_pct", -1e9) > bench_best):
+            (v.get("total_pct", 0.0) for v in bh.values() if isinstance(v, dict)), default=0.0
+        )
+        if (
+            s.get("sharpe", 0.0) >= ENGINE_GATE["min_sharpe"]
+            and s.get("max_drawdown_pct", 100.0) <= ENGINE_GATE["max_drawdown_pct"]
+            and s.get("total_return_pct", -1e9) > bench_best
+        ):
             return True, f"passed via run '{run.get('name')}'"
-    return False, ("validation evidence exists but no run clears the gate "
-                   f"(need sharpe>={ENGINE_GATE['min_sharpe']}, "
-                   f"maxDD<={ENGINE_GATE['max_drawdown_pct']}%, return > B&H)")
+    return False, (
+        "validation evidence exists but no run clears the gate "
+        f"(need sharpe>={ENGINE_GATE['min_sharpe']}, "
+        f"maxDD<={ENGINE_GATE['max_drawdown_pct']}%, return > B&H)"
+    )
 
 
 # ── allocator ────────────────────────────────────────────────────────────
 
+
 @dataclass
 class Targets:
     """Desired fraction of total equity per sleeve (sums to <= 1.0)."""
+
     trend: Dict[str, float] = field(default_factory=dict)  # per asset
     carry: float = 0.0
     engine: float = 0.0
@@ -268,11 +279,13 @@ class Targets:
     notes: List[str] = field(default_factory=list)
 
 
-def allocate(trend_exp: Dict[str, float],
-             funding_apr: Optional[float],
-             flywheel_dir: str = FLYWHEEL_DIR,
-             cash_apy_pct: float = CASH_APY_PCT,
-             staking_apy_pct: float = SOL_STAKING_APY_PCT) -> Targets:
+def allocate(
+    trend_exp: Dict[str, float],
+    funding_apr: Optional[float],
+    flywheel_dir: str = FLYWHEEL_DIR,
+    cash_apy_pct: float = CASH_APY_PCT,
+    staking_apy_pct: float = SOL_STAKING_APY_PCT,
+) -> Targets:
     t = Targets()
     per_asset_budget = TREND_BUDGET / max(1, len(trend_exp))
     for asset, exp in trend_exp.items():
@@ -295,8 +308,7 @@ def allocate(trend_exp: Dict[str, float],
         scale = max_deploy / deployed
         t.trend = {a: round(w * scale, 4) for a, w in t.trend.items()}
         t.carry = round(t.carry * scale, 4)
-        t.notes.append(f"scaled all sleeves by {scale:.3f} to keep "
-                       f"{MIN_CASH:.0%} min cash")
+        t.notes.append(f"scaled all sleeves by {scale:.3f} to keep {MIN_CASH:.0%} min cash")
         deployed = max_deploy
     t.cash = round(1.0 - deployed, 4)
     return t
@@ -304,11 +316,13 @@ def allocate(trend_exp: Dict[str, float],
 
 # ── paper ledger ─────────────────────────────────────────────────────────
 
+
 @dataclass
 class Ledger:
     """Fee-true paper ledger. Units of quote currency (USD)."""
+
     equity: float = 30_000.0
-    trend_units: Dict[str, float] = field(default_factory=dict)   # asset -> units held
+    trend_units: Dict[str, float] = field(default_factory=dict)  # asset -> units held
     carry_notional: float = 0.0
     fees_paid: float = 0.0
     funding_collected: float = 0.0
@@ -320,13 +334,15 @@ class Ledger:
     last_tick_day: Optional[int] = None  # UTC day index; guards double-tick
 
 
-def mark_and_rebalance(ledger: Ledger,
-                       targets: Targets,
-                       closes: Dict[str, float],
-                       prev_closes: Dict[str, float],
-                       funding_day_relative: float,
-                       cash_apy_pct: float = CASH_APY_PCT,
-                       staking_apy_pct: float = SOL_STAKING_APY_PCT) -> Ledger:
+def mark_and_rebalance(
+    ledger: Ledger,
+    targets: Targets,
+    closes: Dict[str, float],
+    prev_closes: Dict[str, float],
+    funding_day_relative: float,
+    cash_apy_pct: float = CASH_APY_PCT,
+    staking_apy_pct: float = SOL_STAKING_APY_PCT,
+) -> Ledger:
     """One daily paper tick: mark positions, accrue yields, rebalance toward
     targets with fees charged on turnover. Mutates and returns `ledger`."""
     # 1) mark trend positions at today's closes
@@ -344,9 +360,10 @@ def mark_and_rebalance(ledger: Ledger,
         ledger.equity += daily_staking + daily_funding
 
     # 3) cash interest on the un-deployed residual
-    deployed = (sum(abs(u) * closes.get(a, 0.0)
-                    for a, u in ledger.trend_units.items())
-                + ledger.carry_notional)
+    deployed = (
+        sum(abs(u) * closes.get(a, 0.0) for a, u in ledger.trend_units.items())
+        + ledger.carry_notional
+    )
     cash = max(0.0, ledger.equity - deployed)
     interest = cash * (cash_apy_pct / 100.0) / 365.0
     ledger.cash_interest += interest
@@ -367,7 +384,10 @@ def mark_and_rebalance(ledger: Ledger,
             ledger.trend_units[asset] = want_value / px
 
     want_carry = targets.carry * ledger.equity
-    if ledger.equity > 0 and abs(want_carry - ledger.carry_notional) / ledger.equity > REBALANCE_BAND:
+    if (
+        ledger.equity > 0
+        and abs(want_carry - ledger.carry_notional) / ledger.equity > REBALANCE_BAND
+    ):
         turnover = abs(want_carry - ledger.carry_notional)
         fee = turnover * (SPOT_FEE_BPS + PERP_FEE_BPS) / 10_000.0  # both legs
         ledger.fees_paid += fee
@@ -385,6 +405,7 @@ def mark_and_rebalance(ledger: Ledger,
 
 # ── engine wrapper: state, data access, CLI ──────────────────────────────
 
+
 class FlywheelEngine:
     """Glues signals, allocator, and ledger to the canonical data stores.
 
@@ -392,9 +413,13 @@ class FlywheelEngine:
     seam and currently just records targets in state.
     """
 
-    def __init__(self, root: str = ".", initial_equity: float = 30_000.0,
-                 cash_apy_pct: float = CASH_APY_PCT,
-                 staking_apy_pct: float = SOL_STAKING_APY_PCT):
+    def __init__(
+        self,
+        root: str = ".",
+        initial_equity: float = 30_000.0,
+        cash_apy_pct: float = CASH_APY_PCT,
+        staking_apy_pct: float = SOL_STAKING_APY_PCT,
+    ):
         self.root = root
         self.dir = os.path.join(root, FLYWHEEL_DIR)
         os.makedirs(self.dir, exist_ok=True)
@@ -403,7 +428,8 @@ class FlywheelEngine:
         self._daily_cache: Dict[str, List[Tuple[int, float]]] = {}
         self._last_targets: Optional[Targets] = None
         self.ledger = self._load_state() or Ledger(
-            equity=initial_equity, peak_equity=initial_equity)
+            equity=initial_equity, peak_equity=initial_equity
+        )
 
     def _history_db_path(self) -> str:
         """Canonical OHLC store — honors HYDRA_HISTORY_DB like agent/tools."""
@@ -429,14 +455,18 @@ class FlywheelEngine:
             return None  # no state yet — fresh start is the normal case
         except (ValueError, KeyError, TypeError) as e:
             # Corrupt state must not silently erase the paper track record.
-            print(f"[FLYWHEEL][WARN] {self._state_path()} unreadable ({e}); "
-                  "starting a fresh ledger", file=sys.stderr)
+            print(
+                f"[FLYWHEEL][WARN] {self._state_path()} unreadable ({e}); starting a fresh ledger",
+                file=sys.stderr,
+            )
             return None
 
     def save_state(self, targets: Optional[Targets] = None) -> None:
-        payload = {"ledger": asdict(self.ledger),
-                   "targets": asdict(targets) if targets else None,
-                   "saved_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
+        payload = {
+            "ledger": asdict(self.ledger),
+            "targets": asdict(targets) if targets else None,
+            "saved_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        }
         tmp = self._state_path() + ".tmp"
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(payload, f, indent=2)
@@ -464,8 +494,9 @@ class FlywheelEngine:
                 days: Dict[int, float] = {}
                 try:
                     rows = db.execute(
-                        "select ts, close from ohlc where pair=? and "
-                        "grain_sec=3600 order by ts", (pair,))
+                        "select ts, close from ohlc where pair=? and grain_sec=3600 order by ts",
+                        (pair,),
+                    )
                 except sqlite3.OperationalError:
                     # Missing DB / table: empty series (report/tick fail soft;
                     # --replay still hard-exits after an explicit overlap check).
@@ -481,8 +512,9 @@ class FlywheelEngine:
         end_day = end_ts // SECONDS_PER_DAY
         return [c for d, c in series if d <= end_day]
 
-    def funding_rates(self, symbol: str = "PF_SOLUSD",
-                      end_ts: Optional[int] = None) -> List[Tuple[int, float]]:
+    def funding_rates(
+        self, symbol: str = "PF_SOLUSD", end_ts: Optional[int] = None
+    ) -> List[Tuple[int, float]]:
         """Hourly (epoch_ts, relative_rate), ascending, optionally clipped to
         end_ts so replays never see future funding."""
         path = os.path.join(self.dir, f"funding_{symbol}.json")
@@ -493,8 +525,7 @@ class FlywheelEngine:
         rates = []
         for r in data.get("rates", []):
             try:
-                ts = calendar.timegm(time.strptime(
-                    r["timestamp"], "%Y-%m-%dT%H:%M:%SZ"))
+                ts = calendar.timegm(time.strptime(r["timestamp"], "%Y-%m-%dT%H:%M:%SZ"))
                 rates.append((ts, float(r["relativeFundingRate"])))
             except (KeyError, ValueError):
                 continue
@@ -507,11 +538,9 @@ class FlywheelEngine:
 
     def compute_targets(self, end_ts: Optional[int] = None) -> Targets:
         exp = {a: trend_exposure(self.daily_closes(a, end_ts)) for a in ASSETS}
-        rates = [r for _, r in
-                 self.funding_rates(end_ts=end_ts)][-TRAILING_FUNDING_HOURS:]
+        rates = [r for _, r in self.funding_rates(end_ts=end_ts)][-TRAILING_FUNDING_HOURS:]
         apr = funding_apr_pct(rates) if rates else None
-        return allocate(exp, apr, self.dir,
-                        self.cash_apy_pct, self.staking_apy_pct)
+        return allocate(exp, apr, self.dir, self.cash_apy_pct, self.staking_apy_pct)
 
     def tick(self, end_ts: Optional[int] = None, persist: bool = True) -> Targets:
         targets = self.compute_targets(end_ts)
@@ -529,8 +558,15 @@ class FlywheelEngine:
                 closes[a], prevs[a] = series[-1], series[-2]
         rates = [r for _, r in self.funding_rates(end_ts=end_ts)][-24:]
         funding_day = sum(rates) if rates else 0.0
-        mark_and_rebalance(self.ledger, targets, closes, prevs, funding_day,
-                           self.cash_apy_pct, self.staking_apy_pct)
+        mark_and_rebalance(
+            self.ledger,
+            targets,
+            closes,
+            prevs,
+            funding_day,
+            self.cash_apy_pct,
+            self.staking_apy_pct,
+        )
         self.ledger.last_tick_day = day_idx
         if persist:
             self.save_state(targets)
@@ -550,14 +586,14 @@ class FlywheelEngine:
             f"  days ticked       {led.days}",
             "targets:",
             f"  trend  {targets.trend}",
-            f"  carry  {targets.carry:.2%}   engine {targets.engine:.2%}   "
-            f"cash {targets.cash:.2%}",
+            f"  carry  {targets.carry:.2%}   engine {targets.engine:.2%}   cash {targets.cash:.2%}",
         ]
         lines += [f"  note: {n}" for n in targets.notes]
         return "\n".join(lines)
 
 
 # ── CLI ──────────────────────────────────────────────────────────────────
+
 
 def _replay(engine: FlywheelEngine, start_ts: Optional[int]) -> None:
     """Paper-replay daily ticks across the full sqlite history overlap.
@@ -569,11 +605,13 @@ def _replay(engine: FlywheelEngine, start_ts: Optional[int]) -> None:
     lo, hi = db.execute(
         "select max(lo), min(hi) from (select min(ts) lo, max(ts) hi "
         "from ohlc where grain_sec=3600 and pair in (?,?) group by pair)",
-        ASSETS).fetchone()
+        ASSETS,
+    ).fetchone()
     db.close()
     if lo is None or hi is None:
-        raise SystemExit(f"no 60m candles for {ASSETS} in {db_path} "
-                         "— run tools/refresh_history.py first")
+        raise SystemExit(
+            f"no 60m candles for {ASSETS} in {db_path} — run tools/refresh_history.py first"
+        )
     lo = max(lo, start_ts or lo)
     day = (lo // SECONDS_PER_DAY + 210) * SECONDS_PER_DAY  # warmup for SMA200
     n = 0
@@ -585,10 +623,11 @@ def _replay(engine: FlywheelEngine, start_ts: Optional[int]) -> None:
             print(f"  ...{n} days, equity ${engine.ledger.equity:,.0f}")
     led = engine.ledger
     years = max(n / 365.0, 1e-9)
-    cagr = ((led.equity / initial) ** (1.0 / years) - 1.0) * 100.0 \
-        if led.equity > 0 else -100.0
-    print(f"replayed {n} daily ticks ({years:.2f}y)  "
-          f"CAGR {cagr:+.2f}%  maxDD {led.max_drawdown_pct:.1f}%")
+    cagr = ((led.equity / initial) ** (1.0 / years) - 1.0) * 100.0 if led.equity > 0 else -100.0
+    print(
+        f"replayed {n} daily ticks ({years:.2f}y)  "
+        f"CAGR {cagr:+.2f}%  maxDD {led.max_drawdown_pct:.1f}%"
+    )
     print(engine.report())
 
 
@@ -596,17 +635,18 @@ def main() -> None:
     ap = argparse.ArgumentParser(description="HYDRA Flywheel (paper-first)")
     ap.add_argument("--tick", action="store_true", help="run one daily paper tick")
     ap.add_argument("--report", action="store_true", help="print targets + ledger")
-    ap.add_argument("--replay", action="store_true",
-                    help="paper-replay daily ticks over stored history")
+    ap.add_argument(
+        "--replay", action="store_true", help="paper-replay daily ticks over stored history"
+    )
     ap.add_argument("--start-ts", type=int, default=None)
     ap.add_argument("--equity", type=float, default=30_000.0)
     ap.add_argument("--cash-apy", type=float, default=CASH_APY_PCT)
     ap.add_argument("--staking-apy", type=float, default=SOL_STAKING_APY_PCT)
     args = ap.parse_args()
 
-    engine = FlywheelEngine(initial_equity=args.equity,
-                            cash_apy_pct=args.cash_apy,
-                            staking_apy_pct=args.staking_apy)
+    engine = FlywheelEngine(
+        initial_equity=args.equity, cash_apy_pct=args.cash_apy, staking_apy_pct=args.staking_apy
+    )
     if args.replay:
         _replay(engine, args.start_ts)
     elif args.tick:

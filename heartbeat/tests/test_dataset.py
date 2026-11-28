@@ -6,16 +6,16 @@ import json
 from pathlib import Path
 
 import pytest
+from helpers import mk_trade
 
 from heartbeat.dataset import dataset_requirements, load_trades
 from heartbeat.errors import InvalidDatasetError, MissingDatasetError
 from heartbeat.feed.tape import Side, Trade
-from helpers import mk_trade
-
 
 # ---------------------------------------------------------------------------
 # missing / empty
 # ---------------------------------------------------------------------------
+
 
 def test_missing_file_raises_missing_dataset(tmp_path: Path):
     path = tmp_path / "nope.csv"
@@ -50,12 +50,11 @@ def test_empty_list_raises_invalid_dataset():
 # happy paths
 # ---------------------------------------------------------------------------
 
+
 def test_happy_csv_path(tmp_path: Path):
     path = tmp_path / "trades.csv"
     path.write_text(
-        "ts,price,qty,side\n"
-        "1000.0,50000.0,0.1,buy\n"
-        "1001.0,50010.0,0.2,sell\n",
+        "ts,price,qty,side\n1000.0,50000.0,0.1,buy\n1001.0,50010.0,0.2,sell\n",
         encoding="utf-8",
     )
     trades = load_trades(path, symbol="BTC/USD")
@@ -71,9 +70,7 @@ def test_happy_csv_path(tmp_path: Path):
 def test_csv_column_aliases(tmp_path: Path):
     path = tmp_path / "aliases.csv"
     path.write_text(
-        "timestamp,price,quantity,aggressor\n"
-        "1000,100.5,1.5,b\n"
-        "1001,99.5,2.0,s\n",
+        "timestamp,price,quantity,aggressor\n1000,100.5,1.5,b\n1001,99.5,2.0,s\n",
         encoding="utf-8",
     )
     trades = load_trades(path)
@@ -85,9 +82,7 @@ def test_csv_column_aliases(tmp_path: Path):
 def test_csv_side_numeric_and_time_alias(tmp_path: Path):
     path = tmp_path / "numside.csv"
     path.write_text(
-        "time,price,volume,side\n"
-        "1000,10,1,1\n"
-        "1001,11,2,-1\n",
+        "time,price,volume,side\n1000,10,1,1\n1001,11,2,-1\n",
         encoding="utf-8",
     )
     trades = load_trades(path)
@@ -113,10 +108,12 @@ def test_jsonl_path(tmp_path: Path):
 def test_json_list_path(tmp_path: Path):
     path = tmp_path / "trades.json"
     path.write_text(
-        json.dumps([
-            {"ts": 1.0, "price": 10.0, "qty": 1.0, "side": "buy", "trade_id": 7},
-            {"ts": 2.0, "price": 11.0, "qty": 2.0, "side": "sell", "ord_type": "market"},
-        ]),
+        json.dumps(
+            [
+                {"ts": 1.0, "price": 10.0, "qty": 1.0, "side": "buy", "trade_id": 7},
+                {"ts": 2.0, "price": 11.0, "qty": 2.0, "side": "sell", "ord_type": "market"},
+            ]
+        ),
         encoding="utf-8",
     )
     trades = load_trades(path)
@@ -147,6 +144,7 @@ def test_existing_list_of_trades_passthrough():
 # invalid schema / side
 # ---------------------------------------------------------------------------
 
+
 def test_bad_side_raises_invalid_dataset():
     with pytest.raises(InvalidDatasetError) as ei:
         load_trades([{"ts": 1.0, "price": 10.0, "qty": 1.0, "side": "maybe"}])
@@ -173,24 +171,27 @@ def test_dataset_requirements_keys():
     assert "ohlcv" in blob
     assert req.get("unsupported", {}).get("ohlcv_only") is True
     assert "not supported" in req["unsupported"]["reason"].lower()
-    assert "yagni" in req["unsupported"]["hint"].lower() or "yagni" in req[
-        "unsupported"
-    ]["reason"].lower()
+    assert (
+        "yagni" in req["unsupported"]["hint"].lower()
+        or "yagni" in req["unsupported"]["reason"].lower()
+    )
 
 
 def test_ohlcv_only_raises_invalid_dataset():
     """OHLCV-only without aggressor side → InvalidDatasetError (no invent-side)."""
     with pytest.raises(InvalidDatasetError) as ei:
-        load_trades([
-            {
-                "ts": 1_700_000_000.0,
-                "open": 100.0,
-                "high": 101.0,
-                "low": 99.0,
-                "close": 100.5,
-                "volume": 1000.0,
-            },
-        ])
+        load_trades(
+            [
+                {
+                    "ts": 1_700_000_000.0,
+                    "open": 100.0,
+                    "high": 101.0,
+                    "low": 99.0,
+                    "close": 100.5,
+                    "volume": 1000.0,
+                },
+            ]
+        )
     assert ei.value.code == "invalid_dataset"
     assert ei.value.hint
     blob = (str(ei.value) + " " + (ei.value.hint or "")).lower()

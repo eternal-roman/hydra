@@ -3,6 +3,7 @@
 Public first-run guarantee: a fresh clone can exercise the full agent
 loop without kraken-cli. These tests never call the real CLI.
 """
+
 from __future__ import annotations
 
 import atexit
@@ -32,9 +33,15 @@ class TestDemoMode(unittest.TestCase):
         from hydra_agent import HydraAgent
         from hydra_kraken_cli import KrakenCLI
 
-        with mock.patch.object(KrakenCLI, "ohlc", side_effect=AssertionError("ohlc must not run in demo")):
-            with mock.patch.object(KrakenCLI, "balance", side_effect=AssertionError("balance must not run in demo")):
-                with mock.patch.object(KrakenCLI, "version", side_effect=AssertionError("version must not run in demo")):
+        with mock.patch.object(
+            KrakenCLI, "ohlc", side_effect=AssertionError("ohlc must not run in demo")
+        ):
+            with mock.patch.object(
+                KrakenCLI, "balance", side_effect=AssertionError("balance must not run in demo")
+            ):
+                with mock.patch.object(
+                    KrakenCLI, "version", side_effect=AssertionError("version must not run in demo")
+                ):
                     agent = HydraAgent(
                         pairs=["SOL/USD", "SOL/BTC", "BTC/USD"],
                         initial_balance=1000.0,
@@ -99,19 +106,24 @@ class TestDemoMode(unittest.TestCase):
         }
         # Ensure CLI paper paths are never hit.
         with mock.patch.object(KrakenCLI, "paper_buy", side_effect=AssertionError("paper_buy")):
-            with mock.patch.object(KrakenCLI, "paper_sell", side_effect=AssertionError("paper_sell")):
+            with mock.patch.object(
+                KrakenCLI, "paper_sell", side_effect=AssertionError("paper_sell")
+            ):
                 ok = agent._place_paper_order("SOL/USD", trade, state)
         self.assertTrue(ok)
-        self.assertTrue(any(
-            (e.get("order_ref") or {}).get("order_id", "").startswith("DEMO-")
-            for e in agent.order_journal
-        ))
+        self.assertTrue(
+            any(
+                (e.get("order_ref") or {}).get("order_id", "").startswith("DEMO-")
+                for e in agent.order_journal
+            )
+        )
 
     def test_demo_does_not_merge_or_persist_operator_journal(self):
         """Second demo run must not inherit fills from on-disk operator journal."""
         import json
         import tempfile
         from pathlib import Path
+
         from hydra_agent import HydraAgent
 
         with tempfile.TemporaryDirectory() as td:
@@ -176,13 +188,17 @@ class TestDemoMode(unittest.TestCase):
     def test_dashboard_kraken_account_empty_copy_not_stuck_loading(self):
         """App.jsx: Loading only pre-tick; demo/empty after load have honest copy."""
         from pathlib import Path
-        src = Path(__file__).resolve().parent.parent.joinpath(
-            "dashboard", "src", "App.jsx"
-        ).read_text(encoding="utf-8")
+
+        src = (
+            Path(__file__)
+            .resolve()
+            .parent.parent.joinpath("dashboard", "src", "App.jsx")
+            .read_text(encoding="utf-8")
+        )
         self.assertIn("function krakenAccountEmptyCopy", src)
         self.assertIn("Offline demo — no exchange account", src)
         self.assertIn('return connected ? "Loading..." : "No balances"', src)
-        self.assertIn("if (demo) return \"Offline demo — no exchange account\"", src)
+        self.assertIn('if (demo) return "Offline demo — no exchange account"', src)
         self.assertIn("function heartbeatDisplayLabel", src)
         self.assertIn('if (hb.why === "missing") return "no heartbeat"', src)
         self.assertIn(

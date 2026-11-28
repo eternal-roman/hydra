@@ -1,5 +1,6 @@
-from heartbeat.store import Store
 from helpers import mk_trade
+
+from heartbeat.store import Store
 
 
 def test_tape_roundtrip_sorted_dedup(tmp_path):
@@ -15,18 +16,30 @@ def test_tape_roundtrip_sorted_dedup(tmp_path):
 
 def test_tape_range_filter(tmp_path):
     store = Store(tmp_path)
-    store.append_tape("BTC/USD", "1h", [mk_trade(float(i), 100.0, tid=i)
-                                        for i in range(1, 11)])
+    store.append_tape("BTC/USD", "1h", [mk_trade(float(i), 100.0, tid=i) for i in range(1, 11)])
     out = store.read_tape("BTC/USD", "1h", ts_start=3.0, ts_end=6.0)
     assert [t.ts for t in out] == [3.0, 4.0, 5.0, 6.0]
 
 
 def test_posterior_roundtrip_last_write_wins(tmp_path):
     store = Store(tmp_path)
-    row = {"ts": 3600.0, "candle_open_ts": 0.0, "open": 1.0, "high": 2.0,
-           "low": 0.5, "close": 1.5, "volume": 10.0, "buy_vol": 6.0,
-           "sell_vol": 4.0, "trade_count": 7, "vwap": 1.4, "L": 0.2,
-           "p_up": 0.55, "tainted": False, "features_json": "{}"}
+    row = {
+        "ts": 3600.0,
+        "candle_open_ts": 0.0,
+        "open": 1.0,
+        "high": 2.0,
+        "low": 0.5,
+        "close": 1.5,
+        "volume": 10.0,
+        "buy_vol": 6.0,
+        "sell_vol": 4.0,
+        "trade_count": 7,
+        "vwap": 1.4,
+        "L": 0.2,
+        "p_up": 0.55,
+        "tainted": False,
+        "features_json": "{}",
+    }
     store.append_posterior("BTC/USD", "1h", [row])
     row2 = dict(row, p_up=0.6)
     store.append_posterior("BTC/USD", "1h", [row2])
@@ -36,8 +49,7 @@ def test_posterior_roundtrip_last_write_wins(tmp_path):
 
 def test_scaler_persistence_atomic(tmp_path):
     store = Store(tmp_path)
-    state = {"ofi": {"window": 500, "clip_mads": 3.0, "min_history": 30,
-                     "values": [0.1, 0.2]}}
+    state = {"ofi": {"window": 500, "clip_mads": 3.0, "min_history": 30, "values": [0.1, 0.2]}}
     store.save_scalers("BTC/USD", "1h", state)
     assert store.load_scalers("BTC/USD", "1h") == state
     assert store.load_scalers("ETH/USD", "1h") is None

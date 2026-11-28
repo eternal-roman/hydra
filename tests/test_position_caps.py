@@ -5,13 +5,12 @@ B2: gross inventory cannot exceed max_position_pct of equity
 B3: peak_equity never rebases downward on balance seed
 B4: portfolio DD ≥ 15% blocks BUY, allows SELL
 """
-from __future__ import annotations
 
-import os
+from __future__ import annotations
 
 import pytest
 
-from hydra_engine import HydraEngine, SIZING_COMPETITION, SIZING_CONSERVATIVE
+from hydra_engine import SIZING_COMPETITION, SIZING_CONSERVATIVE, HydraEngine
 
 
 @pytest.fixture(autouse=True)
@@ -25,11 +24,16 @@ def _seed(eng: HydraEngine, n: int = 60, px: float = 50.0) -> None:
     for i in range(n):
         # Mild swing so indicators stay defined; friction disabled in fixture.
         p = px * (1.0 + 0.002 * ((i % 10) - 5))
-        eng.ingest_candle({
-            "open": p, "high": p * 1.005, "low": p * 0.995,
-            "close": p, "volume": 100.0,
-            "timestamp": float(1_700_000_000 + i * 300),
-        })
+        eng.ingest_candle(
+            {
+                "open": p,
+                "high": p * 1.005,
+                "low": p * 0.995,
+                "close": p,
+                "volume": 100.0,
+                "timestamp": float(1_700_000_000 + i * 300),
+            }
+        )
 
 
 class TestMaxPositionAfterMultiplier:
@@ -42,7 +46,7 @@ class TestMaxPositionAfterMultiplier:
         equity = eng.balance + eng.position.size * px
         notional = eng.position.size * px
         assert notional / equity <= eng.sizer.max_position_pct + 1e-6, (
-            f"notional {notional/equity:.4f} exceeds cap {eng.sizer.max_position_pct}"
+            f"notional {notional / equity:.4f} exceeds cap {eng.sizer.max_position_pct}"
         )
 
     def test_repeated_buys_cannot_pyramid_past_cap(self):
@@ -98,12 +102,15 @@ class TestPortfolioBuyHalt:
         from hydra_agent import HydraAgent
 
         # Lightweight: call the static-like check via a minimal instance path
-        assert HydraAgent._should_block_buy_for_portfolio_dd(
-            portfolio_buy_halted=True, action="BUY"
-        ) is True
-        assert HydraAgent._should_block_buy_for_portfolio_dd(
-            portfolio_buy_halted=True, action="SELL"
-        ) is False
-        assert HydraAgent._should_block_buy_for_portfolio_dd(
-            portfolio_buy_halted=False, action="BUY"
-        ) is False
+        assert (
+            HydraAgent._should_block_buy_for_portfolio_dd(portfolio_buy_halted=True, action="BUY")
+            is True
+        )
+        assert (
+            HydraAgent._should_block_buy_for_portfolio_dd(portfolio_buy_halted=True, action="SELL")
+            is False
+        )
+        assert (
+            HydraAgent._should_block_buy_for_portfolio_dd(portfolio_buy_halted=False, action="BUY")
+            is False
+        )

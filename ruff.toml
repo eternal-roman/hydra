@@ -1,0 +1,59 @@
+# First-party Python lint and format. Ruff is a dev tool, not an engine import.
+# Line length tracks the tree: p99 is ~92, so 100 covers normal wrapping
+# without the pep8 79 squeeze.
+
+required-version = "0.17.6"
+line-length = 100
+target-version = "py311"
+src = [".", "heartbeat/src", "s3bounce"]
+
+extend-exclude = [
+    ".env",
+    "*.env",
+    ".hydra-companions",
+    ".hydra-experiments",
+    ".hydra-flywheel",
+    ".hydra-memory",
+    ".hydra-paper",
+    ".hydra-research",
+    ".hydra-s3",
+    ".superpowers",
+    "credentials.json",
+    "dashboard/dist",
+    "dashboard/node_modules",
+    "heartbeat/data",
+    "hydra_auth_state.json",
+    "hydra_users.db",
+    "hydra_ws_token.json",
+    "tests/_demo_tmp",
+    "*.json",
+    # Markdown is out of scope. Ruff would reflow fenced Python samples.
+    "*.md",
+    "*.parquet",
+    "*.sqlite",
+    "*.sqlite3",
+]
+
+[lint]
+# Defects and import order only. No novelty plugins.
+select = ["E", "F", "W", "I"]
+# E402: late imports sit below sys.path setup on purpose. Moving them breaks
+# runtime. E501: the formatter does not wrap long strings, comments, or URLs;
+# 100 is the wrap width, not a second manual-edit project.
+# E741: `l` is a local loop name across studies and tests. Renaming it is a
+# rebind, not a format fix.
+ignore = ["E402", "E501", "E741"]
+
+[lint.per-file-ignores]
+# Compact study statements. Splitting them is not a defect fix, and a bad
+# split would change the study. E731: local lambdas stay; a def rewrite is not
+# a behavior-preserving autofix.
+"heartbeat/tools/avalanche_burst_study.py" = ["E701", "E702", "E731"]
+"heartbeat/tools/exit_layer_lab.py" = ["E701", "E702"]
+"heartbeat/tools/overlay_vs_bh_study.py" = ["E702"]
+"heartbeat/tools/stophunt_control_study.py" = ["E701", "E702"]
+"tools/abi_trend_killtests.py" = ["E731"]
+
+[lint.isort]
+combine-as-imports = true
+known-first-party = ["heartbeat", "hydra_companions", "s3bounce"]

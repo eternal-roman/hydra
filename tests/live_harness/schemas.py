@@ -44,6 +44,7 @@ Entry shape (LOCKED as of feat/ws-execution-stream):
       }
     }
 """
+
 from __future__ import annotations
 
 from datetime import datetime
@@ -115,8 +116,9 @@ _LIFECYCLE_SCHEMA: dict[str, Any] = {
 }
 
 
-def _check_section(errors: list[str], section_name: str, value: Any,
-                    schema: dict[str, Any]) -> None:
+def _check_section(
+    errors: list[str], section_name: str, value: Any, schema: dict[str, Any]
+) -> None:
     if not isinstance(value, dict):
         errors.append(f"{section_name!r} must be a dict, got {type(value).__name__}")
         return
@@ -145,10 +147,9 @@ def _check_section(errors: list[str], section_name: str, value: Any,
                 )
 
 
-def validate_journal_entry(entry: dict[str, Any],
-                            expected_state: str = None,
-                            *,
-                            require_terminal: bool = False) -> None:
+def validate_journal_entry(
+    entry: dict[str, Any], expected_state: str = None, *, require_terminal: bool = False
+) -> None:
     """Validate a single order_journal entry against the new shape.
 
     Args:
@@ -165,14 +166,14 @@ def validate_journal_entry(entry: dict[str, Any],
     errors: list[str] = []
 
     # ── Top-level required keys ────────────────────────────────
-    for key in ("placed_at", "pair", "side", "intent", "decision",
-                "order_ref", "lifecycle"):
+    for key in ("placed_at", "pair", "side", "intent", "decision", "order_ref", "lifecycle"):
         if key not in entry:
             errors.append(f"missing required top-level key: {key!r}")
 
     if errors:
         raise SchemaViolation(
-            "Entry is missing required sections:\n  " + "\n  ".join(errors)
+            "Entry is missing required sections:\n  "
+            + "\n  ".join(errors)
             + f"\nEntry keys: {list(entry.keys())}"
         )
 
@@ -202,14 +203,10 @@ def validate_journal_entry(entry: dict[str, Any],
     lifecycle = entry.get("lifecycle") or {}
     state = lifecycle.get("state") if isinstance(lifecycle, dict) else None
     if state not in LIFECYCLE_STATES:
-        errors.append(
-            f"lifecycle.state must be one of {LIFECYCLE_STATES}, got {state!r}"
-        )
+        errors.append(f"lifecycle.state must be one of {LIFECYCLE_STATES}, got {state!r}")
 
     if expected_state is not None and state != expected_state:
-        errors.append(
-            f"lifecycle.state mismatch: expected {expected_state!r}, got {state!r}"
-        )
+        errors.append(f"lifecycle.state mismatch: expected {expected_state!r}, got {state!r}")
 
     if require_terminal and state not in TERMINAL_STATES:
         errors.append(
@@ -232,7 +229,9 @@ def validate_journal_entry(entry: dict[str, Any],
 
     if state == "PLACEMENT_FAILED":
         if lifecycle.get("vol_exec", 0) != 0:
-            errors.append(f"PLACEMENT_FAILED requires vol_exec == 0, got {lifecycle.get('vol_exec')}")
+            errors.append(
+                f"PLACEMENT_FAILED requires vol_exec == 0, got {lifecycle.get('vol_exec')}"
+            )
         if not lifecycle.get("terminal_reason"):
             errors.append("PLACEMENT_FAILED requires non-empty terminal_reason")
 
@@ -259,9 +258,7 @@ def validate_journal_entries(entries: Iterable[dict[str, Any]]) -> None:
         except SchemaViolation as e:
             failures.append(f"[{i}] {e}")
     if failures:
-        raise SchemaViolation(
-            f"{len(failures)} entries failed validation:\n" + "\n".join(failures)
-        )
+        raise SchemaViolation(f"{len(failures)} entries failed validation:\n" + "\n".join(failures))
 
 
 # ── Back-compat alias (scenarios.py still imports the old name) ─────

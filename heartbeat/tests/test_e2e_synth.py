@@ -6,13 +6,13 @@ nothing about real markets (see research/ORDER_FLOW_S3_RESULTS.md).
 """
 
 import pytest
+from helpers import base_config
 
 from heartbeat.engine.candle import candles_from_trades
 from heartbeat.engine.pipeline import run_tape
 from heartbeat.eval.labeler import extract_events
 from heartbeat.eval.metrics import checkpoint_table
 from heartbeat.synth import SynthSpec, generate_tape
-from helpers import base_config
 
 DAYS = 40
 
@@ -46,10 +46,10 @@ def test_labeler_finds_injected_events(series):
     # down-legs — those are legitimately labeled by future price action,
     # so total events > injected events is expected, not an error.)
     found_idx = [e.low_idx for e in events]
-    recalled = sum(1 for inj in injected
-                   if any(abs(inj["candle_idx"] - i) <= 6 for i in found_idx))
+    recalled = sum(1 for inj in injected if any(abs(inj["candle_idx"] - i) <= 6 for i in found_idx))
     assert recalled / len(injected) >= 0.4, (
-        f"labeler recalled only {recalled}/{len(injected)} injected events")
+        f"labeler recalled only {recalled}/{len(injected)} injected events"
+    )
 
 
 def test_posterior_separates_archetypes(series):
@@ -63,8 +63,7 @@ def test_posterior_separates_archetypes(series):
     cfg, trades, injected, rows, candles = series
     p_up = [r["p_up"] for r in rows]
     events = extract_events("BTC/USD", "1h", candles, p_up, cfg)
-    table = checkpoint_table(events, ["bounce+1", "bounce+2", "bounce+3",
-                                      "progress_2atr"])
+    table = checkpoint_table(events, ["bounce+1", "bounce+2", "bounce+3", "progress_2atr"])
     auc3 = table["checkpoints"]["bounce+3"]["auc"]
     # default equal weights are a naive prior; no threshold asserted —
     # single-feature evidence sums are individually near-chance here and
@@ -79,4 +78,5 @@ def test_posterior_separates_archetypes(series):
     best = max(f["auc_bounce3"] for f in folds if f["auc_bounce3"] is not None)
     assert best >= 0.70, (
         f"calibrated held-out bounce+3 AUC {best} — machinery failed "
-        f"to separate the injected archetypes")
+        f"to separate the injected archetypes"
+    )

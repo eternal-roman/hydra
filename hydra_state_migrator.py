@@ -48,13 +48,13 @@ import os
 from pathlib import Path
 from typing import Any, Dict, Union
 
-
 _PathLike = Union[str, os.PathLike, Path]
 
 
 # ═══════════════════════════════════════════════════════════════════
 # Atomic helper
 # ═══════════════════════════════════════════════════════════════════
+
 
 def migrate_pair_key(pair: str, source_quote: str, target_quote: str) -> str:
     """Rewrite a pair symbol's quote currency.
@@ -81,6 +81,7 @@ def migrate_pair_key(pair: str, source_quote: str, target_quote: str) -> str:
 # ═══════════════════════════════════════════════════════════════════
 # Snapshot-level migration (in-memory dict)
 # ═══════════════════════════════════════════════════════════════════
+
 
 def _remap_keys(d: Dict[str, Any], src: str, tgt: str) -> Dict[str, Any]:
     """Return a new dict with pair keys rewritten. Preserves insertion order.
@@ -172,6 +173,7 @@ def snapshot_already_migrated_to(
 # ═══════════════════════════════════════════════════════════════════
 # File-level migration
 # ═══════════════════════════════════════════════════════════════════
+
 
 def migrate_snapshot_file(
     path: _PathLike,

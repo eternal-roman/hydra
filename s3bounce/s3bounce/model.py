@@ -37,21 +37,24 @@ class AssetModel:
     threshold: float
     exit_policy: str
     shadow_arms: tuple[str, ...]
-    premium_cut: Optional[float] = None   # x5_vigor_routed threshold
+    premium_cut: Optional[float] = None  # x5_vigor_routed threshold
     #   (final-fold train-median premium_atr; trail gate 2026-07-19)
 
 
 @dataclass(frozen=True)
 class Artifact:
     models: dict[str, AssetModel]
-    trained_through: str          # ISO date
+    trained_through: str  # ISO date
     breadth_universe: tuple[str, ...]
     basis: dict
     raw: dict
 
     def stale(self, now_ts: float) -> bool:
-        trained = _dt.datetime.fromisoformat(self.trained_through) \
-            .replace(tzinfo=_dt.timezone.utc).timestamp()
+        trained = (
+            _dt.datetime.fromisoformat(self.trained_through)
+            .replace(tzinfo=_dt.timezone.utc)
+            .timestamp()
+        )
         return now_ts - trained > STALE_AFTER_DAYS * 86400
 
 
@@ -67,24 +70,27 @@ def load_artifact(path: Optional[str] = None) -> Artifact:
             for block in ("weights_std_space", "feature_means", "feature_stds"):
                 missing = set(FEATURES) - set(m[block])
                 if missing:
-                    raise ArtifactError(
-                        f"{asset} {block} missing features {sorted(missing)}")
+                    raise ArtifactError(f"{asset} {block} missing features {sorted(missing)}")
             if any(m["feature_stds"][f] <= 0 for f in FEATURES):
                 raise ArtifactError(f"{asset} has non-positive feature std")
             models[asset] = AssetModel(
-                asset=asset, intercept=float(m["intercept"]),
+                asset=asset,
+                intercept=float(m["intercept"]),
                 weights={f: float(m["weights_std_space"][f]) for f in FEATURES},
                 means={f: float(m["feature_means"][f]) for f in FEATURES},
                 stds={f: float(m["feature_stds"][f]) for f in FEATURES},
                 threshold=float(m["threshold"]),
                 exit_policy=str(m["exit_policy"]),
                 shadow_arms=tuple(m.get("shadow_arms", ())),
-                premium_cut=(float(m["premium_cut"])
-                             if m.get("premium_cut") is not None else None))
-        return Artifact(models=models,
-                        trained_through=str(raw["trained_through"]),
-                        breadth_universe=tuple(raw["breadth_universe"]),
-                        basis=dict(raw.get("basis", {})), raw=raw)
+                premium_cut=(float(m["premium_cut"]) if m.get("premium_cut") is not None else None),
+            )
+        return Artifact(
+            models=models,
+            trained_through=str(raw["trained_through"]),
+            breadth_universe=tuple(raw["breadth_universe"]),
+            basis=dict(raw.get("basis", {})),
+            raw=raw,
+        )
     except (KeyError, TypeError, ValueError) as e:
         if isinstance(e, ArtifactError):
             raise

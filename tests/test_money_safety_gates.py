@@ -2,11 +2,11 @@
 throttle, companion paper/live refusal, inclusive circuit-breaker boundary,
 hold-through fail-closed, quant kill-switch, RM prompt features, pool enqueue,
 and tape non-blocking stop."""
+
 from __future__ import annotations
 
-import os
-import sys
 import pathlib
+import sys
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -15,15 +15,15 @@ import pytest
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from hydra_engine import HydraEngine
-from hydra_kraken_cli import KrakenCLI, KRAKEN_REST_FLOOR_S
-from hydra_companions.live_executor import LiveExecutor
-from hydra_companions.executor import TradeProposal
 from hydra_brain import HydraBrain
-from hydra_quant_rules import evaluate_qfe, apply_rules
-
+from hydra_companions.executor import TradeProposal
+from hydra_companions.live_executor import LiveExecutor
+from hydra_engine import HydraEngine
+from hydra_kraken_cli import KRAKEN_REST_FLOOR_S, KrakenCLI
+from hydra_quant_rules import evaluate_qfe
 
 # ─── M-CLI: hard reject market ─────────────────────────────────
+
 
 def test_order_buy_rejects_market():
     out = KrakenCLI.order_buy("SOL/USD", 0.1, price=100.0, order_type="market")
@@ -33,7 +33,11 @@ def test_order_buy_rejects_market():
 
 def test_order_sell_rejects_non_post_only():
     out = KrakenCLI.order_sell(
-        "SOL/USD", 0.1, price=100.0, order_type="limit", post_only=False,
+        "SOL/USD",
+        0.1,
+        price=100.0,
+        order_type="limit",
+        post_only=False,
     )
     assert "error" in out
 
@@ -53,6 +57,7 @@ def test_throttle_rest_spaces_calls():
 
 
 # ─── M-PAPER / M-LIVE companion ────────────────────────────────
+
 
 class _StubCLI:
     def __init__(self):
@@ -78,6 +83,7 @@ class _StubCoord:
     class _R:
         def safety_cap(self, *a, **k):
             return 0
+
     router = _R()
     _daily_trades = {}
     ladder_watcher = None
@@ -85,9 +91,15 @@ class _StubCoord:
 
 def _trade():
     return TradeProposal(
-        proposal_id="p1", companion_id="apex", user_id="u",
-        pair="SOL/USD", side="buy", size=0.1, limit_price=100.0,
-        stop_loss=90.0, rationale="",
+        proposal_id="p1",
+        companion_id="apex",
+        user_id="u",
+        pair="SOL/USD",
+        side="buy",
+        size=0.1,
+        limit_price=100.0,
+        stop_loss=90.0,
+        rationale="",
     )
 
 
@@ -115,13 +127,19 @@ def test_live_executor_rechecks_live_flag(monkeypatch):
 
 # ─── M-CB inclusive ────────────────────────────────────────────
 
+
 def _flat_candles(eng, px: float, n: int = 55, start: int = 0):
     for i in range(start, start + n):
-        eng.ingest_candle({
-            "open": px, "high": px * 1.001, "low": px * 0.999,
-            "close": px, "volume": 10.0,
-            "timestamp": 1700000000 + i * 900,
-        })
+        eng.ingest_candle(
+            {
+                "open": px,
+                "high": px * 1.001,
+                "low": px * 0.999,
+                "close": px,
+                "volume": 10.0,
+                "timestamp": 1700000000 + i * 900,
+            }
+        )
 
 
 def test_circuit_breaker_at_exactly_15_halts():
@@ -152,6 +170,7 @@ def test_circuit_breaker_below_15_does_not_halt():
 
 # ─── M-HT fail-closed BUY without history ──────────────────────
 
+
 def test_execute_signal_fail_closed_buy_without_history():
     eng = HydraEngine(initial_balance=100.0, asset="SOL/USD", hold_through=True)
     eng.candles.clear()
@@ -162,10 +181,12 @@ def test_execute_signal_fail_closed_buy_without_history():
 
 # ─── H2 agent quant kill-switch branch ─────────────────────────
 
+
 def _guardrail_agent():
     """Minimal real HydraAgent for driving _apply_quant_guardrails."""
     from hydra_agent import HydraAgent
     from hydra_engine import HydraEngine
+
     agent = HydraAgent.__new__(HydraAgent)
     agent.brain = None
     agent.engines = {"BTC/USD": HydraEngine(initial_balance=1000, asset="BTC/USD")}
@@ -178,8 +199,10 @@ def _guardrail_state():
         "price": 100.0,
         "position": {"size": 0.0, "avg_entry": 0.0},
         "quant_indicators": {
-            "funding_bps_8h": 140.0, "oi_price_regime": "neutral",
-            "cvd_divergence_sigma": 0.1, "basis_apr_pct": 5.0,
+            "funding_bps_8h": 140.0,
+            "oi_price_regime": "neutral",
+            "cvd_divergence_sigma": 0.1,
+            "basis_apr_pct": 5.0,
             "staleness_s": 10.0,
         },
     }
@@ -197,6 +220,7 @@ def test_agent_quant_kill_switch_skips_apply_rules(monkeypatch):
     assertion can actually fail.
     """
     import hydra_quant_rules
+
     monkeypatch.setenv("HYDRA_QUANT_INDICATORS_DISABLED", "1")
 
     called = []
@@ -223,6 +247,7 @@ def test_agent_quant_rules_DO_run_when_switch_unset(monkeypatch):
     the result (funding at +140 bps trips R1 and force_holds the BUY).
     """
     import hydra_quant_rules
+
     monkeypatch.delenv("HYDRA_QUANT_INDICATORS_DISABLED", raising=False)
 
     called = []
@@ -244,6 +269,7 @@ def test_agent_quant_rules_DO_run_when_switch_unset(monkeypatch):
 
 # ─── H3 QFE agent rewrite contract (pure + wiring shape) ───────
 
+
 def test_qfe_restores_sell_when_profitable_no_squeeze():
     r = evaluate_qfe(
         position_size=1.0,
@@ -260,21 +286,30 @@ def test_agent_qfe_block_requires_quant_enabled():
     assert "not _quant_rules_disabled" in src
     # QFE assignment sites
     assert 'state["signal"]["action"] = "SELL"' in src
-    assert 'qfe_trigger_values' in src
+    assert "qfe_trigger_values" in src
 
 
 # ─── M-RM + M-SYN brain prompts ────────────────────────────────
 
+
 def test_rm_features_appear_in_risk_prompt():
     brain = HydraBrain.__new__(HydraBrain)
     state = {
-        "asset": "SOL/USD", "price": 100, "regime": "RANGING",
-        "candle_interval": 15, "candle_status": "closed",
+        "asset": "SOL/USD",
+        "price": 100,
+        "regime": "RANGING",
+        "candle_interval": 15,
+        "candle_status": "closed",
         "signal": {"action": "BUY", "confidence": 0.7},
         "indicators": {"rsi": 50, "bb_width": 1},
         "position": {"size": 0, "avg_entry": 0, "unrealized_pnl": 0},
-        "portfolio": {"balance": 100, "equity": 100, "peak_equity": 100,
-                      "pnl_pct": 0, "max_drawdown_pct": 0},
+        "portfolio": {
+            "balance": 100,
+            "equity": 100,
+            "peak_equity": 100,
+            "pnl_pct": 0,
+            "max_drawdown_pct": 0,
+        },
         "performance": {"total_trades": 0, "win_rate_pct": 0, "sharpe_estimate": 0},
         "volatility": {"atr_pct": 1},
         "volume": {"current": 1, "avg_20": 1},
@@ -287,9 +322,15 @@ def test_rm_features_appear_in_risk_prompt():
             "minutes_since_last_trade": 10,
         },
     }
-    analyst = {"thesis": "x", "conviction": 0.5, "signal_agreement": True,
-               "size_multiplier": 1.0, "force_hold": False, "positioning_bias": "unknown",
-               "concern": ""}
+    analyst = {
+        "thesis": "x",
+        "conviction": 0.5,
+        "signal_agreement": True,
+        "size_multiplier": 1.0,
+        "force_hold": False,
+        "positioning_bias": "unknown",
+        "concern": "",
+    }
     prompt = brain._build_risk_prompt(state, analyst)
     assert "realized_vol_1h" in prompt
     assert "0.12" in prompt
@@ -314,6 +355,7 @@ def test_quant_prompt_includes_synthetic_pair():
 
 # ─── H6 pool-aware tool ───────────────────────────────────────
 
+
 def test_run_backtest_queues_when_pool_attached(tmp_path):
     """With a pool attached, run_backtest must ENQUEUE via
     pool.submit_experiment (never run inline) and surface the experiment id.
@@ -333,8 +375,7 @@ def test_run_backtest_queues_when_pool_attached(tmp_path):
     with patch("hydra_backtest_tool.run_experiment") as run_inline:
         out = d.execute(
             "run_backtest",
-            {"preset": "default",
-             "hypothesis": "pool enqueue regression pin"},
+            {"preset": "default", "hypothesis": "pool enqueue regression pin"},
             caller="test",
         )
     assert out.get("success") is True, out
@@ -347,9 +388,10 @@ def test_run_backtest_queues_when_pool_attached(tmp_path):
 
 # ─── tape non-blocking stop ────────────────────────────────────
 
+
 def test_tape_stop_does_not_block_on_full_queue(tmp_path):
-    from hydra_tape_capture import TapeCapture
     from hydra_history_store import HistoryStore
+    from hydra_tape_capture import TapeCapture
 
     store = HistoryStore(tmp_path / "t.sqlite")
     t = TapeCapture(store, queue_max=1)
@@ -408,6 +450,7 @@ def test_same_candle_rules_do_not_compound_size(monkeypatch):
 
 def test_coerce_size_mult_rejects_non_finite():
     from hydra_brain import _coerce_size_mult
+
     assert _coerce_size_mult(float("nan")) == 1.0
     assert _coerce_size_mult(float("inf")) == 1.0
     assert _coerce_size_mult(-1) == 0.0
@@ -416,6 +459,7 @@ def test_coerce_size_mult_rejects_non_finite():
 
 def test_coerce_bool_does_not_treat_false_string_as_true():
     from hydra_brain import _coerce_bool
+
     assert _coerce_bool("false") is False
     assert _coerce_bool("true") is True
     assert _coerce_bool(False) is False

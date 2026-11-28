@@ -19,7 +19,7 @@ from typing import Iterable, Iterator, Optional
 
 
 class Side(str, Enum):
-    BUY = "buy"    # aggressor bought (taker lifted the ask)
+    BUY = "buy"  # aggressor bought (taker lifted the ask)
     SELL = "sell"  # aggressor sold (taker hit the bid)
 
 
@@ -54,9 +54,9 @@ class Trade:
 
 
 class AlertKind(str, Enum):
-    GAP = "gap"                    # feed discontinuity not fully backfilled
-    SEQUENCE = "sequence"          # exchange timestamps went backwards
-    CLOCK_SKEW = "clock_skew"      # |local - exchange| > threshold
+    GAP = "gap"  # feed discontinuity not fully backfilled
+    SEQUENCE = "sequence"  # exchange timestamps went backwards
+    CLOCK_SKEW = "clock_skew"  # |local - exchange| > threshold
     BACKFILL_PARTIAL = "backfill_partial"
 
 
@@ -96,7 +96,7 @@ class TaintRegistry:
 
     def overlaps(self, ts_start: float, ts_end: float) -> bool:
         i = bisect.bisect_left(self._ranges, (ts_start, float("-inf")))
-        for s, e in self._ranges[max(0, i - 1):]:
+        for s, e in self._ranges[max(0, i - 1) :]:
             if s > ts_end:
                 break
             if e >= ts_start and s <= ts_end:
@@ -135,7 +135,9 @@ class TapeMonitor:
     def observe(self, trade: Trade, local_ts: Optional[float] = None) -> None:
         if self.last_ts is not None and trade.ts < self.last_ts - self.SEQUENCE_TOLERANCE_S:
             alert = TapeAlert(
-                AlertKind.SEQUENCE, trade.ts, self.last_ts,
+                AlertKind.SEQUENCE,
+                trade.ts,
+                self.last_ts,
                 f"exchange ts went backwards: {self.last_ts} -> {trade.ts}",
             )
             self.alerts.append(alert)
@@ -147,24 +149,31 @@ class TapeMonitor:
             skew = abs(local_ts - trade.ts)
             self.max_skew_s = max(self.max_skew_s, skew)
             if skew > self.clock_skew_alert_s:
-                self.alerts.append(TapeAlert(
-                    AlertKind.CLOCK_SKEW, trade.ts, trade.ts,
-                    f"clock skew {skew:.3f}s > {self.clock_skew_alert_s}s",
-                ))
+                self.alerts.append(
+                    TapeAlert(
+                        AlertKind.CLOCK_SKEW,
+                        trade.ts,
+                        trade.ts,
+                        f"clock skew {skew:.3f}s > {self.clock_skew_alert_s}s",
+                    )
+                )
                 self.taint.add(trade.ts, trade.ts)
 
-    def mark_gap(self, ts_start: float, ts_end: float, detail: str,
-                 backfilled: bool) -> None:
+    def mark_gap(self, ts_start: float, ts_end: float, detail: str, backfilled: bool) -> None:
         """Record a feed gap. Fully backfilled gaps count but do not taint."""
         self.gap_count += 1
         if not backfilled:
             self.taint.add(ts_start, ts_end)
             self.alerts.append(TapeAlert(AlertKind.GAP, ts_start, ts_end, detail))
         else:
-            self.alerts.append(TapeAlert(
-                AlertKind.BACKFILL_PARTIAL, ts_start, ts_end,
-                f"gap fully backfilled: {detail}",
-            ))
+            self.alerts.append(
+                TapeAlert(
+                    AlertKind.BACKFILL_PARTIAL,
+                    ts_start,
+                    ts_end,
+                    f"gap fully backfilled: {detail}",
+                )
+            )
 
 
 def normalize_trades(trades: Iterable[Trade]) -> Iterator[Trade]:

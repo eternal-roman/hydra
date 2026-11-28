@@ -4,13 +4,12 @@ Validates WS ticker message dispatch, latest_ticker storage, multi-pair
 symbol mapping, and paper-mode behavior.
 """
 
-import sys
 import os
+import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from hydra_streams import TickerStream
-
 
 PAIRS = ["SOL/USDC", "SOL/BTC", "BTC/USDC"]
 
@@ -20,7 +19,6 @@ def _make_stream(paper=False):
 
 
 class TestTickerStreamDispatch:
-
     def test_heartbeat_bumps_timestamp(self):
         ts = _make_stream()
         ts._last_heartbeat = 0.0
@@ -29,16 +27,24 @@ class TestTickerStreamDispatch:
 
     def test_ticker_snapshot_stores_data(self):
         ts = _make_stream()
-        ts._on_message({
-            "channel": "ticker",
-            "type": "snapshot",
-            "data": [{
-                "symbol": "SOL/USDC",
-                "bid": 82.77, "ask": 82.81, "last": 82.84,
-                "volume": 13380.0, "vwap": 83.28,
-                "high": 86.17, "low": 81.35,
-            }],
-        })
+        ts._on_message(
+            {
+                "channel": "ticker",
+                "type": "snapshot",
+                "data": [
+                    {
+                        "symbol": "SOL/USDC",
+                        "bid": 82.77,
+                        "ask": 82.81,
+                        "last": 82.84,
+                        "volume": 13380.0,
+                        "vwap": 83.28,
+                        "high": 86.17,
+                        "low": 81.35,
+                    }
+                ],
+            }
+        )
         ticker = ts.latest_ticker("SOL/USDC")
         assert ticker is not None
         assert ticker["bid"] == 82.77
@@ -47,26 +53,35 @@ class TestTickerStreamDispatch:
 
     def test_ticker_update_overwrites(self):
         ts = _make_stream()
-        ts._on_message({
-            "channel": "ticker", "type": "snapshot",
-            "data": [{"symbol": "SOL/USDC", "bid": 80.0, "ask": 80.1, "last": 80.0}],
-        })
-        ts._on_message({
-            "channel": "ticker", "type": "update",
-            "data": [{"symbol": "SOL/USDC", "bid": 85.0, "ask": 85.1, "last": 85.0}],
-        })
+        ts._on_message(
+            {
+                "channel": "ticker",
+                "type": "snapshot",
+                "data": [{"symbol": "SOL/USDC", "bid": 80.0, "ask": 80.1, "last": 80.0}],
+            }
+        )
+        ts._on_message(
+            {
+                "channel": "ticker",
+                "type": "update",
+                "data": [{"symbol": "SOL/USDC", "bid": 85.0, "ask": 85.1, "last": 85.0}],
+            }
+        )
         assert ts.latest_ticker("SOL/USDC")["bid"] == 85.0
 
     def test_multi_pair_stored_independently(self):
         """WS v2 returns SOL/BTC — matches our canonical SOL/BTC."""
         ts = _make_stream()
-        ts._on_message({
-            "channel": "ticker", "type": "snapshot",
-            "data": [
-                {"symbol": "SOL/USDC", "bid": 82.0, "ask": 82.1, "last": 82.0},
-                {"symbol": "SOL/BTC", "bid": 0.00116, "ask": 0.00117, "last": 0.00117},
-            ],
-        })
+        ts._on_message(
+            {
+                "channel": "ticker",
+                "type": "snapshot",
+                "data": [
+                    {"symbol": "SOL/USDC", "bid": 82.0, "ask": 82.1, "last": 82.0},
+                    {"symbol": "SOL/BTC", "bid": 0.00116, "ask": 0.00117, "last": 0.00117},
+                ],
+            }
+        )
         sol = ts.latest_ticker("SOL/USDC")
         btc = ts.latest_ticker("SOL/BTC")
         assert sol is not None and sol["bid"] == 82.0
@@ -74,10 +89,13 @@ class TestTickerStreamDispatch:
 
     def test_unknown_symbol_ignored(self):
         ts = _make_stream()
-        ts._on_message({
-            "channel": "ticker", "type": "update",
-            "data": [{"symbol": "ETH/USDC", "bid": 3500.0, "ask": 3501.0}],
-        })
+        ts._on_message(
+            {
+                "channel": "ticker",
+                "type": "update",
+                "data": [{"symbol": "ETH/USDC", "bid": 3500.0, "ask": 3501.0}],
+            }
+        )
         assert ts.latest_ticker("ETH/USDC") is None
 
     def test_status_message_ignored(self):
@@ -88,10 +106,13 @@ class TestTickerStreamDispatch:
 
     def test_non_dict_data_entries_skipped(self):
         ts = _make_stream()
-        ts._on_message({
-            "channel": "ticker", "type": "update",
-            "data": ["not a dict", None],
-        })
+        ts._on_message(
+            {
+                "channel": "ticker",
+                "type": "update",
+                "data": ["not a dict", None],
+            }
+        )
         assert ts.latest_ticker("SOL/USDC") is None
 
     def test_latest_ticker_returns_none_before_data(self):
@@ -101,25 +122,30 @@ class TestTickerStreamDispatch:
     def test_ticker_channel_bumps_heartbeat(self):
         ts = _make_stream()
         ts._last_heartbeat = 0.0
-        ts._on_message({
-            "channel": "ticker", "type": "update",
-            "data": [{"symbol": "SOL/USDC", "bid": 82.0, "ask": 82.1}],
-        })
+        ts._on_message(
+            {
+                "channel": "ticker",
+                "type": "update",
+                "data": [{"symbol": "SOL/USDC", "bid": 82.0, "ask": 82.1}],
+            }
+        )
         assert ts._last_heartbeat > time.monotonic() - 1.0
 
     def test_btc_usdc_maps_correctly(self):
         ts = _make_stream()
-        ts._on_message({
-            "channel": "ticker", "type": "snapshot",
-            "data": [{"symbol": "BTC/USDC", "bid": 95000.0, "ask": 95100.0, "last": 95050.0}],
-        })
+        ts._on_message(
+            {
+                "channel": "ticker",
+                "type": "snapshot",
+                "data": [{"symbol": "BTC/USDC", "bid": 95000.0, "ask": 95100.0, "last": 95050.0}],
+            }
+        )
         ticker = ts.latest_ticker("BTC/USDC")
         assert ticker is not None
         assert ticker["bid"] == 95000.0
 
 
 class TestTickerStreamBuildCmd:
-
     def test_build_cmd_includes_pairs(self):
         ts = _make_stream()
         cmd = ts._build_cmd()
@@ -134,7 +160,6 @@ class TestTickerStreamBuildCmd:
 
 
 class TestTickerStreamPaper:
-
     def test_paper_mode_healthy(self):
         ts = _make_stream(paper=True)
         ts.start()
@@ -146,7 +171,6 @@ class TestTickerStreamPaper:
 
 
 class TestTickerStreamLabel:
-
     def test_label(self):
         ts = _make_stream()
         assert ts._stream_label() == "TICKER_WS"
@@ -155,6 +179,7 @@ class TestTickerStreamLabel:
 # ═══════════════════════════════════════════════════════════════
 # RUNNER
 # ═══════════════════════════════════════════════════════════════
+
 
 def run_tests():
     passed = 0
@@ -186,9 +211,9 @@ def run_tests():
                 errors.append((test_name, str(e)))
                 print(f"  FAIL  {test_name} (error): {e}")
 
-    print(f"\n  {'='*60}")
-    print(f"  TickerStream Tests: {passed}/{passed+failed} passed, {failed} failed")
-    print(f"  {'='*60}")
+    print(f"\n  {'=' * 60}")
+    print(f"  TickerStream Tests: {passed}/{passed + failed} passed, {failed} failed")
+    print(f"  {'=' * 60}")
     if errors:
         print("\n  Failures:")
         for name, err in errors:

@@ -4,6 +4,7 @@ The sleeve holds the daily ensemble itself: long while the score on
 COMPLETED daily closes is >= 0.6, flat otherwise, vol-targeted at entry.
 It never reads the 1h signal generator or the 1h hold-through rails.
 """
+
 import math
 import os
 import random
@@ -14,7 +15,9 @@ import pytest
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from hydra_engine import (  # noqa: E402
-    HydraEngine, Strategy, is_protected_flatten_reason,
+    HydraEngine,
+    Strategy,
+    is_protected_flatten_reason,
 )
 
 DAY = 86400
@@ -29,8 +32,7 @@ def _uptrend(n=300, drift=0.004, amp=0.03):
 def _then_down(closes, n=140, drift=-0.008, amp=0.03):
     k0, base = len(closes), closes[-1]
     return list(closes) + [
-        base * math.exp(drift * (j + 1)
-                        + amp * (math.sin(2.0 * (k0 + j + 1)) - math.sin(2.0 * k0)))
+        base * math.exp(drift * (j + 1) + amp * (math.sin(2.0 * (k0 + j + 1)) - math.sin(2.0 * k0)))
         for j in range(n)
     ]
 
@@ -38,23 +40,38 @@ def _then_down(closes, n=140, drift=-0.008, amp=0.03):
 def _engine(daily, **kw):
     kw.setdefault("trend_sleeve", True)
     eng = HydraEngine(initial_balance=1000.0, asset="BTC/USD", **kw)
-    eng.seed_daily_closes([{"timestamp": (START_DAY + i) * DAY, "close": c}
-                           for i, c in enumerate(daily)])
+    eng.seed_daily_closes(
+        [{"timestamp": (START_DAY + i) * DAY, "close": c} for i, c in enumerate(daily)]
+    )
     return eng
 
 
 def _bar(eng, day, hour, close, spread=0.002):
     """One 1h bar on seeded-day index `day` (len(daily) = the first unseeded day)."""
-    eng.ingest_candle({"open": close, "high": close * (1 + spread),
-                       "low": close * (1 - spread), "close": close,
-                       "volume": 10.0, "timestamp": (START_DAY + day) * DAY + hour * 3600})
+    eng.ingest_candle(
+        {
+            "open": close,
+            "high": close * (1 + spread),
+            "low": close * (1 - spread),
+            "close": close,
+            "volume": 10.0,
+            "timestamp": (START_DAY + day) * DAY + hour * 3600,
+        }
+    )
 
 
 def test_default_off_and_explicit_on_values(monkeypatch):
     monkeypatch.delenv("HYDRA_TREND_SLEEVE", raising=False)
     assert HydraEngine(asset="BTC/USD").trend_sleeve is False
-    for raw, expected in (("1", True), ("true", True), (" ON ", True), ("yes", True),
-                          ("0", False), ("", False), ("enabled", False)):
+    for raw, expected in (
+        ("1", True),
+        ("true", True),
+        (" ON ", True),
+        ("yes", True),
+        ("0", False),
+        ("", False),
+        ("enabled", False),
+    ):
         monkeypatch.setenv("HYDRA_TREND_SLEEVE", raw)
         assert HydraEngine(asset="BTC/USD").trend_sleeve is expected, raw
     monkeypatch.setenv("HYDRA_TREND_SLEEVE", "1")
@@ -130,7 +147,7 @@ def test_exits_when_the_completed_day_score_drops():
     _bar(eng, len(daily), 0, daily[-1])
     eng.tick()
     assert eng.position.size > 0
-    falling = _then_down(daily)[len(daily):]
+    falling = _then_down(daily)[len(daily) :]
     day = len(daily)
     exits = []
     for close in falling:
@@ -191,7 +208,9 @@ def test_external_1h_sell_cannot_cut_a_long_sleeve():
     eng.tick()
     held = eng.position.size
     assert eng.execute_signal("SELL", 0.9, "[CROSS-PAIR] BTC dumping", "DEFENSIVE") is None
-    assert eng.execute_signal("SELL", 0.9, "Momentum fading: extreme overbought", "MOMENTUM") is None
+    assert (
+        eng.execute_signal("SELL", 0.9, "Momentum fading: extreme overbought", "MOMENTUM") is None
+    )
     assert eng.position.size == held
 
 
@@ -231,8 +250,9 @@ def test_size_multiplier_scales_the_sleeve_entry():
     assert b.amount == pytest.approx(a.amount * 0.5, rel=1e-9)
     zero = _engine(daily)
     _bar(zero, len(daily), 0, daily[-1])
-    assert zero.execute_signal("BUY", 1.0, "TREND_SLEEVE:enter", "TREND",
-                               size_multiplier=0.0) is None
+    assert (
+        zero.execute_signal("BUY", 1.0, "TREND_SLEEVE:enter", "TREND", size_multiplier=0.0) is None
+    )
 
 
 def test_gross_cap_binds_a_sleeve_entry():
@@ -290,9 +310,10 @@ def test_no_bars_yet_treats_the_last_seeded_day_as_forming():
 def test_backtest_runner_trades_the_sleeve_end_to_end(tmp_path, monkeypatch):
     """Sqlite pre-window seed warms the sleeve; the runner's post-only
     filler completes the entry; trade labels survive the round trip."""
+    import json
+
     from hydra_backtest import BacktestConfig, BacktestRunner
     from hydra_history_store import CandleRow, HistoryStore
-    import json
 
     monkeypatch.setenv("HYDRA_TREND_SLEEVE", "1")
     db = str(tmp_path / "h.sqlite")
@@ -303,16 +324,35 @@ def test_backtest_runner_trades_the_sleeve_end_to_end(tmp_path, monkeypatch):
     hours = 24 * 330
     for h in range(hours):
         px *= math.exp(0.004 / 24 + rng.gauss(0.0, 0.03 / math.sqrt(24)))
-        rows.append(CandleRow("BTC/USD", 3600, t0 + h * 3600, px, px * 1.002,
-                              px * 0.998, px, 10.0, "kraken_archive"))
+        rows.append(
+            CandleRow(
+                "BTC/USD",
+                3600,
+                t0 + h * 3600,
+                px,
+                px * 1.002,
+                px * 0.998,
+                px,
+                10.0,
+                "kraken_archive",
+            )
+        )
     store.upsert_candles(rows)
     start_ts = t0 + 300 * DAY
     cfg = BacktestConfig(
-        name="sleeve-smoke", pairs=("BTC/USD",), initial_balance_per_pair=1000.0,
-        data_source="sqlite", coordinator_enabled=False,
-        data_source_params_json=json.dumps({"db_path": db, "grain_sec": 3600,
-                                            "start_ts": start_ts,
-                                            "end_ts": t0 + (hours - 1) * 3600}),
+        name="sleeve-smoke",
+        pairs=("BTC/USD",),
+        initial_balance_per_pair=1000.0,
+        data_source="sqlite",
+        coordinator_enabled=False,
+        data_source_params_json=json.dumps(
+            {
+                "db_path": db,
+                "grain_sec": 3600,
+                "start_ts": start_ts,
+                "end_ts": t0 + (hours - 1) * 3600,
+            }
+        ),
     )
     runner = BacktestRunner(cfg)
     assert runner.engines["BTC/USD"].trend_sleeve is True
@@ -330,9 +370,10 @@ def test_backtest_runner_trades_the_sleeve_end_to_end(tmp_path, monkeypatch):
 def _continue(closes, n, drift, amp=0.03):
     """Extend a series with the same oscillation shape and a new drift."""
     k0, base = len(closes), closes[-1]
-    return [base * math.exp(drift * (j + 1)
-                            + amp * (math.sin(2.0 * (k0 + j + 1)) - math.sin(2.0 * k0)))
-            for j in range(n)]
+    return [
+        base * math.exp(drift * (j + 1) + amp * (math.sin(2.0 * (k0 + j + 1)) - math.sin(2.0 * k0)))
+        for j in range(n)
+    ]
 
 
 def _run_days(eng, first_day, closes):
@@ -359,11 +400,12 @@ def test_resize_trims_a_grown_position_after_30_days():
     states = _run_days(eng, len(daily) + 1, rally)
     trims = [t for t in eng.trades if t.action == "SELL"]
     assert len(trims) == 1 and trims[0].reason.startswith("TREND_SLEEVE:trim")
-    assert 0 < eng.position.size < entered          # partial, still long
+    assert 0 < eng.position.size < entered  # partial, still long
     target = eng._sleeve_target_notional(eng.prices[-1]) / (
-        eng.balance + eng.position.size * eng.prices[-1])
+        eng.balance + eng.position.size * eng.prices[-1]
+    )
     assert _exposure(eng) == pytest.approx(target, rel=1e-6)
-    assert eng.total_trades == 0                     # a trim is not a closed trade
+    assert eng.total_trades == 0  # a trim is not a closed trade
     assert eng._sleeve_sized_day == START_DAY + len(daily) + 30
     assert all(s["signal"]["action"] == "HOLD" for s in states[:29])
 
@@ -408,7 +450,7 @@ def test_a_cancelled_trim_restores_the_resize_clock():
     assert state["signal"]["reason"].startswith("TREND_SLEEVE:trim")
     trade = eng.execute_signal("SELL", 1.0, state["signal"]["reason"], "TREND")
     assert trade is not None and eng._sleeve_sized_day != before_clock
-    eng.restore_position(snap)                       # post-only miss / cancel
+    eng.restore_position(snap)  # post-only miss / cancel
     assert eng._sleeve_sized_day == before_clock
     assert eng._sleeve_rebalance(eng.prices[-1])[0] == "trim"
 
@@ -444,8 +486,9 @@ def test_a_partly_filled_trim_is_owed_again():
     snap = eng.snapshot_position()
     state = eng.tick(generate_only=True)
     trade = eng.execute_signal("SELL", 1.0, state["signal"]["reason"], "TREND")
-    eng.reconcile_partial_fill("SELL", trade.amount, trade.amount * 0.1,
-                               trade.price, pre_trade_snapshot=snap)
+    eng.reconcile_partial_fill(
+        "SELL", trade.amount, trade.amount * 0.1, trade.price, pre_trade_snapshot=snap
+    )
     assert eng._sleeve_sized_day == before_clock
     assert eng._sleeve_rebalance(eng.prices[-1])[0] == "trim"
 
@@ -458,10 +501,11 @@ def test_a_partly_filled_entry_tops_up_on_the_next_tick():
     state = eng.tick(generate_only=True)
     assert state["signal"]["reason"].startswith("TREND_SLEEVE:enter")
     trade = eng.execute_signal("BUY", 1.0, state["signal"]["reason"], "TREND")
-    eng.reconcile_partial_fill("BUY", trade.amount, trade.amount * 0.1,
-                               trade.price, pre_trade_snapshot=snap)
+    eng.reconcile_partial_fill(
+        "BUY", trade.amount, trade.amount * 0.1, trade.price, pre_trade_snapshot=snap
+    )
     assert eng.position.size == pytest.approx(trade.amount * 0.1)
-    assert eng._sleeve_sized_day is None             # never fully sized
+    assert eng._sleeve_sized_day is None  # never fully sized
     _bar(eng, len(daily), 1, daily[-1])
     nxt = eng.tick()["signal"]
     assert nxt["action"] == "BUY" and "topup" in nxt["reason"]
@@ -474,8 +518,9 @@ def test_a_full_fill_through_reconcile_keeps_the_new_clock():
     snap = eng.snapshot_position()
     state = eng.tick(generate_only=True)
     trade = eng.execute_signal("BUY", 1.0, state["signal"]["reason"], "TREND")
-    eng.reconcile_partial_fill("BUY", trade.amount, trade.amount, trade.price,
-                               pre_trade_snapshot=snap)
+    eng.reconcile_partial_fill(
+        "BUY", trade.amount, trade.amount, trade.price, pre_trade_snapshot=snap
+    )
     assert eng._sleeve_sized_day == START_DAY + len(daily)
 
 
@@ -530,9 +575,11 @@ def test_the_llm_cannot_veto_a_trim_but_can_veto_a_topup(monkeypatch):
     """Sleeve SELLs reduce risk and are kept; sleeve BUYs add it and may be vetoed."""
     monkeypatch.delenv("HYDRA_QUANT_INDICATORS_DISABLED", raising=False)
     from test_llm_verdict_merge import _agent, _decision, _state
+
     agent = _agent(_decision("OVERRIDE", "HOLD", size=0.0))
-    trim = _state("SELL", reason="TREND_SLEEVE:trim|score=1.0", size=1.0,
-                  avg=100.0, price=95.0, ts=4000.0)        # a trim at a loss
+    trim = _state(
+        "SELL", reason="TREND_SLEEVE:trim|score=1.0", size=1.0, avg=100.0, price=95.0, ts=4000.0
+    )  # a trim at a loss
     agent._apply_brain("BTC/USD", trim, {})
     assert trim["signal"]["action"] == "SELL"
     assert trim["signal"]["reason"].startswith("TREND_SLEEVE:trim")
@@ -547,10 +594,26 @@ def _next_close_score(eng, close):
     probe.restore_runtime(eng.snapshot_runtime())
     probe.candles, probe.prices = list(eng.candles), list(eng.prices)
     today = eng._sleeve_today()
-    probe.ingest_candle({"open": close, "high": close, "low": close, "close": close,
-                         "volume": 1.0, "timestamp": today * DAY + 23 * 3600})
-    probe.ingest_candle({"open": close, "high": close, "low": close, "close": close,
-                         "volume": 1.0, "timestamp": (today + 1) * DAY})
+    probe.ingest_candle(
+        {
+            "open": close,
+            "high": close,
+            "low": close,
+            "close": close,
+            "volume": 1.0,
+            "timestamp": today * DAY + 23 * 3600,
+        }
+    )
+    probe.ingest_candle(
+        {
+            "open": close,
+            "high": close,
+            "low": close,
+            "close": close,
+            "volume": 1.0,
+            "timestamp": (today + 1) * DAY,
+        }
+    )
     return probe.sleeve_trend_score()
 
 
@@ -563,7 +626,7 @@ def test_plan_exit_level_is_exact_for_a_held_sleeve():
     assert plan["state"] == "long" and plan["enter_above"] is None
     level = plan["exit_below"]
     assert level is not None and 0 < level < daily[-1]
-    assert _next_close_score(eng, level * (1 - 1e-6)) < 0.6   # a close below it exits
+    assert _next_close_score(eng, level * (1 - 1e-6)) < 0.6  # a close below it exits
     assert _next_close_score(eng, level * (1 + 1e-6)) >= 0.6  # a close above it holds
 
 
@@ -589,6 +652,7 @@ def test_plan_component_levels_match_the_score_terms():
     assert lv["donchian_55d_high"] == pytest.approx(max(closes[-55:]))
     assert lv["donchian_20d_low"] == pytest.approx(min(closes[-20:]))
     from hydra_engine import Indicators
+
     level = lv["ema20_over_ema100"]
     step = abs(level) * 1e-7
     for c, expect in ((level + step, True), (level - step, False)):
@@ -604,9 +668,10 @@ def _halts_at(eng, price):
     probe = HydraEngine(initial_balance=1000.0, asset="BTC/USD", trend_sleeve=True)
     probe.restore_runtime(eng.snapshot_runtime())
     probe.candles, probe.prices = list(eng.candles), list(eng.prices)
-    ts = eng.candles[-1].timestamp + 3600   # same UTC day: no new daily decision
-    probe.ingest_candle({"open": price, "high": price, "low": price, "close": price,
-                         "volume": 1.0, "timestamp": ts})
+    ts = eng.candles[-1].timestamp + 3600  # same UTC day: no new daily decision
+    probe.ingest_candle(
+        {"open": price, "high": price, "low": price, "close": price, "volume": 1.0, "timestamp": ts}
+    )
     probe.tick()
     return probe.halted
 

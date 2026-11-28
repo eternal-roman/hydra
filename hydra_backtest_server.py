@@ -32,6 +32,7 @@ payload)` path (Phase 6 DashboardBroadcaster refactor). Old dashboards
 ignore unknown message shapes; the Phase 8 UI adds a type-switch so the
 observer modal picks up progress/result/error streams.
 """
+
 from __future__ import annotations
 
 import json
@@ -48,8 +49,8 @@ from hydra_backtest import (
     BacktestConfig,
     BacktestResult,
     BacktestRunner,
-    metrics_between,
     _iso_utc_now,
+    metrics_between,
 )
 from hydra_experiments import (
     Experiment,
@@ -64,13 +65,14 @@ from hydra_experiments import (
 ERROR_LOG_NAME = "hydra_backtest_errors.log"
 DEFAULT_QUEUE_DEPTH = 20
 DEFAULT_MAX_WORKERS = 2
-MAX_WORKERS_HARD_CAP = 4     # I11 budget — bounded CPU per worker
+MAX_WORKERS_HARD_CAP = 4  # I11 budget — bounded CPU per worker
 
 
 @dataclass
 class _PoolJob:
     """One queued unit of work. Stored experiment lives in the ExperimentStore;
     we carry only the id to keep the queue small."""
+
     experiment_id: str
 
 
@@ -108,18 +110,21 @@ class BacktestWorkerPool:
         if max_workers > MAX_WORKERS_HARD_CAP:
             # I11 budget — silently clamp rather than raise so callers
             # passing an env-based configured value don't crash the agent.
-            print(f"[BACKTEST] max_workers={max_workers} exceeds hard cap "
-                  f"{MAX_WORKERS_HARD_CAP}; clamping.", flush=True)
+            print(
+                f"[BACKTEST] max_workers={max_workers} exceeds hard cap "
+                f"{MAX_WORKERS_HARD_CAP}; clamping.",
+                flush=True,
+            )
             max_workers = MAX_WORKERS_HARD_CAP
 
         self.max_workers = max_workers
         self.store = store if store is not None else ExperimentStore()
         self.broadcaster = broadcaster
-        self.reviewer = reviewer                    # Phase 7; None for now
+        self.reviewer = reviewer  # Phase 7; None for now
         self.progress_every_n_ticks = max(1, int(progress_every_n_ticks))
         self._queue: "queue.Queue[Optional[_PoolJob]]" = queue.Queue(maxsize=queue_depth)
         self._cancel_tokens: Dict[str, threading.Event] = {}
-        self._status_cache: Dict[str, str] = {}     # experiment_id -> last known status
+        self._status_cache: Dict[str, str] = {}  # experiment_id -> last known status
         self._completed_at: Dict[str, float] = {}
         self._PRUNE_AFTER_SEC = 60.0
         self._running = True
@@ -169,12 +174,14 @@ class BacktestWorkerPool:
             self._cancel_tokens[exp.id] = threading.Event()
             self._status_cache[exp.id] = "pending"
         self.store.save(exp)
-        self.store.audit_log({
-            "event": "submit",
-            "id": exp.id,
-            "triggered_by": exp.triggered_by,
-            "hypothesis": exp.hypothesis,
-        })
+        self.store.audit_log(
+            {
+                "event": "submit",
+                "id": exp.id,
+                "triggered_by": exp.triggered_by,
+                "hypothesis": exp.hypothesis,
+            }
+        )
         # queue.put with a short timeout — never indefinitely blocks the
         # caller. If saturated the exception bubbles up (~= backpressure).
         self._queue.put(_PoolJob(experiment_id=exp.id), timeout=1.0)
@@ -200,8 +207,7 @@ class BacktestWorkerPool:
         if cached is None:
             try:
                 exp = self.store.load(experiment_id)
-                return {"id": experiment_id, "status": exp.status,
-                        "cached": False}
+                return {"id": experiment_id, "status": exp.status, "cached": False}
             except KeyError:
                 return {"id": experiment_id, "status": "unknown", "cached": False}
         return {"id": experiment_id, "status": cached, "cached": True}
@@ -214,8 +220,7 @@ class BacktestWorkerPool:
                 "max_workers": self.max_workers,
                 "queue_size": self._queue.qsize(),
                 "queue_depth_cap": self._queue.maxsize,
-                "in_flight": {eid: s for eid, s in self._status_cache.items()
-                              if s == "running"},
+                "in_flight": {eid: s for eid, s in self._status_cache.items() if s == "running"},
                 "worker_threads_alive": sum(1 for t in self._workers if t.is_alive()),
             }
 
@@ -265,15 +270,14 @@ class BacktestWorkerPool:
         try:
             exp = self.store.load(experiment_id)
         except KeyError:
-            self._log_error(experiment_id,
-                            RuntimeError(f"experiment vanished from store: {experiment_id}"))
+            self._log_error(
+                experiment_id, RuntimeError(f"experiment vanished from store: {experiment_id}")
+            )
             self._prune_terminal()
             return
 
         with self._lock:
-            cancel_tok = self._cancel_tokens.setdefault(
-                experiment_id, threading.Event()
-            )
+            cancel_tok = self._cancel_tokens.setdefault(experiment_id, threading.Event())
             self._status_cache[experiment_id] = "running"
 
         exp.status = "running"
@@ -288,11 +292,16 @@ class BacktestWorkerPool:
             # whichever comes first. Prevents WS spam on high-speed replays.
             tick_counter["n"] = state.get("tick", tick_counter["n"] + 1)
             now = time.time()
-            if (tick_counter["n"] % self.progress_every_n_ticks == 0
-                    or now - last_broadcast["t"] > 0.5):
+            if (
+                tick_counter["n"] % self.progress_every_n_ticks == 0
+                or now - last_broadcast["t"] > 0.5
+            ):
                 last_broadcast["t"] = now
                 self._broadcast_progress(
-                    experiment_id, state, tick_counter["n"], stage="running",
+                    experiment_id,
+                    state,
+                    tick_counter["n"],
+                    stage="running",
                 )
 
         try:
@@ -307,8 +316,7 @@ class BacktestWorkerPool:
                 self._completed_at[experiment_id] = time.time()
 
             if result.status == "cancelled":
-                self._broadcast_progress(experiment_id, None,
-                                         tick_counter["n"], stage="cancelled")
+                self._broadcast_progress(experiment_id, None, tick_counter["n"], stage="cancelled")
             else:
                 self._broadcast_result(experiment_id, exp)
 
@@ -328,15 +336,18 @@ class BacktestWorkerPool:
             exp.status = "failed"
             if exp.result is None:
                 exp.result = BacktestResult(
-                    config=exp.config, status="failed",
+                    config=exp.config,
+                    status="failed",
                     started_at=_iso_utc_now(),
                     completed_at=_iso_utc_now(),
                 )
-            exp.result.errors.append({
-                "type": type(e).__name__,
-                "message": str(e),
-                "traceback": traceback.format_exc(),
-            })
+            exp.result.errors.append(
+                {
+                    "type": type(e).__name__,
+                    "message": str(e),
+                    "traceback": traceback.format_exc(),
+                }
+            )
             self.store.save(exp)
             with self._lock:
                 self._status_cache[experiment_id] = "failed"
@@ -367,19 +378,24 @@ class BacktestWorkerPool:
             self.broadcaster.broadcast_message(msg_type, payload)
         except Exception as e:
             # Broadcaster faults never crash the worker.
-            self._log_error(payload.get("experiment_id", "?"), e,
-                            note=f"broadcast:{msg_type}")
+            self._log_error(payload.get("experiment_id", "?"), e, note=f"broadcast:{msg_type}")
 
     def _broadcast_progress(
-        self, experiment_id: str, state: Optional[Dict[str, Any]],
-        tick: int, stage: str,
+        self,
+        experiment_id: str,
+        state: Optional[Dict[str, Any]],
+        tick: int,
+        stage: str,
     ) -> None:
-        self._broadcast("backtest_progress", {
-            "experiment_id": experiment_id,
-            "tick": tick,
-            "stage": stage,
-            "dashboard_state": state,
-        })
+        self._broadcast(
+            "backtest_progress",
+            {
+                "experiment_id": experiment_id,
+                "tick": tick,
+                "stage": stage,
+                "dashboard_state": state,
+            },
+        )
 
     def _broadcast_result(self, experiment_id: str, exp: Experiment) -> None:
         summary: Dict[str, Any] = {
@@ -392,12 +408,15 @@ class BacktestWorkerPool:
         if exp.result is not None:
             m = exp.result.metrics
             import math as _m
+
             summary["metrics"] = {
                 "total_trades": m.total_trades,
                 "total_return_pct": round(m.total_return_pct, 4),
                 "sharpe": round(m.sharpe, 4),
                 "max_drawdown_pct": round(m.max_drawdown_pct, 4),
-                "profit_factor": round(m.profit_factor, 4) if _m.isfinite(m.profit_factor) else None,
+                "profit_factor": round(m.profit_factor, 4)
+                if _m.isfinite(m.profit_factor)
+                else None,
                 "win_rate_pct": round(m.win_rate_pct, 2),
                 "fills": exp.result.fills,
                 "rejects": exp.result.rejects,
@@ -407,17 +426,23 @@ class BacktestWorkerPool:
     def _broadcast_review(self, experiment_id: str, review: Any) -> None:
         # Keep the review payload opaque at Phase 6 — Phase 7 defines the
         # schema and the dashboard parses it then.
-        self._broadcast("backtest_review", {
-            "experiment_id": experiment_id,
-            "review": review if isinstance(review, dict) else str(review),
-        })
+        self._broadcast(
+            "backtest_review",
+            {
+                "experiment_id": experiment_id,
+                "review": review if isinstance(review, dict) else str(review),
+            },
+        )
 
     def _broadcast_error(self, experiment_id: str, message: str) -> None:
-        self._broadcast("error", {
-            "channel": "backtest",
-            "experiment_id": experiment_id,
-            "message": message,
-        })
+        self._broadcast(
+            "error",
+            {
+                "channel": "backtest",
+                "experiment_id": experiment_id,
+                "message": message,
+            },
+        )
 
     # ─── error logging ───
 
@@ -441,7 +466,9 @@ class BacktestWorkerPool:
             with path.open("a", encoding="utf-8") as fh:
                 fh.write(json.dumps(record, sort_keys=True) + "\n")
         except Exception as e:
-            import logging; logging.warning(f"Ignored exception: {e}")
+            import logging
+
+            logging.warning(f"Ignored exception: {e}")
 
 
 # Hourly bars. 60 of them cover the engine's 50-candle warmup before OOS.
@@ -456,7 +483,7 @@ def run_lab_oos_fold(
     pair: str,
     overrides: Dict[str, Any],
     fold: Any,
-) -> "FoldMetrics":
+) -> "FoldMetrics":  # noqa: F821  # quoted forward ref; imported in the function body
     """Replay the warmup pad plus OOS, but score only `[oos_start, oos_end)`.
 
     The pad stays in the tape so indicators are warm. Sharpe, return,
@@ -473,10 +500,14 @@ def run_lab_oos_fold(
         name=f"lab-{job_id}-{side}-{fold.idx}",
         pairs=(pair,),
         data_source="sqlite",
-        data_source_params_json=json.dumps({
-            "db_path": db_path, "grain_sec": 3600,
-            "start_ts": warmup_padded_start, "end_ts": fold.oos_end,
-        }),
+        data_source_params_json=json.dumps(
+            {
+                "db_path": db_path,
+                "grain_sec": 3600,
+                "start_ts": warmup_padded_start,
+                "end_ts": fold.oos_end,
+            }
+        ),
         param_overrides_json=json.dumps({pair: overrides}),
     )
     result = BacktestRunner(cfg).run()
@@ -493,6 +524,7 @@ def run_lab_oos_fold(
 # ═══════════════════════════════════════════════════════════════
 # WS route mounting (inbound message handlers)
 # ═══════════════════════════════════════════════════════════════
+
 
 def mount_backtest_routes(
     broadcaster: Any,
@@ -529,6 +561,7 @@ def mount_backtest_routes(
             # Rebuild BacktestConfig from known fields — reuse the
             # Experiment loader's filter to stay forward-compatible.
             from hydra_experiments import _CONFIG_FIELDS
+
             cfg_fields = {k: v for k, v in cfg_dict.items() if k in _CONFIG_FIELDS}
             if "pairs" in cfg_fields and isinstance(cfg_fields["pairs"], list):
                 cfg_fields["pairs"] = tuple(cfg_fields["pairs"])
@@ -541,11 +574,11 @@ def mount_backtest_routes(
         if dispatcher is not None:
             ok, reason = dispatcher.quota.acquire(caller, cost=1)
             if not ok:
-                dispatcher._audit(caller, "backtest_start", cfg_dict,
-                                  allowed=False, reason=reason)
+                dispatcher._audit(caller, "backtest_start", cfg_dict, allowed=False, reason=reason)
                 return {"success": False, "error": f"quota denied: {reason}"}
-            dispatcher._audit(caller, "backtest_start", cfg_dict,
-                              allowed=True, reason="acquired cost=1")
+            dispatcher._audit(
+                caller, "backtest_start", cfg_dict, allowed=True, reason="acquired cost=1"
+            )
         try:
             eid = pool.submit_config(
                 config=cfg,
@@ -590,8 +623,7 @@ def mount_backtest_routes(
     def _deny_delete(payload: Dict[str, Any]) -> Dict[str, Any]:
         # I8: dashboard cannot delete experiments. This is a human-moderated
         # action; it goes through journal_maintenance.py or direct CLI.
-        return {"success": False,
-                "error": "delete is not exposed via WS; use the CLI tool"}
+        return {"success": False, "error": "delete is not exposed via WS; use the CLI tool"}
 
     def _compare(payload: Dict[str, Any]) -> Dict[str, Any]:
         # Phase 10 dashboard compare view: takes 2-8 experiment ids and
@@ -603,6 +635,7 @@ def mount_backtest_routes(
         if len(ids) > 8:
             return {"success": False, "error": "compare supports max 8 experiments"}
         from hydra_experiments import compare as _compare_fn
+
         experiments = []
         missing = []
         for eid in ids:
@@ -613,6 +646,7 @@ def mount_backtest_routes(
         if missing:
             return {"success": False, "error": "experiments missing", "missing_ids": missing}
         from dataclasses import asdict as _asdict
+
         try:
             report = _compare_fn(experiments)
         except Exception as e:
@@ -621,14 +655,15 @@ def mount_backtest_routes(
             # version) and returns a readable message instead of leaking a
             # bare TypeError to the user.
             import traceback as _tb
+
             _tb.print_exc()
             return {
                 "success": False,
                 "error": f"Comparison could not be computed: {e.__class__.__name__}. "
-                         f"One or more experiments have corrupt / legacy metrics "
-                         f"(likely from before the v2.10 sanitiser fix). Re-run "
-                         f"those experiments to refresh them, or pick a different "
-                         f"set.",
+                f"One or more experiments have corrupt / legacy metrics "
+                f"(likely from before the v2.10 sanitiser fix). Re-run "
+                f"those experiments to refresh them, or pick a different "
+                f"set.",
             }
         return {
             "success": True,
@@ -637,8 +672,7 @@ def mount_backtest_routes(
             "rows": [_asdict(r) for r in report.rows],
             # Tuple keys don't JSON-serialize; flatten to "a__b" → p
             "pairwise_sharpe_p_values": {
-                f"{a}__{b}": p
-                for (a, b), p in report.pairwise_sharpe_p_values.items()
+                f"{a}__{b}": p for (a, b), p in report.pairwise_sharpe_p_values.items()
             },
         }
 
@@ -679,20 +713,23 @@ def mount_backtest_routes(
         """Read-only: per (pair, grain_sec) coverage of the canonical store."""
         try:
             from hydra_history_store import HistoryStore
+
             db_path = os.environ.get("HYDRA_HISTORY_DB", "hydra_history.sqlite")
             store = HistoryStore(db_path)
             rows = []
             for pair, grain_sec in store.list_pairs():
                 c = store.coverage(pair, grain_sec)
-                rows.append({
-                    "pair": pair,
-                    "grain_sec": grain_sec,
-                    "candle_count": c.candle_count,
-                    "first_ts": c.first_ts,
-                    "last_ts": c.last_ts,
-                    "gap_count": c.gap_count,
-                    "max_gap_sec": c.max_gap_sec,
-                })
+                rows.append(
+                    {
+                        "pair": pair,
+                        "grain_sec": grain_sec,
+                        "candle_count": c.candle_count,
+                        "first_ts": c.first_ts,
+                        "last_ts": c.last_ts,
+                        "gap_count": c.gap_count,
+                        "max_gap_sec": c.max_gap_sec,
+                    }
+                )
             return {"success": True, "data": rows}
         except Exception as e:
             return {"success": False, "error": f"{type(e).__name__}: {e}"}
@@ -700,18 +737,28 @@ def mount_backtest_routes(
     def _research_lab_run(payload: Dict[str, Any]) -> Dict[str, Any]:
         """Research Lab walk-forward — async via daemon thread, streams progress."""
         import uuid
+
         from hydra_history_store import HistoryStore
         from hydra_walk_forward import (
-            run_walk_forward, WalkForwardSpec, FoldMetrics, build_quarterly_folds,
+            FoldMetrics,
+            WalkForwardSpec,
+            build_quarterly_folds,
+            run_walk_forward,
         )
+
         pair = payload.get("pair")
         if pair not in ("BTC/USD", "ETH/USD", "ZEC/USD", "SOL/USD", "SOL/BTC"):
-            return {"success": False,
-                    "error": "pair required (BTC/USD|ETH/USD|ZEC/USD|SOL/USD|SOL/BTC)"}
+            return {
+                "success": False,
+                "error": "pair required (BTC/USD|ETH/USD|ZEC/USD|SOL/USD|SOL/BTC)",
+            }
         baseline_params = payload.get("baseline_params") or {}
         candidate_params = payload.get("candidate_params") or {}
         if not isinstance(baseline_params, dict) or not isinstance(candidate_params, dict):
-            return {"success": False, "error": "baseline_params and candidate_params must be objects"}
+            return {
+                "success": False,
+                "error": "baseline_params and candidate_params must be objects",
+            }
 
         db_path = os.environ.get("HYDRA_HISTORY_DB", "hydra_history.sqlite")
         store = HistoryStore(db_path)
@@ -721,8 +768,13 @@ def mount_backtest_routes(
 
         job_id = uuid.uuid4().hex[:12]
         spec_dict = payload.get("spec") or {}
-        spec = WalkForwardSpec(**{k: v for k, v in spec_dict.items()
-                                  if k in ("fold_kind", "is_lookback_quarters", "min_oos_trades")})
+        spec = WalkForwardSpec(
+            **{
+                k: v
+                for k, v in spec_dict.items()
+                if k in ("fold_kind", "is_lookback_quarters", "min_oos_trades")
+            }
+        )
         # Probe fold count up-front for the progress UI.
         n_folds = len(build_quarterly_folds(cov.first_ts, cov.last_ts, spec))
 
@@ -744,6 +796,7 @@ def mount_backtest_routes(
                     overrides=overrides,
                     fold=fold,
                 )
+
             return _run
 
         # Walk-forward calls runner(pair, params, fold) once per fold per side.
@@ -760,78 +813,100 @@ def mount_backtest_routes(
             fn = baseline_runner_fn if side == "baseline" else candidate_runner_fn
             metrics = fn(pair_arg, params, fold)
             # Per-fold-per-side progress broadcast.
-            _broadcast("research_lab_progress", {
-                "pair": pair_arg, "fold_idx": fold.idx, "n_folds": n_folds,
-                "side": side, "is_start": fold.is_start, "is_end": fold.is_end,
-                "oos_start": fold.oos_start, "oos_end": fold.oos_end,
-                "metrics": {
-                    "sharpe": metrics.sharpe,
-                    "total_return_pct": metrics.total_return_pct,
-                    "max_dd_pct": metrics.max_dd_pct,
-                    "fee_adj_return_pct": metrics.fee_adj_return_pct,
-                    "n_trades": metrics.n_trades,
+            _broadcast(
+                "research_lab_progress",
+                {
+                    "pair": pair_arg,
+                    "fold_idx": fold.idx,
+                    "n_folds": n_folds,
+                    "side": side,
+                    "is_start": fold.is_start,
+                    "is_end": fold.is_end,
+                    "oos_start": fold.oos_start,
+                    "oos_end": fold.oos_end,
+                    "metrics": {
+                        "sharpe": metrics.sharpe,
+                        "total_return_pct": metrics.total_return_pct,
+                        "max_dd_pct": metrics.max_dd_pct,
+                        "fee_adj_return_pct": metrics.fee_adj_return_pct,
+                        "n_trades": metrics.n_trades,
+                    },
                 },
-            })
+            )
             return metrics
 
         def _worker():
             try:
-                _broadcast("research_lab_progress", {
-                    "phase": "started", "pair": pair, "n_folds": n_folds,
-                    "baseline_params": baseline_params,
-                    "candidate_params": candidate_params,
-                })
+                _broadcast(
+                    "research_lab_progress",
+                    {
+                        "phase": "started",
+                        "pair": pair,
+                        "n_folds": n_folds,
+                        "baseline_params": baseline_params,
+                        "candidate_params": candidate_params,
+                    },
+                )
                 result = run_walk_forward(
-                    pair=pair, history_start_ts=cov.first_ts,
+                    pair=pair,
+                    history_start_ts=cov.first_ts,
                     history_end_ts=cov.last_ts,
                     baseline_params=baseline_tagged,
                     candidate_params=candidate_tagged,
-                    spec=spec, runner=_runner,
+                    spec=spec,
+                    runner=_runner,
                 )
-                _broadcast("research_lab_result", {
-                    "phase": "done",
-                    "pair": pair,
-                    "skipped_folds": result.skipped_folds,
-                    "n_folds_completed": len(result.folds),
-                    "wilcoxon": {
-                        m: {
-                            "verdict": v.verdict,
-                            "p_value": v.p_value,
-                            "candidate_wins": v.candidate_wins,
-                            "n": v.n,
-                            "median_delta": v.median_delta,
-                        } for m, v in result.wilcoxon.items()
+                _broadcast(
+                    "research_lab_result",
+                    {
+                        "phase": "done",
+                        "pair": pair,
+                        "skipped_folds": result.skipped_folds,
+                        "n_folds_completed": len(result.folds),
+                        "wilcoxon": {
+                            m: {
+                                "verdict": v.verdict,
+                                "p_value": v.p_value,
+                                "candidate_wins": v.candidate_wins,
+                                "n": v.n,
+                                "median_delta": v.median_delta,
+                            }
+                            for m, v in result.wilcoxon.items()
+                        },
+                        "folds": [
+                            {
+                                "idx": fr.fold.idx,
+                                "oos_start": fr.fold.oos_start,
+                                "oos_end": fr.fold.oos_end,
+                                "deltas": fr.deltas,
+                                "baseline": {
+                                    "sharpe": fr.baseline.sharpe,
+                                    "total_return_pct": fr.baseline.total_return_pct,
+                                    "n_trades": fr.baseline.n_trades,
+                                },
+                                "candidate": {
+                                    "sharpe": fr.candidate.sharpe,
+                                    "total_return_pct": fr.candidate.total_return_pct,
+                                    "n_trades": fr.candidate.n_trades,
+                                },
+                            }
+                            for fr in result.folds
+                        ],
                     },
-                    "folds": [
-                        {
-                            "idx": fr.fold.idx,
-                            "oos_start": fr.fold.oos_start,
-                            "oos_end": fr.fold.oos_end,
-                            "deltas": fr.deltas,
-                            "baseline": {
-                                "sharpe": fr.baseline.sharpe,
-                                "total_return_pct": fr.baseline.total_return_pct,
-                                "n_trades": fr.baseline.n_trades,
-                            },
-                            "candidate": {
-                                "sharpe": fr.candidate.sharpe,
-                                "total_return_pct": fr.candidate.total_return_pct,
-                                "n_trades": fr.candidate.n_trades,
-                            },
-                        }
-                        for fr in result.folds
-                    ],
-                })
+                )
             except Exception as e:
                 import traceback as _tb
-                _tb.print_exc()
-                _broadcast("research_lab_result", {
-                    "phase": "error",
-                    "error": f"{type(e).__name__}: {e}",
-                })
 
-        threading.Thread(target=_worker, name=f"LabRun-{job_id}",
-                         daemon=True).start()
+                _tb.print_exc()
+                _broadcast(
+                    "research_lab_result",
+                    {
+                        "phase": "error",
+                        "error": f"{type(e).__name__}: {e}",
+                    },
+                )
+
+        threading.Thread(target=_worker, name=f"LabRun-{job_id}", daemon=True).start()
         return {"success": True, "job_id": job_id, "n_folds": n_folds, "pair": pair}
 
     def _research_params_current(payload: Dict[str, Any]) -> Dict[str, Any]:
@@ -841,7 +916,8 @@ def mount_backtest_routes(
         from hydra_params_<pair>.json. Falls back to DEFAULT_PARAMS when no
         per-pair file exists. Pure read; no mutation."""
         try:
-            from hydra_tuner import PARAM_BOUNDS, DEFAULT_PARAMS, ParameterTracker
+            from hydra_tuner import DEFAULT_PARAMS, PARAM_BOUNDS, ParameterTracker
+
             pair = payload.get("pair") or "BTC/USD"
             tracker = ParameterTracker(pair)
             current = tracker.get_tunable_params()
@@ -870,6 +946,7 @@ def _compact(exp: Experiment) -> Dict[str, Any]:
     """Minimal experiment summary for WS payloads."""
     m = exp.result.metrics if exp.result else None
     import math as _m
+
     def _safe(v, digits=4):
         """Round a field, but persisted experiments can round-trip non-finite
         floats back as None — handle both here."""
@@ -879,6 +956,7 @@ def _compact(exp: Experiment) -> Dict[str, Any]:
             return round(v, digits) if _m.isfinite(v) else None
         except TypeError:
             return None
+
     return {
         "id": exp.id,
         "name": exp.name,
@@ -887,13 +965,17 @@ def _compact(exp: Experiment) -> Dict[str, Any]:
         "triggered_by": exp.triggered_by,
         "base_preset": exp.base_preset,
         "tags": list(exp.tags),
-        "metrics": ({
-            "total_trades": m.total_trades,
-            "total_return_pct": _safe(m.total_return_pct),
-            "sharpe": _safe(m.sharpe),
-            "max_drawdown_pct": _safe(m.max_drawdown_pct),
-            "profit_factor": _safe(m.profit_factor),
-        } if m else None),
+        "metrics": (
+            {
+                "total_trades": m.total_trades,
+                "total_return_pct": _safe(m.total_return_pct),
+                "sharpe": _safe(m.sharpe),
+                "max_drawdown_pct": _safe(m.max_drawdown_pct),
+                "profit_factor": _safe(m.profit_factor),
+            }
+            if m
+            else None
+        ),
     }
 
 
@@ -903,6 +985,7 @@ def _compact(exp: Experiment) -> Dict[str, Any]:
 
 if __name__ == "__main__":  # pragma: no cover
     import tempfile
+
     from hydra_backtest import make_quick_config
 
     tmp = Path(tempfile.mkdtemp(prefix="hydra-server-smoke-"))
@@ -913,8 +996,10 @@ if __name__ == "__main__":  # pragma: no cover
         def __init__(self):
             self.msgs: List[Dict[str, Any]] = []
             self.handlers: Dict[str, Callable] = {}
+
         def broadcast_message(self, msg_type, payload):
             self.msgs.append({"type": msg_type, **payload})
+
         def register_handler(self, msg_type, fn):
             self.handlers[msg_type] = fn
 

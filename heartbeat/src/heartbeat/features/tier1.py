@@ -13,12 +13,15 @@ from .registry import FeatureContext, register
 
 
 @register(
-    name="size_skew", tier=1,
+    name="size_skew",
+    tier=1,
     inputs="mean buy trade size / mean sell trade size (forming candle)",
     lookback=0,
-    hypothesis=("Large-trader footprint: reversals show larger average "
-                "aggressive-buy prints than sells; fakes are retail-sized "
-                "buys into large sells."),
+    hypothesis=(
+        "Large-trader footprint: reversals show larger average "
+        "aggressive-buy prints than sells; fakes are retail-sized "
+        "buys into large sells."
+    ),
 )
 def size_skew(ctx: FeatureContext) -> Optional[float]:
     f = ctx.forming
@@ -32,11 +35,14 @@ def size_skew(ctx: FeatureContext) -> Optional[float]:
 
 
 @register(
-    name="aggressor_run", tier=1,
+    name="aggressor_run",
+    tier=1,
     inputs="longest same-side aggressor streak in forming candle, signed",
     lookback=0,
-    hypothesis=("Reversals print long consecutive buy-aggressor runs "
-                "(program buying); fakes alternate sides."),
+    hypothesis=(
+        "Reversals print long consecutive buy-aggressor runs "
+        "(program buying); fakes alternate sides."
+    ),
 )
 def aggressor_run(ctx: FeatureContext) -> Optional[float]:
     f = ctx.forming
@@ -48,11 +54,14 @@ def aggressor_run(ctx: FeatureContext) -> Optional[float]:
 
 
 @register(
-    name="vwap_dev", tier=1,
+    name="vwap_dev",
+    tier=1,
     inputs="(close - forming-candle VWAP) / ATR",
     lookback=15,
-    hypothesis=("Closing above own VWAP means selling was absorbed; fakes "
-                "close below VWAP as sellers keep control."),
+    hypothesis=(
+        "Closing above own VWAP means selling was absorbed; fakes "
+        "close below VWAP as sellers keep control."
+    ),
 )
 def vwap_dev(ctx: FeatureContext) -> Optional[float]:
     f = ctx.forming
@@ -62,12 +71,15 @@ def vwap_dev(ctx: FeatureContext) -> Optional[float]:
 
 
 @register(
-    name="wick_absorption", tier=1,
+    name="wick_absorption",
+    tier=1,
     inputs="lower-wick fraction x volume filled in bottom third of range",
     lookback=0,
-    hypothesis=("Stop-run + reclaim: reversals print a long lower wick "
-                "with heavy volume transacted in the bottom third "
-                "(undercut-and-reclaim); fakes bounce without absorption."),
+    hypothesis=(
+        "Stop-run + reclaim: reversals print a long lower wick "
+        "with heavy volume transacted in the bottom third "
+        "(undercut-and-reclaim); fakes bounce without absorption."
+    ),
 )
 def wick_absorption(ctx: FeatureContext) -> Optional[float]:
     f = ctx.forming
@@ -81,11 +93,14 @@ def wick_absorption(ctx: FeatureContext) -> Optional[float]:
 
 
 @register(
-    name="flow_persistence", tier=1,
+    name="flow_persistence",
+    tier=1,
     inputs="lag-1 autocorrelation of signed flow, last 6 closed candles",
     lookback=6,
-    hypothesis=("Reversal flow is persistent (positive autocorrelation of "
-                "signed flow); fake flow mean-reverts tick to tick."),
+    hypothesis=(
+        "Reversal flow is persistent (positive autocorrelation of "
+        "signed flow); fake flow mean-reverts tick to tick."
+    ),
 )
 def flow_persistence(ctx: FeatureContext) -> Optional[float]:
     if len(ctx.closed) < 6:

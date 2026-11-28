@@ -17,8 +17,7 @@ from typing import Any, Callable, Dict, List, Optional, Sequence
 
 from hydra_backtest import Candle, PendingOrder, SimulatedFiller
 from hydra_brain import HydraBrain
-from hydra_engine import HydraEngine, SIZING_COMPETITION
-
+from hydra_engine import SIZING_COMPETITION, HydraEngine
 from tools.grok_paper_emulation import (
     MAKER_FEE_RATE,
     equal_variance_allocation,
@@ -44,7 +43,9 @@ def _candle(bar: dict) -> Candle:
     )
 
 
-def score_window(stamps: Sequence[float], score_hours: int, skip_last_hours: int, interval_s: int = 3600):
+def score_window(
+    stamps: Sequence[float], score_hours: int, skip_last_hours: int, interval_s: int = 3600
+):
     """Last `score_hours` decision hours, leaving `skip_last_hours` off the end.
 
     The skipped tail can still fill the last order. It is not a decision hour.
@@ -144,22 +145,24 @@ def _close_lots(
         gross = (price - float(lot["price"])) * take
         net = gross - buy_fee - sell_part
         notional = float(lot["price"]) * take
-        closed.append({
-            "pair": lot["pair"],
-            "decision_ts": lot["decision_ts"],
-            "fill_ts": lot["fill_ts"],
-            "exit_decision_ts": decision_ts,
-            "exit_fill_ts": fill_ts,
-            "entry_price": lot["price"],
-            "exit_price": price,
-            "amount": take,
-            "entry_notional": notional,
-            "buy_fee_usd": buy_fee,
-            "sell_fee_usd": sell_part,
-            "gross_usd": gross,
-            "net_usd": net,
-            "roi_on_notional": (net / notional) if notional else 0.0,
-        })
+        closed.append(
+            {
+                "pair": lot["pair"],
+                "decision_ts": lot["decision_ts"],
+                "fill_ts": lot["fill_ts"],
+                "exit_decision_ts": decision_ts,
+                "exit_fill_ts": fill_ts,
+                "entry_price": lot["price"],
+                "exit_price": price,
+                "amount": take,
+                "entry_notional": notional,
+                "buy_fee_usd": buy_fee,
+                "sell_fee_usd": sell_part,
+                "gross_usd": gross,
+                "net_usd": net,
+                "roi_on_notional": (net / notional) if notional else 0.0,
+            }
+        )
         lot["amount"] = float(lot["amount"]) - take
         lot["fee"] = float(lot["fee"]) - buy_fee
         left -= take
@@ -169,7 +172,16 @@ def _close_lots(
 
 
 def _finish(
-    engines, pairs, alloc, before, closed, lots, intents, score_start, score_end, decision_ts,
+    engines,
+    pairs,
+    alloc,
+    before,
+    closed,
+    lots,
+    intents,
+    score_start,
+    score_end,
+    decision_ts,
 ) -> dict:
     after = _equity(engines)
     open_marks = []
@@ -179,17 +191,19 @@ def _finish(
             gross = (price - float(lot["price"])) * float(lot["amount"])
             net = gross - float(lot["fee"])
             notional = float(lot["price"]) * float(lot["amount"])
-            open_marks.append({
-                "pair": pair,
-                "decision_ts": lot["decision_ts"],
-                "fill_ts": lot["fill_ts"],
-                "entry_price": lot["price"],
-                "mark_price": price,
-                "amount": lot["amount"],
-                "buy_fee_usd": lot["fee"],
-                "unrealized_net_usd": net,
-                "roi_on_notional": (net / notional) if notional else 0.0,
-            })
+            open_marks.append(
+                {
+                    "pair": pair,
+                    "decision_ts": lot["decision_ts"],
+                    "fill_ts": lot["fill_ts"],
+                    "entry_price": lot["price"],
+                    "mark_price": price,
+                    "amount": lot["amount"],
+                    "buy_fee_usd": lot["fee"],
+                    "unrealized_net_usd": net,
+                    "roi_on_notional": (net / notional) if notional else 0.0,
+                }
+            )
     return {
         "status": "complete",
         "interval_min": 60,
@@ -284,47 +298,79 @@ def walk_book(
             snap = order["snapshot"]
             if not fill.filled:
                 eng.restore_position(snap)
-                intents.append({
-                    "pair": pair, "decision_ts": order["decision_ts"],
-                    "action": order["action"], "status": "rejected", "why": fill.reason,
-                })
+                intents.append(
+                    {
+                        "pair": pair,
+                        "decision_ts": order["decision_ts"],
+                        "action": order["action"],
+                        "status": "rejected",
+                        "why": fill.reason,
+                    }
+                )
                 pending[pair] = None
                 continue
             applied = eng.true_up_fill(
-                side=order["action"], amount=order["amount"],
-                fill_price=fill.fill_price, pre_trade_snapshot=snap,
-                reason="next_bar_post_only", strategy=order["strategy"],
+                side=order["action"],
+                amount=order["amount"],
+                fill_price=fill.fill_price,
+                pre_trade_snapshot=snap,
+                reason="next_bar_post_only",
+                strategy=order["strategy"],
                 confidence=order["confidence"],
             )
             if not applied:
                 eng.restore_position(snap)
-                intents.append({
-                    "pair": pair, "decision_ts": order["decision_ts"],
-                    "action": order["action"], "status": "rejected", "why": "true_up_skipped",
-                })
+                intents.append(
+                    {
+                        "pair": pair,
+                        "decision_ts": order["decision_ts"],
+                        "action": order["action"],
+                        "status": "rejected",
+                        "why": "true_up_skipped",
+                    }
+                )
                 pending[pair] = None
                 continue
             eng.balance = max(0.0, eng.balance - float(fill.fee_paid))
             if order["action"] == "BUY":
-                lots[pair].append({
-                    "pair": pair, "price": fill.fill_price, "amount": order["amount"],
-                    "fee": float(fill.fee_paid), "decision_ts": order["decision_ts"],
-                    "fill_ts": bar_ts,
-                })
+                lots[pair].append(
+                    {
+                        "pair": pair,
+                        "price": fill.fill_price,
+                        "amount": order["amount"],
+                        "fee": float(fill.fee_paid),
+                        "decision_ts": order["decision_ts"],
+                        "fill_ts": bar_ts,
+                    }
+                )
             else:
-                closed.extend(_close_lots(
-                    lots[pair], order["amount"], fill.fill_price,
-                    float(fill.fee_paid), bar_ts, order["decision_ts"],
-                ))
-            intents.append({
-                "pair": pair, "decision_ts": order["decision_ts"], "fill_ts": bar_ts,
-                "action": order["action"], "status": "filled",
-                "fill_price": fill.fill_price, "amount": order["amount"],
-                "fee_usd": float(fill.fee_paid),
-            })
+                closed.extend(
+                    _close_lots(
+                        lots[pair],
+                        order["amount"],
+                        fill.fill_price,
+                        float(fill.fee_paid),
+                        bar_ts,
+                        order["decision_ts"],
+                    )
+                )
+            intents.append(
+                {
+                    "pair": pair,
+                    "decision_ts": order["decision_ts"],
+                    "fill_ts": bar_ts,
+                    "action": order["action"],
+                    "status": "filled",
+                    "fill_price": fill.fill_price,
+                    "amount": order["amount"],
+                    "fee_usd": float(fill.fee_paid),
+                }
+            )
             pending[pair] = None
 
-    def opinions(ts: float, raw: Dict[str, dict], view: Dict[str, dict]) -> Optional[Dict[str, dict]]:
+    def opinions(
+        ts: float, raw: Dict[str, dict], view: Dict[str, dict]
+    ) -> Optional[Dict[str, dict]]:
         if decider is not None:
             return decider(ts, view)
         key = str(int(ts))
@@ -375,10 +421,15 @@ def walk_book(
             action = str(order.get("action") or "HOLD").upper()
             eng = engines[pair]
             if action not in ("BUY", "SELL") or order.get("fallback"):
-                intents.append({
-                    "pair": pair, "decision_ts": ts, "action": action,
-                    "status": "no_order", "why": order.get("reason") or action,
-                })
+                intents.append(
+                    {
+                        "pair": pair,
+                        "decision_ts": ts,
+                        "action": action,
+                        "status": "no_order",
+                        "why": order.get("reason") or action,
+                    }
+                )
                 continue
             snap = eng.snapshot_position()
             eng._last_friction_skip = None
@@ -387,7 +438,11 @@ def walk_book(
                 float(order.get("confidence") or 0.0),
                 reason=str(order.get("reason") or ""),
                 strategy=str(view[pair].get("strategy") or "MOMENTUM"),
-                size_multiplier=float(order.get("size_multiplier") if order.get("size_multiplier") is not None else 1.0),
+                size_multiplier=float(
+                    order.get("size_multiplier")
+                    if order.get("size_multiplier") is not None
+                    else 1.0
+                ),
                 decision_cost_usd=0.0,
             )
             if trade is None:
@@ -399,22 +454,36 @@ def walk_book(
                     )
                 else:
                     why = "execute_signal returned None (rails, confidence, or size)"
-                intents.append({
-                    "pair": pair, "decision_ts": ts, "action": action,
-                    "status": "blocked", "why": why,
-                })
+                intents.append(
+                    {
+                        "pair": pair,
+                        "decision_ts": ts,
+                        "action": action,
+                        "status": "blocked",
+                        "why": why,
+                    }
+                )
                 continue
             if index[ts] + 1 >= len(stamps):
                 eng.restore_position(snap)
-                intents.append({
-                    "pair": pair, "decision_ts": ts, "action": action,
-                    "status": "expired", "why": "no next bar",
-                })
+                intents.append(
+                    {
+                        "pair": pair,
+                        "decision_ts": ts,
+                        "action": action,
+                        "status": "expired",
+                        "why": "no next bar",
+                    }
+                )
                 continue
             pending[pair] = {
                 "order": PendingOrder(
-                    pair=pair, side=trade.action, limit_price=trade.price,
-                    size=trade.amount, placed_tick=n, pre_trade_snapshot=snap,
+                    pair=pair,
+                    side=trade.action,
+                    limit_price=trade.price,
+                    size=trade.amount,
+                    placed_tick=n,
+                    pre_trade_snapshot=snap,
                 ),
                 "snapshot": snap,
                 "decision_ts": ts,
@@ -433,12 +502,25 @@ def walk_book(
         if order is None:
             continue
         engines[pair].restore_position(order["snapshot"])
-        intents.append({
-            "pair": pair, "decision_ts": order["decision_ts"],
-            "action": order["action"], "status": "expired", "why": "no next bar",
-        })
+        intents.append(
+            {
+                "pair": pair,
+                "decision_ts": order["decision_ts"],
+                "action": order["action"],
+                "status": "expired",
+                "why": "no next bar",
+            }
+        )
         pending[pair] = None
     return _finish(
-        engines, pairs, alloc, before, closed, lots, intents,
-        score_start, score_end, decision_ts,
+        engines,
+        pairs,
+        alloc,
+        before,
+        closed,
+        lots,
+        intents,
+        score_start,
+        score_end,
+        decision_ts,
     )

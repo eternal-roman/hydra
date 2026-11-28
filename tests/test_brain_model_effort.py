@@ -1,4 +1,5 @@
 """Brain pins: Opus 5.5 at max effort, Grok 4.7 at xhigh."""
+
 import pathlib
 import sys
 
@@ -29,6 +30,7 @@ class _AnthMsg:
 class _Choice:
     class message:
         content = "ok"
+
     finish_reason = "stop"
 
 
@@ -79,8 +81,12 @@ def test_anthropic_call_uses_max_effort_and_token_floor():
     brain = hydra_brain.HydraBrain.__new__(hydra_brain.HydraBrain)
     client = _Client()
     text, tin, tout = brain._call_llm(
-        "system", "user", 300,
-        client=client, provider="anthropic", model="claude-opus-5-5",
+        "system",
+        "user",
+        300,
+        client=client,
+        provider="anthropic",
+        model="claude-opus-5-5",
     )
     assert text == '{"decision":"HOLD"}'
     assert tin == 4 and tout == 5
@@ -94,8 +100,12 @@ def test_grok_trading_call_uses_xhigh():
     brain = hydra_brain.HydraBrain.__new__(hydra_brain.HydraBrain)
     client = _Client()
     brain._call_llm(
-        "system", "user", 350,
-        client=client, provider="xai", model="grok-4.7",
+        "system",
+        "user",
+        350,
+        client=client,
+        provider="xai",
+        model="grok-4.7",
     )
     kw = client.chat.completions.kwargs
     assert kw["extra_body"] == {"reasoning_effort": "xhigh"}

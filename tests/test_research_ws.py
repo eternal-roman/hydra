@@ -5,6 +5,7 @@ Covers:
   - research_lab_run: T30B — functional Mode B; synchronous ack returns
     {success, job_id, n_folds, pair}; daemon thread streams progress
 """
+
 from __future__ import annotations
 
 import os
@@ -21,14 +22,15 @@ from hydra_backtest_server import BacktestWorkerPool, mount_backtest_routes  # n
 from hydra_experiments import ExperimentStore  # noqa: E402
 from hydra_history_store import CandleRow, HistoryStore  # noqa: E402
 
-
 # ═══════════════════════════════════════════════════════════════
 # Minimal fake broadcaster — matches the existing test_backtest_server.py pattern
 # ═══════════════════════════════════════════════════════════════
 
+
 class _MockBroadcaster:
     """Captures register_handler calls so tests can invoke handlers directly.
     broadcast_message captures into self.broadcasts for T30B async assertions."""
+
     def __init__(self):
         self.handlers: Dict[str, Callable] = {}
         self.broadcasts: list = []  # T30B — list of (msg_type, payload) tuples
@@ -43,6 +45,7 @@ class _MockBroadcaster:
 # ═══════════════════════════════════════════════════════════════
 # Shared fixture
 # ═══════════════════════════════════════════════════════════════
+
 
 class _ResearchFixture(unittest.TestCase):
     """setUp/tearDown: tmp dir, history DB, mock broadcaster, pool."""
@@ -79,12 +82,15 @@ class _ResearchFixture(unittest.TestCase):
 # Tests
 # ═══════════════════════════════════════════════════════════════
 
+
 class TestResearchDatasetCoverage(_ResearchFixture):
     def test_returns_pair_rows(self):
-        self.history_store.upsert_candles([
-            CandleRow("BTC/USD", 3600, 1_700_000_000, 1, 1, 1, 1, 1, "kraken_archive"),
-            CandleRow("BTC/USD", 3600, 1_700_003_600, 1, 1, 1, 1, 1, "kraken_archive"),
-        ])
+        self.history_store.upsert_candles(
+            [
+                CandleRow("BTC/USD", 3600, 1_700_000_000, 1, 1, 1, 1, 1, "kraken_archive"),
+                CandleRow("BTC/USD", 3600, 1_700_003_600, 1, 1, 1, 1, 1, "kraken_archive"),
+            ]
+        )
         reply = self._call("research_dataset_coverage", {})
         self.assertTrue(reply["success"])
         self.assertEqual(len(reply["data"]), 1)
@@ -122,11 +128,14 @@ class TestResearchLabRun(_ResearchFixture):
 
     def test_no_history_rejected(self):
         """Valid pair but no candles in the store → error before spawning thread."""
-        reply = self._call("research_lab_run", {
-            "pair": "BTC/USD",
-            "baseline_params": {},
-            "candidate_params": {},
-        })
+        reply = self._call(
+            "research_lab_run",
+            {
+                "pair": "BTC/USD",
+                "baseline_params": {},
+                "candidate_params": {},
+            },
+        )
         self.assertFalse(reply["success"])
         self.assertIn("no history", reply["error"])
 
@@ -134,15 +143,20 @@ class TestResearchLabRun(_ResearchFixture):
         """Mode B run is async via daemon thread; the ack returns job_id and
         n_folds immediately. We don't wait for the run to finish in tests."""
         # Insert a couple of candles so coverage isn't empty.
-        self.history_store.upsert_candles([
-            CandleRow("BTC/USD", 3600, 1_700_000_000, 1, 1, 1, 1, 1, "kraken_archive"),
-            CandleRow("BTC/USD", 3600, 1_800_000_000, 1, 1, 1, 1, 1, "kraken_archive"),
-        ])
-        reply = self._call("research_lab_run", {
-            "pair": "BTC/USD",
-            "baseline_params": {"momentum_rsi_upper": 70.0},
-            "candidate_params": {"momentum_rsi_upper": 75.0},
-        })
+        self.history_store.upsert_candles(
+            [
+                CandleRow("BTC/USD", 3600, 1_700_000_000, 1, 1, 1, 1, 1, "kraken_archive"),
+                CandleRow("BTC/USD", 3600, 1_800_000_000, 1, 1, 1, 1, 1, "kraken_archive"),
+            ]
+        )
+        reply = self._call(
+            "research_lab_run",
+            {
+                "pair": "BTC/USD",
+                "baseline_params": {"momentum_rsi_upper": 70.0},
+                "candidate_params": {"momentum_rsi_upper": 75.0},
+            },
+        )
         self.assertTrue(reply["success"], reply.get("error"))
         self.assertIn("job_id", reply)
         self.assertEqual(reply["pair"], "BTC/USD")
@@ -152,20 +166,27 @@ class TestResearchLabRun(_ResearchFixture):
         """Daemon thread emits at least the 'started' research_lab_progress
         broadcast within a short window after the ack."""
         import time
-        self.history_store.upsert_candles([
-            CandleRow("BTC/USD", 3600, 1_700_000_000, 1, 1, 1, 1, 1, "kraken_archive"),
-            CandleRow("BTC/USD", 3600, 1_800_000_000, 1, 1, 1, 1, 1, "kraken_archive"),
-        ])
-        reply = self._call("research_lab_run", {
-            "pair": "BTC/USD",
-            "baseline_params": {},
-            "candidate_params": {},
-        })
+
+        self.history_store.upsert_candles(
+            [
+                CandleRow("BTC/USD", 3600, 1_700_000_000, 1, 1, 1, 1, 1, "kraken_archive"),
+                CandleRow("BTC/USD", 3600, 1_800_000_000, 1, 1, 1, 1, 1, "kraken_archive"),
+            ]
+        )
+        reply = self._call(
+            "research_lab_run",
+            {
+                "pair": "BTC/USD",
+                "baseline_params": {},
+                "candidate_params": {},
+            },
+        )
         self.assertTrue(reply["success"], reply.get("error"))
         # Give the daemon thread a moment to emit the started broadcast.
         time.sleep(0.15)
         started = [
-            (t, p) for (t, p) in self.bc.broadcasts
+            (t, p)
+            for (t, p) in self.bc.broadcasts
             if t == "research_lab_progress" and p.get("phase") == "started"
         ]
         self.assertGreater(len(started), 0, "no 'started' broadcast within 150ms")

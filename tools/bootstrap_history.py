@@ -7,6 +7,7 @@ Usage:
 
 Stdlib only. Stream-reads each CSV; never loads trades into RAM.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -70,8 +71,7 @@ def _roll_to_candles(
             v = vol
             continue
         if bucket != bucket_open_ts:
-            yield CandleRow(pair, grain_sec, bucket_open_ts,
-                            o, h, l, c, v, "kraken_archive")
+            yield CandleRow(pair, grain_sec, bucket_open_ts, o, h, l, c, v, "kraken_archive")
             bucket_open_ts = bucket
             o = h = l = c = price
             v = vol
@@ -84,8 +84,7 @@ def _roll_to_candles(
             v += vol
     # Trailing flush — emit the last bucket.
     if bucket_open_ts is not None:
-        yield CandleRow(pair, grain_sec, bucket_open_ts,
-                        o, h, l, c, v, "kraken_archive")
+        yield CandleRow(pair, grain_sec, bucket_open_ts, o, h, l, c, v, "kraken_archive")
 
 
 def bootstrap_zip(
@@ -130,11 +129,19 @@ def bootstrap_zip(
 def main() -> None:
     ap = argparse.ArgumentParser(description="Bootstrap Hydra history from Kraken trade archive.")
     ap.add_argument("--zip", required=True, help="Path to Kraken_Trading_History.zip")
-    ap.add_argument("--pairs", default="XBTUSD,ETHUSD,ZECUSD",
-                    help="Comma-separated Kraken pair names (e.g. XBTUSD,ETHUSD,ZECUSD)")
-    ap.add_argument("--grain", type=int, default=3600, help="Candle grain in seconds (default 3600)")
-    ap.add_argument("--out", default=os.environ.get("HYDRA_HISTORY_DB", "hydra_history.sqlite"),
-                    help="Output SQLite path (env: HYDRA_HISTORY_DB)")
+    ap.add_argument(
+        "--pairs",
+        default="XBTUSD,ETHUSD,ZECUSD",
+        help="Comma-separated Kraken pair names (e.g. XBTUSD,ETHUSD,ZECUSD)",
+    )
+    ap.add_argument(
+        "--grain", type=int, default=3600, help="Candle grain in seconds (default 3600)"
+    )
+    ap.add_argument(
+        "--out",
+        default=os.environ.get("HYDRA_HISTORY_DB", "hydra_history.sqlite"),
+        help="Output SQLite path (env: HYDRA_HISTORY_DB)",
+    )
     args = ap.parse_args()
     pairs = [p.strip() for p in args.pairs.split(",") if p.strip()]
     bootstrap_zip(args.zip, args.out, pairs=pairs, grain_sec=args.grain)

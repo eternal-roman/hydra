@@ -38,37 +38,40 @@ def separation(scores_pos: Sequence[float], scores_neg: Sequence[float]) -> Opti
     return median(scores_pos) - median(scores_neg)
 
 
-def calibration_curve(scores: Sequence[float], labels: Sequence[int],
-                      bins: int = 10) -> list[dict]:
+def calibration_curve(scores: Sequence[float], labels: Sequence[int], bins: int = 10) -> list[dict]:
     """Per-bin (mean predicted, observed frequency, count)."""
     out = []
     for b in range(bins):
         lo, hi = b / bins, (b + 1) / bins
-        idx = [i for i, s in enumerate(scores)
-               if (lo <= s < hi) or (b == bins - 1 and s == hi)]
+        idx = [i for i, s in enumerate(scores) if (lo <= s < hi) or (b == bins - 1 and s == hi)]
         if not idx:
-            out.append({"bin": f"{lo:.1f}-{hi:.1f}", "n": 0,
-                        "mean_pred": None, "obs_freq": None})
+            out.append({"bin": f"{lo:.1f}-{hi:.1f}", "n": 0, "mean_pred": None, "obs_freq": None})
             continue
         mean_pred = sum(scores[i] for i in idx) / len(idx)
         obs = sum(labels[i] for i in idx) / len(idx)
-        out.append({"bin": f"{lo:.1f}-{hi:.1f}", "n": len(idx),
-                    "mean_pred": round(mean_pred, 4), "obs_freq": round(obs, 4)})
+        out.append(
+            {
+                "bin": f"{lo:.1f}-{hi:.1f}",
+                "n": len(idx),
+                "mean_pred": round(mean_pred, 4),
+                "obs_freq": round(obs, 4),
+            }
+        )
     return out
 
 
-def checkpoint_table(events, checkpoints: Sequence[str],
-                     auc_promote: float = 0.70) -> dict:
+def checkpoint_table(events, checkpoints: Sequence[str], auc_promote: float = 0.70) -> dict:
     """Full metric block per checkpoint + lead-time."""
-    table: dict = {"checkpoints": {}, "lead_time": None,
-                   "n_events": len(events),
-                   "n_reversal": sum(1 for e in events if e.label == "reversal"),
-                   "n_fake": sum(1 for e in events if e.label == "fake")}
+    table: dict = {
+        "checkpoints": {},
+        "lead_time": None,
+        "n_events": len(events),
+        "n_reversal": sum(1 for e in events if e.label == "reversal"),
+        "n_fake": sum(1 for e in events if e.label == "fake"),
+    }
     for cp in checkpoints:
-        pos = [e.p_at[cp] for e in events
-               if e.label == "reversal" and e.p_at.get(cp) is not None]
-        neg = [e.p_at[cp] for e in events
-               if e.label == "fake" and e.p_at.get(cp) is not None]
+        pos = [e.p_at[cp] for e in events if e.label == "reversal" and e.p_at.get(cp) is not None]
+        neg = [e.p_at[cp] for e in events if e.label == "fake" and e.p_at.get(cp) is not None]
         scores = pos + neg
         labels = [1] * len(pos) + [0] * len(neg)
         table["checkpoints"][cp] = {

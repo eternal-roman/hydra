@@ -94,11 +94,12 @@ QFE_FEE_DRAG_PCT = 0.42
 class RuleFiring:
     """One rule that triggered. Structured so journal + dashboard can
     surface exactly which mandates acted on a trade."""
-    rule_id: str            # "R1", "R2", ..., "R10"
-    name: str               # human-readable short name
-    effect: str             # "force_hold" | "size_mult"
+
+    rule_id: str  # "R1", "R2", ..., "R10"
+    name: str  # human-readable short name
+    effect: str  # "force_hold" | "size_mult"
     size_mult: float = 1.0  # 1.0 = no effect; <1 = penalty; >1 = boost
-    reason: str = ""        # cites specific indicator values
+    reason: str = ""  # cites specific indicator values
 
 
 @dataclass
@@ -108,6 +109,7 @@ class QfeResult:
     force_exit=True means the caller should let the SELL through despite
     an active force_hold.  trigger_values captures the exact indicator
     snapshot for post-mortem logging."""
+
     force_exit: bool = False
     force_exit_reason: str = ""
     trigger_values: Dict[str, Any] = field(default_factory=dict)
@@ -122,6 +124,7 @@ class RuleResult:
     force_hold is True, the caller should treat the trade as HOLD
     regardless of size_multiplier (size_mult is reported for audit
     but ignored when force_hold is set)."""
+
     size_multiplier: float = 1.0
     force_hold: bool = False
     force_hold_reason: str = ""
@@ -158,13 +161,15 @@ def apply_rules(
             f"R10: {stale_count} quant indicators stale > "
             f"{STALENESS_SECONDS_MAX:.0f}s; no trade without data"
         )
-        result.triggered.append(RuleFiring(
-            rule_id="R10",
-            name="data_staleness_blackout",
-            effect="force_hold",
-            size_mult=FORCE_HOLD_MULT,
-            reason=result.force_hold_reason,
-        ))
+        result.triggered.append(
+            RuleFiring(
+                rule_id="R10",
+                name="data_staleness_blackout",
+                effect="force_hold",
+                size_mult=FORCE_HOLD_MULT,
+                reason=result.force_hold_reason,
+            )
+        )
         # Still evaluate other rules for audit visibility, but their
         # size_mult contribution is irrelevant given force_hold.
 
@@ -177,10 +182,15 @@ def apply_rules(
     # R1: funding > +80 bps + BUY → force_hold (buying crowded long top)
     if funding is not None and funding > FUNDING_EXTREME_BPS and engine_action == "BUY":
         reason = f"R1: funding {funding:.1f} bps/8h > {FUNDING_EXTREME_BPS:.0f}; buying into crowded long"
-        result.triggered.append(RuleFiring(
-            rule_id="R1", name="funding_extreme_long",
-            effect="force_hold", size_mult=FORCE_HOLD_MULT, reason=reason,
-        ))
+        result.triggered.append(
+            RuleFiring(
+                rule_id="R1",
+                name="funding_extreme_long",
+                effect="force_hold",
+                size_mult=FORCE_HOLD_MULT,
+                reason=reason,
+            )
+        )
         if not result.force_hold:
             result.force_hold = True
             result.force_hold_reason = reason
@@ -193,10 +203,15 @@ def apply_rules(
             f"R2: funding {funding:.1f} bps/8h < -{FUNDING_EXTREME_BPS:.0f}; "
             f"buying into capitulation bounce"
         )
-        result.triggered.append(RuleFiring(
-            rule_id="R2", name="funding_extreme_capitulation_buy",
-            effect="force_hold", size_mult=FORCE_HOLD_MULT, reason=reason,
-        ))
+        result.triggered.append(
+            RuleFiring(
+                rule_id="R2",
+                name="funding_extreme_capitulation_buy",
+                effect="force_hold",
+                size_mult=FORCE_HOLD_MULT,
+                reason=reason,
+            )
+        )
         if not result.force_hold:
             result.force_hold = True
             result.force_hold_reason = reason
@@ -204,49 +219,55 @@ def apply_rules(
     # R3: short_squeeze regime + BUY → halve size (chasing unstable up)
     if oi_regime == "short_squeeze" and engine_action == "BUY":
         _apply_size_rule(
-            result, "R3", "short_squeeze_chase",
+            result,
+            "R3",
+            "short_squeeze_chase",
             SQUEEZE_PENALTY,
-            f"R3: OI regime short_squeeze; chasing unstable upside",
+            "R3: OI regime short_squeeze; chasing unstable upside",
         )
 
     # R4: liquidation_cascade + SELL → halve size
     if oi_regime == "liquidation_cascade" and engine_action == "SELL":
         _apply_size_rule(
-            result, "R4", "liquidation_cascade_chase",
+            result,
+            "R4",
+            "liquidation_cascade_chase",
             SQUEEZE_PENALTY,
-            f"R4: OI regime liquidation_cascade; selling into washout",
+            "R4: OI regime liquidation_cascade; selling into washout",
         )
 
     # R5: euphoric contango + BUY → size × 0.7
     if basis is not None and basis > BASIS_EUPHORIC_APR_PCT and engine_action == "BUY":
         _apply_size_rule(
-            result, "R5", "euphoric_basis",
+            result,
+            "R5",
+            "euphoric_basis",
             EUPHORIC_BASIS_PENALTY,
             f"R5: basis {basis:.1f}% APR > {BASIS_EUPHORIC_APR_PCT:.0f}; euphoric contango",
         )
 
     # R7: CVD divergence opposing engine direction → half size
     if cvd is not None and abs(cvd) > CVD_DIVERGENCE_SIGMA_THRESHOLD:
-        opposing = (
-            (cvd < 0 and engine_action == "BUY")
-            or (cvd > 0 and engine_action == "SELL")
-        )
+        opposing = (cvd < 0 and engine_action == "BUY") or (cvd > 0 and engine_action == "SELL")
         if opposing:
             _apply_size_rule(
-                result, "R7", "cvd_divergence_opposing",
+                result,
+                "R7",
+                "cvd_divergence_opposing",
                 CVD_DIVERGENCE_PENALTY,
                 f"R7: CVD divergence {cvd:+.2f}σ opposes {engine_action} direction",
             )
 
     # R8: engine fades crowded positioning → small boost (contrarian edge)
     if positioning in ("crowded_long", "crowded_short"):
-        fades = (
-            (positioning == "crowded_long" and engine_action == "SELL")
-            or (positioning == "crowded_short" and engine_action == "BUY")
+        fades = (positioning == "crowded_long" and engine_action == "SELL") or (
+            positioning == "crowded_short" and engine_action == "BUY"
         )
         if fades:
             _apply_size_rule(
-                result, "R8", "contrarian_edge",
+                result,
+                "R8",
+                "contrarian_edge",
                 CONTRARIAN_BOOST,
                 f"R8: engine {engine_action} fades {positioning} positioning",
             )
@@ -322,9 +343,13 @@ def evaluate_qfe(
         )
 
     # 2. Extreme short funding + accumulation flow = squeeze setup
-    if (not feed_stale
-            and funding is not None and funding < -FUNDING_EXTREME_BPS
-            and cvd is not None and cvd > CVD_DIVERGENCE_SIGMA_THRESHOLD):
+    if (
+        not feed_stale
+        and funding is not None
+        and funding < -FUNDING_EXTREME_BPS
+        and cvd is not None
+        and cvd > CVD_DIVERGENCE_SIGMA_THRESHOLD
+    ):
         return QfeResult(
             trigger_values=_qfe_snapshot(qi, unrealized_pnl_pct, bias),
         )
@@ -344,7 +369,9 @@ def evaluate_qfe(
 
 
 def _qfe_snapshot(
-    qi: Dict[str, Any], pnl_pct: float, bias: str,
+    qi: Dict[str, Any],
+    pnl_pct: float,
+    bias: str,
 ) -> Dict[str, Any]:
     """Capture indicator state at QFE evaluation for post-mortem logging."""
     return {
@@ -358,18 +385,23 @@ def _qfe_snapshot(
 
 
 def _apply_size_rule(
-    result: RuleResult, rule_id: str, name: str,
-    mult: float, reason: str,
+    result: RuleResult,
+    rule_id: str,
+    name: str,
+    mult: float,
+    reason: str,
 ) -> None:
     """Stack a multiplicative size rule onto the result and record it."""
     result.size_multiplier *= mult
-    result.triggered.append(RuleFiring(
-        rule_id=rule_id,
-        name=name,
-        effect="size_mult",
-        size_mult=mult,
-        reason=reason,
-    ))
+    result.triggered.append(
+        RuleFiring(
+            rule_id=rule_id,
+            name=name,
+            effect="size_mult",
+            size_mult=mult,
+            reason=reason,
+        )
+    )
 
 
 def _count_stale_fields(qi: Dict[str, Any]) -> int:
@@ -409,16 +441,22 @@ def _count_stale_fields(qi: Dict[str, Any]) -> int:
         if aggregate is not None and float(aggregate) > STALENESS_SECONDS_MAX:
             return 5  # treat entire block as stale
     except (TypeError, ValueError) as e:
-        import logging; logging.warning(f"Ignored exception: {e}")
+        import logging
+
+        logging.warning(f"Ignored exception: {e}")
 
     if qi.get("derivatives_covered") is False:
         tracked = ("cvd_divergence_sigma",)
     elif qi.get("synthetic_pair"):
         tracked = ("funding_bps_8h", "cvd_divergence_sigma", "oi_price_regime")
     elif qi.get("basis_available") is False:
-        tracked = ("funding_bps_8h", "oi_delta_1h_pct", "oi_price_regime",
-                   "cvd_divergence_sigma")
+        tracked = ("funding_bps_8h", "oi_delta_1h_pct", "oi_price_regime", "cvd_divergence_sigma")
     else:
-        tracked = ("funding_bps_8h", "oi_delta_1h_pct", "oi_price_regime",
-                   "basis_apr_pct", "cvd_divergence_sigma")
+        tracked = (
+            "funding_bps_8h",
+            "oi_delta_1h_pct",
+            "oi_price_regime",
+            "basis_apr_pct",
+            "cvd_divergence_sigma",
+        )
     return sum(1 for k in tracked if qi.get(k) is None)

@@ -39,17 +39,17 @@ _S3_DIR = str(Path(__file__).resolve().parent / "s3bounce")
 if _S3_DIR not in sys.path:
     sys.path.insert(0, _S3_DIR)
 
+from hydra_pair_registry import STABLE_QUOTES, normalize_asset  # noqa: E402
 from s3bounce import S3Strategy, ShadowLedger, load_artifact  # noqa: E402
 from s3bounce.strategy import S3Signal  # noqa: E402
-
-from hydra_pair_registry import STABLE_QUOTES, normalize_asset  # noqa: E402
 
 logger = logging.getLogger("hydra.s3")
 
 UNIVERSE = ("BTC/USD", "ETH/USD", "ZEC/USD")
 LEDGER_DIR = ".hydra-s3"
-CONFIRMER_STATUS_DIR = os.environ.get("HYDRA_S3_HEARTBEAT_STATUS_DIR",
-                                      str(Path("heartbeat") / "data"))
+CONFIRMER_STATUS_DIR = os.environ.get(
+    "HYDRA_S3_HEARTBEAT_STATUS_DIR", str(Path("heartbeat") / "data")
+)
 CONFIRMER_STALE_S = 300.0
 
 
@@ -80,8 +80,7 @@ def _canonical(pair: str) -> Optional[str]:
 
 
 class S3Adapter:
-    def __init__(self, pairs: List[str], interval_min: int,
-                 ledger_dir: str = LEDGER_DIR):
+    def __init__(self, pairs: List[str], interval_min: int, ledger_dir: str = LEDGER_DIR):
         self.interval_s = int(interval_min) * 60
         self.asset_by_pair: Dict[str, str] = {}
         for p in pairs:
@@ -91,8 +90,8 @@ class S3Adapter:
         self.strategy = S3Strategy(load_artifact())
         self.ledger_dir = ledger_dir
         self._ledger: Optional[ShadowLedger] = None
-        self._pending: Dict[str, dict] = {}       # asset -> unconfirmed candle
-        self._fold_clock: Dict[str, float] = {}   # asset -> data-time "now"
+        self._pending: Dict[str, dict] = {}  # asset -> unconfirmed candle
+        self._fold_clock: Dict[str, float] = {}  # asset -> data-time "now"
         self._member_seed_day: Dict[str, int] = {}
         self._error_logged = False
         self._last_signal: Dict[str, S3Signal] = {}
@@ -115,8 +114,7 @@ class S3Adapter:
         return set(self.asset_by_pair.values())
 
     # ---- boot seeding -----------------------------------------------------
-    def seed_boot(self, pair: str, daily_rows: List[dict],
-                  intraday: List[dict]) -> None:
+    def seed_boot(self, pair: str, daily_rows: List[dict], intraday: List[dict]) -> None:
         """Seed one running pair from the warmup fetches the agent already
         performed: daily 1440m rows + recent intraday candles (all but
         the newest fold immediately; the newest stays pending)."""
@@ -126,10 +124,20 @@ class S3Adapter:
         if asset is None:
             return
         try:
-            self.strategy.seed(asset, [{
-                "ts": r["timestamp"], "open": r["open"], "high": r["high"],
-                "low": r["low"], "close": r["close"], "volume": r["volume"],
-            } for r in daily_rows])
+            self.strategy.seed(
+                asset,
+                [
+                    {
+                        "ts": r["timestamp"],
+                        "open": r["open"],
+                        "high": r["high"],
+                        "low": r["low"],
+                        "close": r["close"],
+                        "volume": r["volume"],
+                    }
+                    for r in daily_rows
+                ],
+            )
             for c in intraday[:-1]:
                 self._fold(asset, c)
             if intraday:
@@ -147,13 +155,22 @@ class S3Adapter:
                 if member in self._running_assets():
                     continue
                 rows = fetch_daily(member) or []
-                self.strategy.seed(member, [{
-                    "ts": r["timestamp"], "open": r["open"], "high": r["high"],
-                    "low": r["low"], "close": r["close"],
-                    "volume": r["volume"]} for r in rows])
+                self.strategy.seed(
+                    member,
+                    [
+                        {
+                            "ts": r["timestamp"],
+                            "open": r["open"],
+                            "high": r["high"],
+                            "low": r["low"],
+                            "close": r["close"],
+                            "volume": r["volume"],
+                        }
+                        for r in rows
+                    ],
+                )
                 if rows:
-                    self._member_seed_day[member] = \
-                        int(rows[-1]["timestamp"]) // 86400
+                    self._member_seed_day[member] = int(rows[-1]["timestamp"]) // 86400
                 time.sleep(2)  # Kraken REST floor
         except Exception as e:
             self._inert("seed_absent_members", e)
@@ -171,10 +188,20 @@ class S3Adapter:
                 if self._member_seed_day.get(member, -1) >= today:
                     continue
                 rows = fetch_daily(member) or []
-                self.strategy.seed(member, [{
-                    "ts": r["timestamp"], "open": r["open"], "high": r["high"],
-                    "low": r["low"], "close": r["close"],
-                    "volume": r["volume"]} for r in rows])
+                self.strategy.seed(
+                    member,
+                    [
+                        {
+                            "ts": r["timestamp"],
+                            "open": r["open"],
+                            "high": r["high"],
+                            "low": r["low"],
+                            "close": r["close"],
+                            "volume": r["volume"],
+                        }
+                        for r in rows
+                    ],
+                )
                 self._member_seed_day[member] = today
                 time.sleep(2)  # Kraken REST floor
         except Exception as e:
@@ -183,11 +210,16 @@ class S3Adapter:
     # ---- live candle feed -------------------------------------------------
     def _fold(self, asset: str, candle: dict) -> None:
         ts = float(candle["timestamp"])
-        self.strategy.on_1h(asset, ts, float(candle["open"]),
-                            float(candle["high"]), float(candle["low"]),
-                            float(candle["close"]), float(candle["volume"]))
-        self._fold_clock[asset] = max(self._fold_clock.get(asset, 0.0),
-                                      ts + self.interval_s)
+        self.strategy.on_1h(
+            asset,
+            ts,
+            float(candle["open"]),
+            float(candle["high"]),
+            float(candle["low"]),
+            float(candle["close"]),
+            float(candle["volume"]),
+        )
+        self._fold_clock[asset] = max(self._fold_clock.get(asset, 0.0), ts + self.interval_s)
 
     def on_candle(self, pair: str, candle: dict) -> None:
         """Feed the same candle dict the engine ingests. Folds the
@@ -208,7 +240,7 @@ class S3Adapter:
                 self._fold(asset, pending)
                 self._pending[asset] = dict(candle)
             elif ts == p_ts:
-                self._pending[asset] = dict(candle)   # in-place bar update
+                self._pending[asset] = dict(candle)  # in-place bar update
             # ts < p_ts: stale push, drop
         except Exception as e:
             self._inert("on_candle", e)
@@ -254,14 +286,13 @@ class S3Adapter:
         hydra_heartbeat_surface (pair-named status files)."""
         try:
             from hydra_heartbeat_surface import read_status, status_path_candidates
+
             last = {"status": "no_opinion", "why": "missing"}
             for path in status_path_candidates(CONFIRMER_STATUS_DIR, asset):
                 block = read_status(path, now=now_wall, stale_s=CONFIRMER_STALE_S)
                 if block.get("status") == "ok":
-                    return {"status": "ok", "p_up": block.get("p_up"),
-                            "ts": block.get("ts")}
-                last = {"status": "no_opinion",
-                        "why": block.get("why") or "missing"}
+                    return {"status": "ok", "p_up": block.get("p_up"), "ts": block.get("ts")}
+                last = {"status": "no_opinion", "why": block.get("why") or "missing"}
                 # tainted exact file is an integrity signal — do not
                 # paper over it with the USD tape (same contract as
                 # HeartbeatSurface.indicator_block).
@@ -292,13 +323,13 @@ class S3Adapter:
             bars = self.strategy.series[asset].completed_bars(now)
             led = self.ledger()
             n = len(bars)
-            for i, b in enumerate(bars[-3:]):       # advance recent bars
-                j = n - min(3, n) + i               # index of b in bars
-                ma9 = (sum(x.close for x in bars[j - 8:j + 1]) / 9
-                       if j >= 8 else None)         # trail arms (x4a/x5)
+            for i, b in enumerate(bars[-3:]):  # advance recent bars
+                j = n - min(3, n) + i  # index of b in bars
+                ma9 = (
+                    sum(x.close for x in bars[j - 8 : j + 1]) / 9 if j >= 8 else None
+                )  # trail arms (x4a/x5)
                 led.mark_bar(asset, b, ma9)
-            sig = self._last_signal.get(asset) or \
-                self.strategy.evaluate(asset, now)
+            sig = self._last_signal.get(asset) or self.strategy.evaluate(asset, now)
             if sig.stage != "entryable_b1" or not sig.gated:
                 return None
             model = self.strategy.artifact.models[asset]
@@ -307,20 +338,32 @@ class S3Adapter:
             confirmer = self._read_confirmer(asset, time.time())
             accepted = led.propose(
                 asset=asset,
-                low_ts=bars[s.low_idx].open_ts, low_px=s.low_px, atr=s.atr,
-                low_idx=s.low_idx, entry_idx=sig.entry_idx,
-                entry_ts=entry_bar.open_ts, entry_px=entry_bar.close,
-                score=sig.score, arms=list(model.shadow_arms),
+                low_ts=bars[s.low_idx].open_ts,
+                low_px=s.low_px,
+                atr=s.atr,
+                low_idx=s.low_idx,
+                entry_idx=sig.entry_idx,
+                entry_ts=entry_bar.open_ts,
+                entry_px=entry_bar.close,
+                score=sig.score,
+                arms=list(model.shadow_arms),
                 premium_cut=model.premium_cut,
                 confirmer=confirmer,
-                extra={"pair": pair, "mark_price": mark_price,
-                       "decision_s3_only": True,
-                       "decision_s3_plus_confirmer":
-                           confirmer.get("status") == "ok"
-                           and (confirmer.get("p_up") or 0) >= 0.5})
+                extra={
+                    "pair": pair,
+                    "mark_price": mark_price,
+                    "decision_s3_only": True,
+                    "decision_s3_plus_confirmer": confirmer.get("status") == "ok"
+                    and (confirmer.get("p_up") or 0) >= 0.5,
+                },
+            )
             if accepted:
-                logger.info("S3 shadow proposal %s score=%.3f arms=%s",
-                            asset, sig.score, list(model.shadow_arms))
+                logger.info(
+                    "S3 shadow proposal %s score=%.3f arms=%s",
+                    asset,
+                    sig.score,
+                    list(model.shadow_arms),
+                )
                 return {"asset": asset, "score": sig.score}
             return None
         except Exception as e:

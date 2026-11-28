@@ -1,9 +1,8 @@
 """Tests for tools.bootstrap_history — Kraken trade archive → 1h OHLC candles."""
+
 import io
-import os
 import zipfile
-from pathlib import Path
-import pytest
+
 from hydra_history_store import HistoryStore
 from tools.bootstrap_history import bootstrap_zip, kraken_pair_to_canonical
 
@@ -23,13 +22,17 @@ def test_bootstrap_rolls_trades_to_1h_candles(tmp_path):
     # Timestamps are aligned to 1h bucket boundaries (grain=3600).
     # base_a = 1699999200 (hour boundary), base_b = base_a + 3600 = 1700002800.
     # Bucket A gets 3 trades; bucket B gets 2 trades.
-    _make_fixture_zip(z, "XBTUSD.csv", [
-        (1_699_999_200, 10.0, 1.0),  # bucket A open
-        (1_700_000_200, 12.0, 1.0),  # bucket A high
-        (1_700_002_200, 9.0, 1.0),   # bucket A low+close
-        (1_700_002_900, 11.0, 1.0),  # bucket B open
-        (1_700_006_000, 13.0, 2.0),  # bucket B high+close
-    ])
+    _make_fixture_zip(
+        z,
+        "XBTUSD.csv",
+        [
+            (1_699_999_200, 10.0, 1.0),  # bucket A open
+            (1_700_000_200, 12.0, 1.0),  # bucket A high
+            (1_700_002_200, 9.0, 1.0),  # bucket A low+close
+            (1_700_002_900, 11.0, 1.0),  # bucket B open
+            (1_700_006_000, 13.0, 2.0),  # bucket B high+close
+        ],
+    )
     db = tmp_path / "h.sqlite"
     bootstrap_zip(str(z), str(db), pairs=["XBTUSD"], grain_sec=3600)
     store = HistoryStore(str(db))

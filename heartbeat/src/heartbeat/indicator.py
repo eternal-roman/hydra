@@ -15,7 +15,7 @@ from __future__ import annotations
 import copy
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Dict, List, Mapping, Optional, Sequence, Union
+from typing import Any, List, Mapping, Optional, Sequence, Union
 
 from .config import load_config
 from .dataset import PathOrRows, load_trades
@@ -28,9 +28,7 @@ from .weights_io import (
     load_weights_file,
 )
 
-_UNCALIBRATED_WARNING = (
-    "uncalibrated_weights: p_up uses default_weight (near coin-flip)"
-)
+_UNCALIBRATED_WARNING = "uncalibrated_weights: p_up uses default_weight (near coin-flip)"
 
 ConfigLike = Union[None, str, Path, Mapping[str, Any]]
 WeightsLike = Union[None, str, Path, Mapping[str, float]]
@@ -83,6 +81,7 @@ def _enabled_feature_names(cfg: dict) -> set[str]:
     """Feature names the posterior will actually load (tier0 default path)."""
     try:
         from .features.registry import enabled_features
+
         return {f.name for f in enabled_features(cfg)}
     except Exception:
         # Fallback if registry import fails — still require non-empty weights
@@ -122,15 +121,11 @@ def _apply_weights(
         path = Path(weights)
         if not path.is_file():
             # Explicit path miss: caller may treat as hard error via warning
-            cfg.setdefault("_heartbeat_weight_issues", []).append(
-                f"weights_path_missing: {path}"
-            )
+            cfg.setdefault("_heartbeat_weight_issues", []).append(f"weights_path_missing: {path}")
             return False
         loaded = load_weights_file(path)
         if not loaded or not _weights_cover_features(cfg, loaded):
-            cfg.setdefault("_heartbeat_weight_issues", []).append(
-                f"weights_path_unusable: {path}"
-            )
+            cfg.setdefault("_heartbeat_weight_issues", []).append(f"weights_path_unusable: {path}")
             return False
         apply_weights_to_config(cfg, loaded)
         return True
@@ -143,8 +138,7 @@ def _apply_weights(
     return False
 
 
-def _status_for(calibrated: bool, series: Sequence[dict],
-                warnings: List[str]) -> str:
+def _status_for(calibrated: bool, series: Sequence[dict], warnings: List[str]) -> str:
     if not series:
         if not calibrated:
             warnings.append(_UNCALIBRATED_WARNING)
@@ -155,9 +149,9 @@ def _status_for(calibrated: bool, series: Sequence[dict],
     return "ok"
 
 
-def _last_from_series(series: Sequence[dict]) -> tuple[
-    Optional[float], Optional[float], Optional[float], Optional[bool]
-]:
+def _last_from_series(
+    series: Sequence[dict],
+) -> tuple[Optional[float], Optional[float], Optional[float], Optional[bool]]:
     if not series:
         return None, None, None, None
     last = series[-1]
@@ -221,10 +215,11 @@ def run_dataset(
     except ValueError as e:
         # Unordered tape / bad timeframe → structured invalid dataset
         from .errors import InvalidDatasetError
+
         raise InvalidDatasetError(
             str(e),
             hint="check trade timestamps are non-decreasing and --tf is one of "
-                 "1m,5m,15m,30m,1h,4h,1d",
+            "1m,5m,15m,30m,1h,4h,1d",
         ) from e
     warnings: List[str] = list(weight_issues)
     status = _status_for(calibrated, series, warnings)
@@ -263,9 +258,7 @@ class HeartbeatSession:
         self.symbol = symbol
         self.tf = tf
         self._cfg = _resolve_config(config)
-        self._calibrated = _apply_weights(
-            self._cfg, symbol=symbol, tf=tf, weights=weights
-        )
+        self._calibrated = _apply_weights(self._cfg, symbol=symbol, tf=tf, weights=weights)
         self._n_trades = 0
         self._n_heartbeats = 0
         self._series: List[dict] = []

@@ -28,26 +28,25 @@ Usage:
   python tools/ai_control_counterfactual.py --days 365 --pair SOL/USD
   python tools/ai_control_counterfactual.py --days 90 --pair BTC/USD
 """
+
 from __future__ import annotations
 
 import argparse
 import json
-import math
 import os
 import sqlite3
 import sys
-from copy import deepcopy
-from dataclasses import asdict, dataclass, field
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from hydra_engine import HydraEngine, SIZING_COMPETITION  # noqa: E402
-
+from hydra_engine import SIZING_COMPETITION, HydraEngine  # noqa: E402
 
 # ── fill model (next bar only — no lookahead past t+1) ───────────────────
+
 
 def try_fill_next_bar(
     side: str,
@@ -93,6 +92,7 @@ def try_fill_next_bar(
 
 # ── policies ─────────────────────────────────────────────────────────────
 
+
 @dataclass
 class PolicyDecision:
     action: str  # BUY | SELL | HOLD
@@ -135,7 +135,10 @@ def policy_no_friction(state: Dict[str, Any], pos_size: float, **_kw) -> PolicyD
     """More control: disable friction expectancy gate."""
     action, conf, reason, strategy = _engine_action(state)
     return PolicyDecision(
-        action, conf, 1.0, f"no_friction|{strategy}|{reason}",
+        action,
+        conf,
+        1.0,
+        f"no_friction|{strategy}|{reason}",
         ["control:friction_disabled"],
     )
 
@@ -145,7 +148,10 @@ def policy_max_loose(state: Dict[str, Any], pos_size: float, **_kw) -> PolicyDec
     action, conf, reason, strategy = _engine_action(state)
     mult = 1.25 if conf >= 0.75 else 1.0
     return PolicyDecision(
-        action, conf, mult, f"max_loose|{strategy}|{reason}",
+        action,
+        conf,
+        mult,
+        f"max_loose|{strategy}|{reason}",
         ["control:min_conf=0.50", "control:friction_disabled", f"control:size_mult={mult}"],
     )
 
@@ -154,7 +160,10 @@ def policy_ai_proxy_selective(state: Dict[str, Any], pos_size: float, **_kw) -> 
     """Pass-through when engine has hold_through=True (legacy policy name)."""
     action, conf, reason, strategy = _engine_action(state)
     return PolicyDecision(
-        action, conf, 1.0, f"engine_ht|{strategy}|{reason}",
+        action,
+        conf,
+        1.0,
+        f"engine_ht|{strategy}|{reason}",
         ["control:engine_hold_through"],
     )
 
@@ -183,6 +192,7 @@ POLICIES = {
 
 
 # ── single-policy causal runner ──────────────────────────────────────────
+
 
 @dataclass
 class Pending:
@@ -215,7 +225,8 @@ def run_policy(
         os.environ.pop("HYDRA_FRICTION_GATE_DISABLED", None)
 
     sizing = dict(
-        SIZING_COMPETITION if mode == "competition"
+        SIZING_COMPETITION
+        if mode == "competition"
         else {"kelly_multiplier": 0.25, "min_confidence": 0.65, "max_position_pct": 0.30}
     )
     # Research conf floors. Loose policies drop to 0.50; product rails keep 0.65.
@@ -250,24 +261,32 @@ def run_policy(
         # 1) Resolve pending against *this* candle (placed at t-1 → fill on t)
         if pending is not None:
             ok, fpx, fee = try_fill_next_bar(
-                pending.side, pending.limit_price, pending.size,
-                c["open"], c["high"], c["low"], c["close"],
-                model=fill_model, fee_bps=fee_bps,
+                pending.side,
+                pending.limit_price,
+                pending.size,
+                c["open"],
+                c["high"],
+                c["low"],
+                c["close"],
+                model=fill_model,
+                fee_bps=fee_bps,
             )
             if ok:
                 # Apply fill true-up style: fees from balance
                 eng.balance -= fee
                 fills += 1
-                trade_log.append({
-                    "tick": t,
-                    "event": "FILL",
-                    "side": pending.side,
-                    "price": fpx,
-                    "size": pending.size,
-                    "fee": fee,
-                    "reason": pending.reason,
-                    "confidence": pending.conf,
-                })
+                trade_log.append(
+                    {
+                        "tick": t,
+                        "event": "FILL",
+                        "side": pending.side,
+                        "price": fpx,
+                        "size": pending.size,
+                        "fee": fee,
+                        "reason": pending.reason,
+                        "confidence": pending.conf,
+                    }
+                )
             else:
                 # Miss → rollback optimistic engine state if still mismatched.
                 # execute_signal already mutated; on miss restore via last snap.
@@ -275,22 +294,29 @@ def run_policy(
                     eng.restore_position(eng._cf_snap)
                     eng._cf_snap = None
                 rejects += 1
-                trade_log.append({
-                    "tick": t,
-                    "event": "REJECT",
-                    "side": pending.side,
-                    "price": pending.limit_price,
-                    "size": pending.size,
-                    "reason": pending.reason,
-                })
+                trade_log.append(
+                    {
+                        "tick": t,
+                        "event": "REJECT",
+                        "side": pending.side,
+                        "price": pending.limit_price,
+                        "size": pending.size,
+                        "reason": pending.reason,
+                    }
+                )
             pending = None
 
         # 2) Ingest candle t and generate signal (only past+current)
-        eng.ingest_candle({
-            "open": c["open"], "high": c["high"], "low": c["low"],
-            "close": c["close"], "volume": c.get("volume", 0.0),
-            "timestamp": float(c["timestamp"]),
-        })
+        eng.ingest_candle(
+            {
+                "open": c["open"],
+                "high": c["high"],
+                "low": c["low"],
+                "close": c["close"],
+                "volume": c.get("volume", 0.0),
+                "timestamp": float(c["timestamp"]),
+            }
+        )
         state = eng.tick(generate_only=True)
         pos = float(eng.position.size)
         dec = policy_fn(state, pos_size=pos)
@@ -302,21 +328,23 @@ def run_policy(
 
         # Sample decision log (all actionable + periodic HOLDs)
         if dec.action != "HOLD" or (t % max(1, sample_every) == 0):
-            decision_log.append({
-                "tick": t,
-                "ts": c["timestamp"],
-                "close": c["close"],
-                "regime": state.get("regime"),
-                "strategy": state.get("strategy"),
-                "engine_action": (state.get("signal") or {}).get("action"),
-                "engine_conf": (state.get("signal") or {}).get("confidence"),
-                "policy_action": dec.action,
-                "policy_conf": dec.confidence,
-                "policy_reason": dec.reason,
-                "rail_notes": dec.rail_notes,
-                "pos_size_before": pos,
-                "halted": bool(state.get("halted")),
-            })
+            decision_log.append(
+                {
+                    "tick": t,
+                    "ts": c["timestamp"],
+                    "close": c["close"],
+                    "regime": state.get("regime"),
+                    "strategy": state.get("strategy"),
+                    "engine_action": (state.get("signal") or {}).get("action"),
+                    "engine_conf": (state.get("signal") or {}).get("confidence"),
+                    "policy_action": dec.action,
+                    "policy_conf": dec.confidence,
+                    "policy_reason": dec.reason,
+                    "rail_notes": dec.rail_notes,
+                    "pos_size_before": pos,
+                    "halted": bool(state.get("halted")),
+                }
+            )
 
         # 3) Execute decision at t → pending fill on t+1 only
         if dec.action in ("BUY", "SELL") and t + 1 < n:
@@ -393,19 +421,26 @@ def run_policy(
 
 def load_candles(db: str, pair: str, grain: int, t0: float, t1: float) -> List[Dict[str, float]]:
     con = sqlite3.connect(db)
-    rows = list(con.execute(
-        "SELECT ts, open, high, low, close, volume FROM ohlc "
-        "WHERE pair=? AND grain_sec=? AND ts>=? AND ts<=? ORDER BY ts ASC",
-        (pair, grain, t0, t1),
-    ))
+    rows = list(
+        con.execute(
+            "SELECT ts, open, high, low, close, volume FROM ohlc "
+            "WHERE pair=? AND grain_sec=? AND ts>=? AND ts<=? ORDER BY ts ASC",
+            (pair, grain, t0, t1),
+        )
+    )
     con.close()
     out = []
     for ts, o, h, l, c, v in rows:
-        out.append({
-            "timestamp": float(ts),
-            "open": float(o), "high": float(h), "low": float(l),
-            "close": float(c), "volume": float(v or 0.0),
-        })
+        out.append(
+            {
+                "timestamp": float(ts),
+                "open": float(o),
+                "high": float(h),
+                "low": float(l),
+                "close": float(c),
+                "volume": float(v or 0.0),
+            }
+        )
     return out
 
 
@@ -414,12 +449,21 @@ def buy_and_hold(candles: List[Dict[str, float]], initial: float = 100.0) -> Dic
         return {"return_pct": 0.0, "first": 0.0, "last": 0.0}
     first, last = candles[0]["close"], candles[-1]["close"]
     ret = (last / first - 1.0) * 100.0 if first else 0.0
-    return {"return_pct": ret, "first": first, "last": last, "final_equity": initial * (1 + ret / 100.0)}
+    return {
+        "return_pct": ret,
+        "first": first,
+        "last": last,
+        "final_equity": initial * (1 + ret / 100.0),
+    }
 
 
 def extract_disagreements(results: Dict[str, Dict]) -> List[Dict[str, Any]]:
     """Ticks where baseline vs AI proxies disagreed on action (for agent review)."""
-    base = {d["tick"]: d for d in results["baseline"]["decision_log"] if d.get("policy_action") != "HOLD" or d.get("engine_action") not in (None, "HOLD")}
+    base = {
+        d["tick"]: d
+        for d in results["baseline"]["decision_log"]
+        if d.get("policy_action") != "HOLD" or d.get("engine_action") not in (None, "HOLD")
+    }
     # Index selective
     sel = {d["tick"]: d for d in results["ai_proxy_selective"]["decision_log"]}
     agg = {d["tick"]: d for d in results["ai_proxy_aggressive"]["decision_log"]}
@@ -431,17 +475,22 @@ def extract_disagreements(results: Dict[str, Dict]) -> List[Dict[str, Any]]:
         b = base.get(t) or sel.get(t) or agg.get(t)
         if not b:
             continue
-        s = sel.get(t, {})
-        a = agg.get(t, {})
-        m = loose.get(t, {})
-        ba = (b.get("policy_action") if t in base else b.get("engine_action"))
+        # Unused reads of the proxy logs. The rows below use bdec/sdec/adec/mdec.
+        _s = sel.get(t, {})
+        _a = agg.get(t, {})
+        _m = loose.get(t, {})
+        _ba = b.get("policy_action") if t in base else b.get("engine_action")
         # Prefer baseline log
         if t in results["baseline"]["decision_log"]:
             # find
             pass
         bdec = next((x for x in results["baseline"]["decision_log"] if x["tick"] == t), None)
-        sdec = next((x for x in results["ai_proxy_selective"]["decision_log"] if x["tick"] == t), None)
-        adec = next((x for x in results["ai_proxy_aggressive"]["decision_log"] if x["tick"] == t), None)
+        sdec = next(
+            (x for x in results["ai_proxy_selective"]["decision_log"] if x["tick"] == t), None
+        )
+        adec = next(
+            (x for x in results["ai_proxy_aggressive"]["decision_log"] if x["tick"] == t), None
+        )
         mdec = next((x for x in results["max_loose"]["decision_log"] if x["tick"] == t), None)
         if not bdec:
             continue
@@ -453,20 +502,22 @@ def extract_disagreements(results: Dict[str, Dict]) -> List[Dict[str, Any]]:
         }
         if len(set(x for x in actions.values() if x)) <= 1:
             continue
-        rows.append({
-            "tick": t,
-            "ts": bdec.get("ts"),
-            "close": bdec.get("close"),
-            "regime": bdec.get("regime"),
-            "engine_action": bdec.get("engine_action"),
-            "engine_conf": bdec.get("engine_conf"),
-            "actions": actions,
-            "baseline_reason": bdec.get("policy_reason"),
-            "selective_reason": sdec.get("policy_reason") if sdec else None,
-            "selective_notes": sdec.get("rail_notes") if sdec else None,
-            "baseline_exec": bdec.get("exec"),
-            "selective_exec": sdec.get("exec") if sdec else None,
-        })
+        rows.append(
+            {
+                "tick": t,
+                "ts": bdec.get("ts"),
+                "close": bdec.get("close"),
+                "regime": bdec.get("regime"),
+                "engine_action": bdec.get("engine_action"),
+                "engine_conf": bdec.get("engine_conf"),
+                "actions": actions,
+                "baseline_reason": bdec.get("policy_reason"),
+                "selective_reason": sdec.get("policy_reason") if sdec else None,
+                "selective_notes": sdec.get("rail_notes") if sdec else None,
+                "baseline_exec": bdec.get("exec"),
+                "selective_exec": sdec.get("exec") if sdec else None,
+            }
+        )
     return rows
 
 
@@ -476,9 +527,13 @@ def main() -> int:
     ap.add_argument("--pair", default="SOL/USD")
     ap.add_argument("--grain", type=int, default=3600)
     ap.add_argument("--days", type=int, default=365)
-    ap.add_argument("--fill", default="realistic", choices=["optimistic", "realistic", "pessimistic"])
+    ap.add_argument(
+        "--fill", default="realistic", choices=["optimistic", "realistic", "pessimistic"]
+    )
     ap.add_argument("--initial", type=float, default=100.0)
-    ap.add_argument("--out", default=str(ROOT / ".hydra-research" / "ai_control_counterfactual.json"))
+    ap.add_argument(
+        "--out", default=str(ROOT / ".hydra-research" / "ai_control_counterfactual.json")
+    )
     args = ap.parse_args()
 
     con = sqlite3.connect(args.db)
@@ -508,7 +563,9 @@ def main() -> int:
     for name, fn in POLICIES.items():
         print(f"  running policy={name} ...", flush=True)
         results[name] = run_policy(
-            candles, name, fn,
+            candles,
+            name,
+            fn,
             initial=args.initial,
             fill_model=args.fill,
             mode="competition",
@@ -526,18 +583,20 @@ def main() -> int:
     base_ret = results["baseline"]["return_pct"]
     comparison = []
     for name, r in results.items():
-        comparison.append({
-            "policy": name,
-            "return_pct": r["return_pct"],
-            "max_dd_pct": r["max_dd_pct"],
-            "fill_rate": r["fill_rate"],
-            "fills": r["fills"],
-            "vs_baseline_pp": r["return_pct"] - base_ret,
-            "vs_bh_pp": r["return_pct"] - bh["return_pct"],
-            "beats_baseline": r["return_pct"] > base_ret,
-            "positive_pnl": r["return_pct"] > 0,
-            "beats_bh": r["return_pct"] > bh["return_pct"],
-        })
+        comparison.append(
+            {
+                "policy": name,
+                "return_pct": r["return_pct"],
+                "max_dd_pct": r["max_dd_pct"],
+                "fill_rate": r["fill_rate"],
+                "fills": r["fills"],
+                "vs_baseline_pp": r["return_pct"] - base_ret,
+                "vs_bh_pp": r["return_pct"] - bh["return_pct"],
+                "beats_baseline": r["return_pct"] > base_ret,
+                "positive_pnl": r["return_pct"] > 0,
+                "beats_bh": r["return_pct"] > bh["return_pct"],
+            }
+        )
     comparison.sort(key=lambda x: x["return_pct"], reverse=True)
 
     disagreements = extract_disagreements(results)
@@ -551,9 +610,17 @@ def main() -> int:
     # Slim decision logs for export (cap)
     slim_results = {}
     for name, r in results.items():
-        slim = {k: v for k, v in r.items() if k not in ("decision_log", "trade_log", "equity_curve_sample")}
+        slim = {
+            k: v
+            for k, v in r.items()
+            if k not in ("decision_log", "trade_log", "equity_curve_sample")
+        }
         # actionable-only decisions for agent review
-        actionable = [d for d in r["decision_log"] if d.get("policy_action") in ("BUY", "SELL") or d.get("exec") == "BLOCKED"]
+        actionable = [
+            d
+            for d in r["decision_log"]
+            if d.get("policy_action") in ("BUY", "SELL") or d.get("exec") == "BLOCKED"
+        ]
         slim["actionable_decisions"] = actionable[:300]
         slim["actionable_count"] = len(actionable)
         slim["trade_log_tail"] = r["trade_log"]
@@ -562,9 +629,7 @@ def main() -> int:
     # Answer scaffolding (deterministic from numbers)
     loose_names = ["loose_conf", "no_friction", "max_loose", "ai_proxy_aggressive"]
     selective = "ai_proxy_selective"
-    any_loose_beats_base = any(
-        results[n]["return_pct"] > base_ret for n in loose_names
-    )
+    any_loose_beats_base = any(results[n]["return_pct"] > base_ret for n in loose_names)
     any_loose_positive = any(results[n]["return_pct"] > 0 for n in loose_names)
     selective_beats_base = results[selective]["return_pct"] > base_ret
     selective_positive = results[selective]["return_pct"] > 0

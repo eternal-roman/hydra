@@ -12,18 +12,22 @@ read-only tools available in Phase 2+. For Phase 1 the interface
 accepts a `tools` kwarg but ignores it; callers pass [] and the
 companion relies on the system prompt alone.
 """
+
 from __future__ import annotations
+
 import os
 from dataclasses import dataclass
 from typing import Optional
-
 
 # Per-million-token cost for budget estimation. Source: model_routing.json
 # so we don't diverge; we read once at import.
 try:
     import json as _json
     from pathlib import Path as _Path
-    _ROUTING = _json.loads((_Path(__file__).parent / "model_routing.json").read_text(encoding="utf-8"))
+
+    _ROUTING = _json.loads(
+        (_Path(__file__).parent / "model_routing.json").read_text(encoding="utf-8")
+    )
     _COST_TABLE = {}
     for provider, pdef in _ROUTING["providers"].items():
         for model_id, mdef in pdef["models"].items():
@@ -80,6 +84,7 @@ class ProviderClient:
             if not key:
                 raise RuntimeError("ANTHROPIC_API_KEY not set")
             import anthropic
+
             self._anthropic = anthropic.Anthropic(api_key=key)
         return self._anthropic
 
@@ -89,30 +94,43 @@ class ProviderClient:
             if not key:
                 raise RuntimeError("XAI_API_KEY not set")
             import openai
+
             self._xai = openai.OpenAI(api_key=key, base_url="https://api.x.ai/v1")
         return self._xai
 
-    def call(self, *, provider: str, model_id: str,
-             system: str, messages: list, max_tokens: int,
-             temperature: float, tools: Optional[list] = None) -> ProviderResponse:
+    def call(
+        self,
+        *,
+        provider: str,
+        model_id: str,
+        system: str,
+        messages: list,
+        max_tokens: int,
+        temperature: float,
+        tools: Optional[list] = None,
+    ) -> ProviderResponse:
         """Blocking call. Returns ProviderResponse. Exceptions -> response with .error set."""
         try:
             if provider == "anthropic":
                 return self._call_anthropic(model_id, system, messages, max_tokens, temperature)
             if provider == "xai":
                 return self._call_xai(model_id, system, messages, max_tokens, temperature)
-            return ProviderResponse(text="", provider=provider, model_id=model_id,
-                                    error=f"unknown provider: {provider}")
+            return ProviderResponse(
+                text="", provider=provider, model_id=model_id, error=f"unknown provider: {provider}"
+            )
         except Exception as e:
             return ProviderResponse(
-                text="", provider=provider, model_id=model_id,
+                text="",
+                provider=provider,
+                model_id=model_id,
                 error=f"{type(e).__name__}: {e}",
             )
 
     # ----- anthropic -----
 
-    def _call_anthropic(self, model_id: str, system: str, messages: list,
-                        max_tokens: int, temperature: float) -> ProviderResponse:
+    def _call_anthropic(
+        self, model_id: str, system: str, messages: list, max_tokens: int, temperature: float
+    ) -> ProviderResponse:
         client = self._anthropic_client()
         # Opus 5.5 returns 400 if temperature is present. The routing table
         # still carries a temperature for the xAI fallback.
@@ -141,8 +159,9 @@ class ProviderClient:
 
     # ----- xai (openai-compatible) -----
 
-    def _call_xai(self, model_id: str, system: str, messages: list,
-                  max_tokens: int, temperature: float) -> ProviderResponse:
+    def _call_xai(
+        self, model_id: str, system: str, messages: list, max_tokens: int, temperature: float
+    ) -> ProviderResponse:
         client = self._xai_client()
         chat_messages = [{"role": "system", "content": system}]
         chat_messages.extend(messages)

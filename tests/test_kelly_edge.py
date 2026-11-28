@@ -1,11 +1,17 @@
 """PR-D: excess-over-threshold Kelly + timeframe friction."""
-from __future__ import annotations
 
-import os
+from __future__ import annotations
 
 import pytest
 
-from hydra_engine import HydraEngine, PositionSizer, SIZING_COMPETITION, Signal, SignalAction, Strategy
+from hydra_engine import (
+    SIZING_COMPETITION,
+    HydraEngine,
+    PositionSizer,
+    Signal,
+    SignalAction,
+    Strategy,
+)
 
 
 def test_conf_at_min_sizes_less_than_old_formula():
@@ -32,13 +38,21 @@ def test_friction_hurdle_higher_on_1h(monkeypatch):
     # Seed with tiny expected move MR signal via direct _maybe_execute path
     for i in range(40):
         p = 100.0 + 0.01 * i
-        eng.ingest_candle({
-            "open": p, "high": p + 0.05, "low": p - 0.05,
-            "close": p, "volume": 10, "timestamp": float(i),
-        })
+        eng.ingest_candle(
+            {
+                "open": p,
+                "high": p + 0.05,
+                "low": p - 0.05,
+                "close": p,
+                "volume": 10,
+                "timestamp": float(i),
+            }
+        )
     # Force a BUY with tiny BB distance by using MOMENTUM with low atr
     sig = Signal(
-        action=SignalAction.BUY, confidence=0.90, reason="t",
+        action=SignalAction.BUY,
+        confidence=0.90,
+        reason="t",
         strategy=Strategy.MOMENTUM,
         indicators={"atr_pct": 0.3, "price": eng.prices[-1]},
     )

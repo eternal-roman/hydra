@@ -4,18 +4,18 @@ Validates staked asset detection, asset name normalization,
 USD conversion, and engine balance initialization from exchange data.
 """
 
-import sys
 import os
+import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from hydra_agent import HydraAgent
-from hydra_kraken_cli import KrakenCLI
 from hydra_engine import HydraEngine
-
+from hydra_kraken_cli import KrakenCLI
 
 # ═══════════════════════════════════════════════════════════════
 # TEST: Staked asset detection
 # ═══════════════════════════════════════════════════════════════
+
 
 class TestStakedAssets:
     def test_bonded_suffix_detected(self):
@@ -48,6 +48,7 @@ class TestStakedAssets:
 # ═══════════════════════════════════════════════════════════════
 # TEST: Asset name normalization
 # ═══════════════════════════════════════════════════════════════
+
 
 class TestNormalizeAsset:
     def test_xxbt_normalizes_to_btc(self):
@@ -93,6 +94,7 @@ class TestNormalizeAsset:
 # TEST: USD balance computation
 # ═══════════════════════════════════════════════════════════════
 
+
 class TestComputeBalanceUsd:
     """Tests _compute_balance_usd using a minimal HydraAgent with mocked engines."""
 
@@ -128,11 +130,13 @@ class TestComputeBalanceUsd:
 
     def test_staked_excluded_from_tradable(self):
         agent = self._make_agent()
-        result = agent._compute_balance_usd({
-            "BTC": 1.0,
-            "BTC.B": 0.5,
-            "USDC": 100.0,
-        })
+        result = agent._compute_balance_usd(
+            {
+                "BTC": 1.0,
+                "BTC.B": 0.5,
+                "USDC": 100.0,
+            }
+        )
         # Total includes staked: 84000 + 42000 + 100 = 126100
         assert result["total_usd"] == 126100.0
         # Tradable excludes staked: 84000 + 100 = 84100
@@ -142,10 +146,12 @@ class TestComputeBalanceUsd:
 
     def test_multiple_staked_assets(self):
         agent = self._make_agent()
-        result = agent._compute_balance_usd({
-            "BTC.B": 0.5,
-            "SOL.S": 5.0,
-        })
+        result = agent._compute_balance_usd(
+            {
+                "BTC.B": 0.5,
+                "SOL.S": 5.0,
+            }
+        )
         expected_staked = 0.5 * 84000.0 + 5.0 * 130.0  # 42650
         assert result["staked_usd"] == expected_staked
         assert result["tradable_usd"] == 0
@@ -168,11 +174,13 @@ class TestComputeBalanceUsd:
 
     def test_assets_sorted_tradable_first(self):
         agent = self._make_agent()
-        result = agent._compute_balance_usd({
-            "BTC.B": 0.5,
-            "USDC": 100.0,
-            "SOL": 10.0,
-        })
+        result = agent._compute_balance_usd(
+            {
+                "BTC.B": 0.5,
+                "USDC": 100.0,
+                "SOL": 10.0,
+            }
+        )
         assets = result["assets"]
         # Tradable assets first (SOL, USDC alphabetical), then staked (BTC.B)
         assert assets[0]["asset"] == "SOL"
@@ -219,6 +227,7 @@ class TestComputeBalanceUsd:
 # ═══════════════════════════════════════════════════════════════
 # TEST: Asset price derivation
 # ═══════════════════════════════════════════════════════════════
+
 
 class TestGetAssetPrices:
     def test_usdc_always_one(self):
@@ -273,6 +282,7 @@ class TestGetAssetPrices:
 # TEST: Engine balance initialization from exchange
 # ═══════════════════════════════════════════════════════════════
 
+
 class TestEngineBalanceInit:
     def test_engine_position_sizing_uses_real_balance(self):
         """With real balance ($500), position sizer should produce tradeable sizes."""
@@ -294,13 +304,15 @@ class TestEngineBalanceInit:
     class _NullBalanceStream:
         """Stub BalanceStream for tests — declares unhealthy so
         _get_real_quote_balance falls through to _cached_balance."""
+
         healthy = False
+
         def latest_balances(self):  # pragma: no cover — never called
             return {}
 
-    def _bare_agent_for_balance_tests(self, cached_balance: dict,
-                                       pair_prices: dict,
-                                       paper: bool = False) -> HydraAgent:
+    def _bare_agent_for_balance_tests(
+        self, cached_balance: dict, pair_prices: dict, paper: bool = False
+    ) -> HydraAgent:
         """Construct a bare HydraAgent skeleton wired for _set_engine_balances.
 
         v2.11.0 routes non-USD-quoted pairs through the real-holding path in
@@ -353,8 +365,9 @@ class TestEngineBalanceInit:
 
         # SOL/BTC: real BTC holding, not a USD-derived phantom
         sol_btc = agent.engines["SOL/BTC"]
-        assert abs(sol_btc.balance - real_btc) < 1e-12, \
+        assert abs(sol_btc.balance - real_btc) < 1e-12, (
             f"SOL/BTC should hold real BTC amount {real_btc}, got {sol_btc.balance}"
+        )
         assert sol_btc.tradable is True
 
     def test_btc_quoted_is_informational_when_no_btc_held(self):
@@ -389,14 +402,18 @@ class TestEngineBalanceInit:
         # Seed warmup so execute_signal isn't filtered by the prices guard
         for i in range(60):
             price = 0.002167 + i * 1e-7
-            sol_btc.ingest_candle({
-                "open": price, "high": price, "low": price,
-                "close": price, "volume": 100.0,
-                "timestamp": float(1700000000 + i * 300),
-            })
+            sol_btc.ingest_candle(
+                {
+                    "open": price,
+                    "high": price,
+                    "low": price,
+                    "close": price,
+                    "volume": 100.0,
+                    "timestamp": float(1700000000 + i * 300),
+                }
+            )
         trade = sol_btc.execute_signal("BUY", 0.85, "strong mean-reversion signal")
-        assert trade is None, \
-            "info-only engine must not produce a Trade for any signal strength"
+        assert trade is None, "info-only engine must not produce a Trade for any signal strength"
 
     def test_refresh_tradable_activates_when_btc_arrives(self):
         # Legacy opt-in path; no pytest fixture — this file also runs
@@ -480,10 +497,12 @@ class TestEngineBalanceInit:
         current_price = 0.002167
         equity = engine.balance + engine.position.size * current_price
         # When info-only: balance=0, initial_balance=position_value, pnl_pct=0.
-        pnl_pct = ((equity - engine.initial_balance) / engine.initial_balance * 100) \
-            if engine.initial_balance > 0 else 0.0
-        assert abs(pnl_pct) < 5.0, \
-            f"P&L should be near 0% after balance reset, got {pnl_pct:+.2f}%"
+        pnl_pct = (
+            ((equity - engine.initial_balance) / engine.initial_balance * 100)
+            if engine.initial_balance > 0
+            else 0.0
+        )
+        assert abs(pnl_pct) < 5.0, f"P&L should be near 0% after balance reset, got {pnl_pct:+.2f}%"
 
     def test_paper_mode_preserves_legacy_usd_conversion(self):
         # Legacy opt-in path; no pytest fixture — this file also runs
@@ -520,11 +539,16 @@ class TestEngineBalanceInit:
         engine = HydraEngine(initial_balance=33.33, asset="SOL/USDC")
         # Simulate warmup: ingest candles without ticking
         for i in range(50):
-            engine.ingest_candle({
-                "open": 130 + i * 0.1, "high": 131 + i * 0.1,
-                "low": 129 + i * 0.1, "close": 130.5 + i * 0.1,
-                "volume": 1000, "time": 1000 + i * 300,
-            })
+            engine.ingest_candle(
+                {
+                    "open": 130 + i * 0.1,
+                    "high": 131 + i * 0.1,
+                    "low": 129 + i * 0.1,
+                    "close": 130.5 + i * 0.1,
+                    "volume": 1000,
+                    "time": 1000 + i * 300,
+                }
+            )
         # Equity history should be empty (ingest_candle doesn't call tick)
         assert len(engine.equity_history) == 0
         # Now reset balance like startup does
@@ -539,6 +563,7 @@ class TestEngineBalanceInit:
 # ═══════════════════════════════════════════════════════════════
 # RUNNER
 # ═══════════════════════════════════════════════════════════════
+
 
 def run_tests():
     """Simple test runner — no pytest dependency needed."""
@@ -572,9 +597,9 @@ def run_tests():
                 errors.append((test_name, str(e)))
                 print(f"  FAIL  {test_name} (error): {e}")
 
-    print(f"\n  {'='*60}")
-    print(f"  Balance Tests: {passed}/{passed+failed} passed, {failed} failed")
-    print(f"  {'='*60}")
+    print(f"\n  {'=' * 60}")
+    print(f"  Balance Tests: {passed}/{passed + failed} passed, {failed} failed")
+    print(f"  {'=' * 60}")
 
     if errors:
         print("\n  Failures:")

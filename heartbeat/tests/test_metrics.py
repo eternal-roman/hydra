@@ -1,11 +1,10 @@
-from heartbeat.eval.metrics import (brier, calibration_curve, roc_auc,
-                                    separation)
+from heartbeat.eval.metrics import brier, calibration_curve, roc_auc, separation
 
 
 def test_auc_hand():
-    assert roc_auc([0.9, 0.8], [0.1, 0.2]) == 1.0          # perfect
-    assert roc_auc([0.1, 0.2], [0.8, 0.9]) == 0.0          # inverted
-    assert roc_auc([0.5], [0.5]) == 0.5                    # tie
+    assert roc_auc([0.9, 0.8], [0.1, 0.2]) == 1.0  # perfect
+    assert roc_auc([0.1, 0.2], [0.8, 0.9]) == 0.0  # inverted
+    assert roc_auc([0.5], [0.5]) == 0.5  # tie
     # mixed: pos {0.7, 0.4}, neg {0.5, 0.3}:
     # pairs: (0.7>0.5)+(0.7>0.3)+(0.4<0.5=0)+(0.4>0.3) = 3/4
     assert roc_auc([0.7, 0.4], [0.5, 0.3]) == 0.75
