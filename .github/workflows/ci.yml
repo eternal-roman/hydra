@@ -134,7 +134,7 @@ jobs:
       - name: Run brain prompt, tax, model, and heartbeat advisory tests
         run: python -m pytest tests/test_brain_rm_features_prompt.py tests/test_brain_tax_friction.py tests/test_brain_tool_use.py tests/test_brain_model_effort.py tests/test_brain_heartbeat_advisory.py -q --tb=line
       - name: Run research-surface tests (S3 and heartbeat, no order path)
-        run: python -m pytest tests/test_s3_shadow.py tests/test_s3_signal.py tests/test_heartbeat_surface.py -q --tb=line
+        run: python -m pytest tests/test_s3_shadow.py tests/test_s3_signal.py tests/test_heartbeat_surface.py tests/test_mcp.py -q --tb=line
       - name: Verify runtime modules import cleanly
         run: |
           python -c "import hydra_engine"

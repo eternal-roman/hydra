@@ -53,6 +53,7 @@ py-modules = [
     "hydra_journal_migrator",
     "hydra_kraken_cli",
     "hydra_kraken_trades",
+    "hydra_mcp",
     "hydra_pair_registry",
     "hydra_platform",
     "hydra_quant_rules",

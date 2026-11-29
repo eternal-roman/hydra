@@ -39,6 +39,10 @@ Fixes from the 2026-11-28 end-to-end audit, v2.35.1 scope (money and access). Ea
 - **One-command install: `install.sh` and `install.ps1`, plus `hydra setup`.** The installer picks Python 3.12 or 3.11 (or uses uv), creates `.venv`, installs Hydra editable with its dev tools and the heartbeat package, then runs `hydra setup`. Setup installs the dashboard's npm packages when Node is present, creates `HYDRA_HOME` when set, says how to get kraken-cli (it never downloads a binary), and ends with `hydra doctor`. On Windows it says how to install WSL when it is missing. `install.sh` was run end to end on Linux. `install.ps1` has not yet run on Windows. The README quick start now leads with it.
 - **L13: session exports go to the mode's state directory**, and a session with no orders writes no order dump. Paper no longer drops `hydra_orders_*.json` and `competition_results_*.json` into the repo root; live keeps writing them where it always has.
 
+### Added (v2.37 track: AI and agent connections, first increment)
+
+- **`hydra_mcp.py`: connect your own agent app over MCP** (audit section 7, mode B). Claude Code or Claude Desktop launches it over stdio, and it reads the running agent through its dashboard socket using the per-process token file. Your agent reasons on your own plan, and Hydra stores no provider key for this path. Six read-only tools: `hydra_status` (mode, balance, portfolio drawdown and breaker, per-pair regime, strategy, signal, position), `hydra_pair` (one pair's full state and its last 24 candles), `hydra_journal`, `hydra_research_status` (gate verdict, heartbeat, S3; display only), `hydra_trade_plan` and `hydra_dataset_coverage`. There is no order, engine-control or settings path, and `tests/test_mcp.py` greps for one, as the S3 and heartbeat surfaces are guarded. `python hydra_mcp.py --print-config` prints the `claude mcp add` line and the Desktop JSON. Verified end to end over stdio against a running demo agent. Paper proposals through MCP, Lab runs and the Settings connect panel are next.
+
 ### Fixed (v2.35.2 scope: first run and Lab)
 
 Regression tests in `tests/test_first_run.py` and the dashboard's `liveDisplay.test.js`.
