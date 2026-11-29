@@ -2,13 +2,20 @@
 title HYDRA Trading Agent
 cd /d "%~dp0"
 
+REM The install lives in .venv. python on PATH is not this checkout.
+set "HYDRA_PY=%~dp0.venv\Scripts\python.exe"
+if not exist "%HYDRA_PY%" set "HYDRA_PY=python"
 REM Point HYDRA_ENV_PATH, HYDRA_AUTH_DB_PATH and HYDRA_AUTH_STATE_PATH at
 REM the active files. An existing repo copy wins. Paths only, never values.
-for /f "usebackq delims=" %%L in (`python -m hydra_platform --export-cmd`) do set "%%L"
+set "HYDRA_EXPORT=%TEMP%\hydra_platform_export_%RANDOM%.cmd"
+"%HYDRA_PY%" -m hydra_platform --export-cmd > "%HYDRA_EXPORT%"
+for /f "usebackq delims=" %%L in ("%HYDRA_EXPORT%") do set "%%L"
+del /q "%HYDRA_EXPORT%" >nul 2>&1
 
 echo ========================================
 echo  HYDRA - Auto-Restart Launcher
 echo ========================================
+echo  Python: %HYDRA_PY%
 echo.
 
 REM Pairs: 'auto' seeds the three v2.29 cores BTC/USD, ETH/USD, ZEC/USD and
@@ -38,7 +45,7 @@ if defined HYDRA_PORT_PID (
   goto loop
 )
 echo [%date% %time%] Starting HYDRA agent...
-python -u hydra_agent.py --pairs auto --mode competition --resume
+"%HYDRA_PY%" -u hydra_agent.py --pairs auto --mode competition --resume
 echo.
 echo [%date% %time%] HYDRA exited (code %errorlevel%). Restarting in 10 seconds...
 echo Press Ctrl+C to stop.

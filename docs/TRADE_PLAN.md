@@ -86,7 +86,7 @@ The variable is `HYDRA_TREND_SLEEVE`:
 | Value | Effect |
 |---|---|
 | unset / `auto` (default) | A pair runs the sleeve only if `research/data/trend_sleeve_gate.json` (or `HYDRA_TREND_SLEEVE_GATE`) shows the conditions below. Otherwise it stays on the 1h rails engine, which in practice holds cash. |
-| `1` | The operator's call, every pair (e.g. after a PASS that was not significant). |
+| `1` | The operator's call, every pair except SOL (e.g. after a PASS that was not significant). |
 | `0` | Off everywhere. |
 | anything else | Off everywhere, and the reason names the value: a typo never switches the sleeve on. |
 
@@ -103,6 +103,9 @@ The conditions for `auto`:
   every stable-quoted entry for that asset;
 - a stable-quoted pair. BTC/USDC uses BTC/USD's result; ETH/BTC never
   runs the sleeve, because the gate tested ETH in dollars, not in BTC.
+- not SOL. A SOL pair stays on the 1h engine under every value of the
+  flag, including `1` and a report that names it. The gate skips SOL and
+  does not write a report when SOL is the only pair requested.
 
 Boot prints one `[STRATEGY]` line per pair saying which strategy runs and
 why. The dashboard receives the same decision as `strategy_gate`.

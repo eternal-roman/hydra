@@ -409,6 +409,32 @@ def _env_flag_on(name: str) -> bool:
     return raw is not None and raw.strip().lower() in ("1", "true", "yes", "on")
 
 
+# The SOL daily-trend study is withdrawn. It is not a sleeve asset: the
+# flag, a gate report, and an explicit constructor argument all leave it
+# on the 1h engine. One predicate so the agent, the gate, and the paper
+# allocator cannot disagree.
+RETIRED_TREND_SLEEVE_BASES = frozenset({"SOL"})
+RETIRED_TREND_SLEEVE_REASON = "SOL trend sleeve is withdrawn; this pair stays on the 1h engine"
+
+
+def trend_sleeve_retired(asset: str) -> bool:
+    """True when this pair's base is not allowed to run the trend sleeve.
+
+    Uses the pair registry so slashless Kraken names (``SOLUSD``) retire
+    with the slashed form. An unknown symbol falls back to the text before
+    the first slash.
+    """
+    name = str(asset or "").strip()
+    if not name:
+        return False
+    pair = default_registry().get(name)
+    if pair is not None:
+        base = str(pair.base).strip().upper()
+    else:
+        base = name.upper().split("/", 1)[0].strip()
+    return base in RETIRED_TREND_SLEEVE_BASES
+
+
 def trend_target_vol_setting(environ=None) -> float:
     """HYDRA_TREND_TARGET_VOL (annualized %, default 30) as the engine reads it.
 
@@ -1625,17 +1651,22 @@ class HydraEngine:
 
         # Daily trend-ensemble overlay (v2.28): the only signal family in
         # this repo with a validated multi-year risk-adjusted edge (BTC 11y
-        # Sharpe 1.36-1.50 @ ~30% maxDD vs B&H 1.13 @ 84%; SOL don55 VT
-        # 1.15 @ 27.7% vs 0.67 @ 96% — .hydra-flywheel/trend_results.json).
+        # Sharpe 1.36-1.50 @ ~30% maxDD vs B&H 1.13 @ 84% —
+        # research/data/trend_results.json). SOL is not part of that result.
         # Score = 0.4·(close>sma200) + 0.4·(ema20>ema100) + 0.2·donchian
         # state (long after 55d-close breakout until 20d-close breakdown),
         # all on DAILY closes. daily_trend_long gates hold-through entries
         # and flattens on flip; realized daily vol drives entry-size
         # targeting. Fails OPEN end to end: with < TREND_SMA_DAYS+10 daily
         # closes the score is None and behavior is identical to pre-overlay.
-        # Kill: HYDRA_TREND_OVERLAY=0 (or trend_overlay=False).
-        self.trend_overlay = _env_default_on("HYDRA_TREND_OVERLAY")
-        # Daily trend sleeve. Off here unless HYDRA_TREND_SLEEVE=1; the live
+        # Kill: HYDRA_TREND_OVERLAY=0 (or trend_overlay=False). A retired
+        # base keeps it off as well, so the daily score cannot block, flatten,
+        # or resize that pair.
+        self.trend_overlay = _env_default_on("HYDRA_TREND_OVERLAY") and not trend_sleeve_retired(
+            asset
+        )
+        # Daily trend sleeve. Off here unless HYDRA_TREND_SLEEVE=1. A retired
+        # base stays off even then (trend_sleeve_retired). The live
         # agent passes trend_sleeve= from its per-pair evidence gate
         # (hydra_strategy_gate, HYDRA_TREND_SLEEVE=auto). The engine
         # cited the daily ensemble as its only validated edge but traded it
@@ -1647,9 +1678,12 @@ class HydraEngine:
         # (daily entry with 1h exits was tested and rejected:
         # trend_entry_gate.json). Evidence gate:
         # tools/trend_sleeve_gate.py, research/data/trend_sleeve_REGISTRATION.md.
-        self.trend_sleeve = (
+        requested = (
             _env_flag_on("HYDRA_TREND_SLEEVE") if trend_sleeve is None else bool(trend_sleeve)
         )
+        # Retired bases stay on the 1h path even when the caller or the
+        # environment asks for the sleeve.
+        self.trend_sleeve = requested and not trend_sleeve_retired(asset)
         self._daily_closes: List[Tuple[int, float]] = []  # (utc_day, close)
         self._don_state = 0  # 1 = long regime per Donchian channel state
         # UTC day of the sleeve's last sizing (entry, trim, top-up or a

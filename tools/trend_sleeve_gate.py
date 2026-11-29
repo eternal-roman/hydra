@@ -43,7 +43,12 @@ ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from hydra_engine import SIZING_COMPETITION, HydraEngine, trend_target_vol_setting  # noqa: E402
+from hydra_engine import (  # noqa: E402
+    SIZING_COMPETITION,
+    HydraEngine,
+    trend_sleeve_retired,
+    trend_target_vol_setting,
+)
 
 REGISTRATION = "research/data/trend_sleeve_REGISTRATION.md"
 DEFAULT_OUT = ROOT / "research" / "data" / "trend_sleeve_gate.json"
@@ -695,6 +700,13 @@ def main(argv: Optional[List[str]] = None) -> dict:
     for pair in csv_paths:
         if pair not in pairs:
             pairs.append(pair)
+    skipped = [pair for pair in pairs if trend_sleeve_retired(pair)]
+    for pair in skipped:
+        print(f"[gate] {pair}: skipped, SOL trend sleeve is withdrawn", flush=True)
+    pairs = [pair for pair in pairs if pair not in skipped]
+    if not pairs:
+        print("[gate] no pairs left; report not written", flush=True)
+        return {"verdict": "INSUFFICIENT_DATA", "assets": {}, "significant": False}
 
     assets: Dict[str, dict] = {}
     engine_ran = False

@@ -356,3 +356,11 @@ def test_resize_waits_for_the_period_and_the_band():
 def test_gate_resize_mirrors_the_engine_constants():
     assert gate.RESIZE_DAYS == HydraEngine.SLEEVE_RESIZE_DAYS == 30
     assert gate.RESIZE_TOL == HydraEngine.SLEEVE_RESIZE_TOL == 0.10
+
+
+def test_sol_only_gate_run_writes_no_report(tmp_path):
+    out = tmp_path / "trend_sleeve_gate.json"
+    report = gate.main(["--pairs", "SOL/USD,SOL/USDC", "--out", str(out)])
+    assert report["assets"] == {}
+    assert report["verdict"] == "INSUFFICIENT_DATA"
+    assert not out.exists()

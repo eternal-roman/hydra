@@ -41,7 +41,7 @@ def _falling(n, start=300.0, step=0.3):
 
 
 def _engine(**kw) -> HydraEngine:
-    return HydraEngine(initial_balance=10000.0, asset="SOL/USD", **kw)
+    return HydraEngine(initial_balance=10000.0, asset="BTC/USD", **kw)
 
 
 # ─── warmup / fail-open ────────────────────────────────────────
@@ -67,6 +67,26 @@ def test_env_kill_switch(monkeypatch):
     eng = _engine()
     eng.seed_daily_closes(_daily(_rising(300)))
     assert eng.daily_trend_long() is None  # disabled reports unavailable
+
+
+def test_sol_overlay_does_not_decide(monkeypatch):
+    """A warmed SOL book stays fail-open: the daily score cannot flatten or block."""
+    monkeypatch.setenv("HYDRA_TREND_OVERLAY", "1")
+    for asset in ("SOL/USD", "SOLUSD", "SOL/USDC"):
+        eng = HydraEngine(initial_balance=10000.0, asset=asset, hold_through=True)
+        eng.seed_daily_closes(_daily(_falling(300)))
+        assert eng.trend_overlay is False
+        assert eng.daily_trend_score() is not None
+        assert eng.daily_trend_long() is None
+        eng.position.size = 1.0
+        held = Signal(SignalAction.HOLD, 0.0, "ride", Strategy.MOMENTUM)
+        out = eng._apply_hold_through(Regime.TREND_UP, held)
+        assert out.action == SignalAction.HOLD
+        assert "daily_trend" not in out.reason
+        buy = Signal(SignalAction.BUY, 0.9, "MOM", Strategy.MOMENTUM)
+        blocked = eng._apply_hold_through(Regime.TREND_UP, buy)
+        assert blocked.action == SignalAction.BUY
+        assert "daily_trend_flat" not in blocked.reason
 
 
 # ─── ensemble math ─────────────────────────────────────────────
@@ -182,7 +202,7 @@ def test_conviction_sizing_floors_kelly(monkeypatch):
     monkeypatch.setenv("HYDRA_FRICTION_GATE_DISABLED", "1")
     eng = HydraEngine(
         initial_balance=10000.0,
-        asset="SOL/USD",
+        asset="BTC/USD",
         sizing=dict(SIZING_COMPETITION),
         hold_through=False,
     )
@@ -240,7 +260,7 @@ def test_conviction_kill_switch(monkeypatch):
     monkeypatch.setenv("HYDRA_FRICTION_GATE_DISABLED", "1")
     eng = HydraEngine(
         initial_balance=10000.0,
-        asset="SOL/USD",
+        asset="BTC/USD",
         sizing=dict(SIZING_COMPETITION),
         hold_through=False,
     )

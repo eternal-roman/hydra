@@ -78,6 +78,14 @@ def test_default_off_and_explicit_on_values(monkeypatch):
     assert HydraEngine(asset="BTC/USD", trend_sleeve=False).trend_sleeve is False
 
 
+def test_sol_never_runs_the_trend_sleeve(monkeypatch):
+    monkeypatch.setenv("HYDRA_TREND_SLEEVE", "1")
+    for asset in ("SOL/USD", "SOL/USDC", "SOL/USDT", "sol/btc", "SOLUSD", "SOLUSDC"):
+        assert HydraEngine(asset=asset).trend_sleeve is False, asset
+        assert HydraEngine(asset=asset, trend_sleeve=True).trend_sleeve is False, asset
+    assert HydraEngine(asset="BTC/USD", trend_sleeve=True).trend_sleeve is True
+
+
 def test_warming_sleeve_holds_and_never_trades():
     daily = _uptrend(150)
     eng = _engine(daily)

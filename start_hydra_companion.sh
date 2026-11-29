@@ -7,7 +7,9 @@ ROOT="$(cd "$(dirname "$0")" && pwd)"
 cd "$ROOT"
 
 py() {
-  if command -v python >/dev/null 2>&1; then
+  if [ -x "$ROOT/.venv/bin/python" ]; then
+    "$ROOT/.venv/bin/python" "$@"
+  elif command -v python >/dev/null 2>&1; then
     python "$@"
   elif command -v python3 >/dev/null 2>&1; then
     python3 "$@"

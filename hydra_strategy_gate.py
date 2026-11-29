@@ -1,12 +1,16 @@
 """Evidence-gated strategy selection: which pairs trade the daily trend sleeve.
 
 HYDRA_TREND_SLEEVE
-  1 / true / yes / on    every pair runs the sleeve (operator override)
+  1 / true / yes / on    every pair except SOL runs the sleeve (operator override)
   0 / false / no / off   no pair runs it
   unset, empty or auto   a pair runs it only when the pre-registered gate
                          passed on the operator's own data for that asset
   anything else          no pair runs it, and the reason says why (a typo
                          must never switch the sleeve on)
+
+SOL never runs it. The base is withdrawn: the override, a PASS report,
+and an engine constructed with the sleeve on all leave a SOL pair on the
+1h engine.
 
 The gate is ``tools/trend_sleeve_gate.py --engine`` (registration:
 ``research/data/trend_sleeve_REGISTRATION.md``). Its report must:
@@ -26,7 +30,8 @@ The gate is ``tools/trend_sleeve_gate.py --engine`` (registration:
 
 Only stable-quoted pairs can run it: BTC/USDC uses BTC/USD's result
 because the gate measures the BTC price in dollars, but ETH/BTC or BTC/EUR
-is a different series the gate never tested.
+is a different series the gate never tested. A SOL pair is not a candidate
+under any quote.
 
 No file, a malformed file, or any failed condition leaves the pair on the
 current engine. Nothing here places orders or touches state.
@@ -177,6 +182,25 @@ def _asset_problem(name: str, label: str, asset, now: float, max_age: float) -> 
     return None
 
 
+def _without_retired_trend_sleeve(
+    pairs: Iterable[str], decisions: Mapping[str, SleeveDecision]
+) -> Dict[str, SleeveDecision]:
+    """SOL is withdrawn even when the mode or the report would enable it."""
+    from hydra_engine import RETIRED_TREND_SLEEVE_REASON, trend_sleeve_retired
+
+    generated = next(
+        (d.gate_generated_at for d in decisions.values() if d.gate_generated_at),
+        None,
+    )
+    out: Dict[str, SleeveDecision] = {}
+    for pair in pairs:
+        if trend_sleeve_retired(pair):
+            out[pair] = SleeveDecision(False, RETIRED_TREND_SLEEVE_REASON, generated)
+        else:
+            out[pair] = decisions[pair]
+    return out
+
+
 def resolve_trend_sleeve(
     pairs: Iterable[str],
     env: Optional[Mapping[str, str]] = None,
@@ -189,31 +213,43 @@ def resolve_trend_sleeve(
 
     env = os.environ if env is None else env
     pairs = list(pairs)
+    requested = list(pairs)
     raw_mode = env.get("HYDRA_TREND_SLEEVE")
     mode = sleeve_mode(raw_mode)
     if mode == "on":
-        return {p: SleeveDecision(True, "HYDRA_TREND_SLEEVE=1 (operator override)") for p in pairs}
+        return _without_retired_trend_sleeve(
+            requested,
+            {p: SleeveDecision(True, "HYDRA_TREND_SLEEVE=1 (operator override)") for p in pairs},
+        )
     if mode == "off":
-        return {p: SleeveDecision(False, "HYDRA_TREND_SLEEVE=0") for p in pairs}
+        return _without_retired_trend_sleeve(
+            requested, {p: SleeveDecision(False, "HYDRA_TREND_SLEEVE=0") for p in pairs}
+        )
     if mode == "invalid":
-        return {
-            p: SleeveDecision(
-                False,
-                f"HYDRA_TREND_SLEEVE={raw_mode!r} is not auto, 1 or 0, so the sleeve stays off",
-            )
-            for p in pairs
-        }
+        return _without_retired_trend_sleeve(
+            requested,
+            {
+                p: SleeveDecision(
+                    False,
+                    f"HYDRA_TREND_SLEEVE={raw_mode!r} is not auto, 1 or 0, so the sleeve stays off",
+                )
+                for p in pairs
+            },
+        )
 
     path = gate_path or env.get("HYDRA_TREND_SLEEVE_GATE") or DEFAULT_GATE_PATH
     if report is None:
         report = load_gate_report(path)
     if report is None:
-        return {
-            p: SleeveDecision(
-                False, f"no gate result at {path}: run run_strategy_gate.bat, then restart"
-            )
-            for p in pairs
-        }
+        return _without_retired_trend_sleeve(
+            requested,
+            {
+                p: SleeveDecision(
+                    False, f"no gate result at {path}: run run_strategy_gate.bat, then restart"
+                )
+                for p in pairs
+            },
+        )
 
     generated = report.get("generated_at")
     generated = generated if isinstance(generated, str) else None
@@ -223,38 +259,53 @@ def resolve_trend_sleeve(
 
     verdict = report.get("verdict")
     if verdict == "INSUFFICIENT_DATA":
-        return {
-            p: off(
-                "gate verdict INSUFFICIENT_DATA: it needs 5+ years of daily "
-                "history per asset (build it once with python -m "
-                "tools.bootstrap_history --zip <Kraken trade archive>)"
-            )
-            for p in pairs
-        }
+        return _without_retired_trend_sleeve(
+            requested,
+            {
+                p: off(
+                    "gate verdict INSUFFICIENT_DATA: it needs 5+ years of daily "
+                    "history per asset (build it once with python -m "
+                    "tools.bootstrap_history --zip <Kraken trade archive>)"
+                )
+                for p in pairs
+            },
+        )
     if verdict != "PASS":
-        return {p: off(f"gate verdict {verdict} (needs PASS with the engine arms)") for p in pairs}
+        return _without_retired_trend_sleeve(
+            requested,
+            {p: off(f"gate verdict {verdict} (needs PASS with the engine arms)") for p in pairs},
+        )
     if report.get("significant") is not True:
         # The registration: a PASS without significance is the operator's
         # call (at reduced capital), not a decision the evidence makes.
-        return {
-            p: off(
-                "gate PASS but not significant: operator's call (HYDRA_TREND_SLEEVE=1 to run it)"
-            )
-            for p in pairs
-        }
+        return _without_retired_trend_sleeve(
+            requested,
+            {
+                p: off(
+                    "gate PASS but not significant: operator's call (HYDRA_TREND_SLEEVE=1 to run it)"
+                )
+                for p in pairs
+            },
+        )
 
     now = time.time() if now is None else now
     max_age = _max_age_days(env)
     age = _age_days(generated, now)
     if age is None or age < -1.0 or age > max_age:
         shown = "unknown" if age is None else f"{age:.0f} days"
-        return {
-            p: off(f"gate result too old or undated ({shown}; limit {max_age:.0f})") for p in pairs
-        }
+        return _without_retired_trend_sleeve(
+            requested,
+            {
+                p: off(f"gate result too old or undated ({shown}; limit {max_age:.0f})")
+                for p in pairs
+            },
+        )
 
     params = report.get("params")
     if not isinstance(params, dict):
-        return {p: off("gate result has no params") for p in pairs}
+        return _without_retired_trend_sleeve(
+            requested, {p: off("gate result has no params") for p in pairs}
+        )
     # The rules the sleeve trades with now. A conservative-mode engine caps
     # below the competition cap the gate tests, which is less exposure.
     expected = {
@@ -267,17 +318,22 @@ def resolve_trend_sleeve(
     for key, value in expected.items():
         got = _number(params.get(key))
         if got is None or abs(got - float(value)) > 1e-9:
-            return {
-                p: off(
-                    f"gate built for other rules ({key}={params.get(key)!r}, "
-                    f"engine {value!r}): re-run run_strategy_gate.bat"
-                )
-                for p in pairs
-            }
+            return _without_retired_trend_sleeve(
+                requested,
+                {
+                    p: off(
+                        f"gate built for other rules ({key}={params.get(key)!r}, "
+                        f"engine {value!r}): re-run run_strategy_gate.bat"
+                    )
+                    for p in pairs
+                },
+            )
 
     assets = report.get("assets")
     if not isinstance(assets, dict):
-        return {p: off("gate result has no per-asset results") for p in pairs}
+        return _without_retired_trend_sleeve(
+            requested, {p: off("gate result has no per-asset results") for p in pairs}
+        )
     by_base: Dict[str, List[Tuple[str, object]]] = {}
     for name, asset in assets.items():
         if _stable_quoted(name):
@@ -306,7 +362,7 @@ def resolve_trend_sleeve(
             if problem
             else SleeveDecision(True, f"{base} gate PASS ({generated})", generated)
         )
-    return out
+    return _without_retired_trend_sleeve(requested, out)
 
 
 def active_dotenv_path() -> str:

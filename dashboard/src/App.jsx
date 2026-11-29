@@ -202,7 +202,7 @@ function TradePlan({ pair, ps, buyHalt }) {
   const box = { border: `1px solid ${COLORS.panelBorder}`, borderRadius: 8, padding: "8px 10px", marginBottom: 10, background: COLORS.raised };
   if (!sleeve.enabled) {
     return (
-      <div style={{ ...box, ...row }} title={"Which strategy trades this pair, and why. The daily trend sleeve trades a pair only after its pre-registered test passes on your own price history. A verdict such as FIDELITY_FAIL, INSUFFICIENT_DATA or no gate result means it has not, so the pair stays on the 1h capital-preservation engine. Run run_strategy_gate.bat to test. Details: docs/TRADE_PLAN.md."}>
+      <div style={{ ...box, ...row }} title={"Which strategy trades this pair, and why. The daily trend sleeve trades a pair only after its pre-registered test passes on your own price history. SOL stays on the 1h engine. A verdict such as FIDELITY_FAIL, INSUFFICIENT_DATA or no gate result means it has not, so the pair stays on the 1h capital-preservation engine. Run run_strategy_gate.bat to test. Details: docs/TRADE_PLAN.md."}>
         <span style={dim}>STRATEGY</span>
         <span style={{ ...right, color: COLORS.textMuted }}>
           1h rails engine: capital preservation, rarely trades by design{gate?.reason ? ` — ${gate.reason}` : ""}

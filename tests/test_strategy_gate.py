@@ -92,7 +92,23 @@ def test_a_significant_pass_enables_only_the_assets_that_passed():
     assert out["BTC/USD"].enabled
     assert out["ETH/USDC"].enabled  # same base asset, other stable quote
     assert not out["ZEC/USD"].enabled and "FAIL" in out["ZEC/USD"].reason
-    assert not out["SOL/USD"].enabled and "not in the gate" in out["SOL/USD"].reason
+    assert not out["SOL/USD"].enabled and "withdrawn" in out["SOL/USD"].reason
+
+
+def test_sol_stays_off_under_a_pass_and_under_the_override():
+    report = _report()
+    report["assets"]["SOL/USD"] = dict(PASS_ASSET)
+    report["assets"]["SOL/USDC"] = dict(PASS_ASSET)
+    out = _resolve(["SOL/USD", "SOL/BTC", "BTC/USD"], report)
+    assert out["BTC/USD"].enabled
+    assert not out["SOL/USD"].enabled and "withdrawn" in out["SOL/USD"].reason
+    assert not out["SOL/BTC"].enabled and "withdrawn" in out["SOL/BTC"].reason
+    forced = resolve_trend_sleeve(
+        ["SOL/USDC", "SOLUSD", "ETH/USD"], env={"HYDRA_TREND_SLEEVE": "1"}, report=None
+    )
+    assert not forced["SOL/USDC"].enabled and "withdrawn" in forced["SOL/USDC"].reason
+    assert not forced["SOLUSD"].enabled and "withdrawn" in forced["SOLUSD"].reason
+    assert forced["ETH/USD"].enabled
 
 
 def test_every_refusal_condition_keeps_the_pair_off():
@@ -233,6 +249,16 @@ def test_the_agent_builds_engines_from_the_decisions(tmp_path, monkeypatch):
     assert agent.engines["BTC/USD"].trend_sleeve is True
     assert agent.engines["ZEC/USD"].trend_sleeve is False
     assert agent.sleeve_decisions["ZEC/USD"].reason.startswith("ZEC gate")
+
+
+def test_the_agent_keeps_sol_on_the_hourly_engine(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    agent = _demo_agent(monkeypatch, ["SOL/USD", "SOLUSD", "BTC/USD"], "1")
+    assert agent.engines["BTC/USD"].trend_sleeve is True
+    assert agent.engines["SOL/USD"].trend_sleeve is False
+    assert agent.engines["SOLUSD"].trend_sleeve is False
+    assert "withdrawn" in agent.sleeve_decisions["SOL/USD"].reason
+    assert "withdrawn" in agent.sleeve_decisions["SOLUSD"].reason
 
 
 def _demo_agent(monkeypatch, pairs, sleeve_env):

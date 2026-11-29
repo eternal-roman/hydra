@@ -357,11 +357,15 @@ class TestMigrate:
 def test_installers_are_well_formed():
     sh = (ROOT / "install.sh").read_text(encoding="utf-8")
     ps = (ROOT / "install.ps1").read_text(encoding="utf-8")
-    assert subprocess.run(["bash", "-n", str(ROOT / "install.sh")]).returncode == 0
+    # Feed the script on stdin. A Windows path argument is rewritten or
+    # rejected by Git Bash and by WSL bash, so the file never gets checked.
+    script = (ROOT / "install.sh").read_bytes()
+    assert subprocess.run(["bash", "-n"], input=script).returncode == 0
     for text in (sh, ps):
         assert "hydra_cli setup" in text
         assert '-e ".[dev]" -e heartbeat' in text
         assert "kraken-cli" in text
+        assert "shortcuts --apply" in text
         assert text.isascii()
     assert "sys.version_info >= (3, 11)" in sh and "sys.version_info >= (3, 11)" in ps
 

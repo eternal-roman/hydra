@@ -14,7 +14,7 @@
 - **Regime switching** on pure-Python indicators (Wilder RSI/ATR, Bollinger, MACD, EMAs).
 - **Pairs:** `BTC/USD`, `ETH/USD`, `ZEC/USD` by default, each independent. `--pairs auto` seeds those cores in your funded stable quote and adds a satellite per other held Kraken asset. Explicit SOL pairs restore the legacy triangle, with the bridge signal-only.
 - **Hold-through rails** (default on, `HYDRA_HOLD_THROUGH=0` off): TREND_UP entries at ≥0.65 confidence, flatten downs, ride mid-trends. Defense and capture discipline, not a profit claim.
-- **Daily trend-ensemble overlay** (default on, `HYDRA_TREND_OVERLAY=0` off): SMA200, EMA20×100 and Donchian 55 on daily closes gate entries, flatten on a regime flip and size by volatility target. Gated on real tape (`.hydra-flywheel/trend_overlay_gate.json`).
+- **Daily trend-ensemble overlay** (default on, except SOL, which stays off; `HYDRA_TREND_OVERLAY=0` off): SMA200, EMA20×100 and Donchian 55 on daily closes gate entries, flatten on a regime flip and size by volatility target. Gated on real tape (`.hydra-flywheel/trend_overlay_gate.json`).
 - **AI quant pipeline** (optional): Market Quant, Risk Manager, Grok, and the deterministic R1–R11 rules.
 - **Research stack:** backtests, walk-forward, a paper flywheel (never live orders), the S3 bounce surface (shadow with `HYDRA_S3_STRATEGY=1`) and the heartbeat P(up) sparkline (`HYDRA_HEARTBEAT_SURFACE=0` off). None of them places orders.
 - **Companions:** chat and proposals; live execution is opt-in.
@@ -53,6 +53,8 @@ python hydra_flywheel.py --report   # paper flywheel report
 
 The installer creates `.venv`, installs Hydra editable with the heartbeat package and the dashboard's npm packages, and runs `hydra doctor`. It never downloads kraken-cli; it says how to get it. The manual route still works: `pip install -r requirements.txt` and `cd dashboard && npm install`.
 
+The installer also installs **Hydra Trader** for this checkout and replaces any older Hydra shortcut that still points somewhere else. Windows writes a desktop shortcut and a Start Menu shortcut, using `dashboard/public/favicon.ico`. Linux writes a Freedesktop entry on the desktop (when that folder exists) and in `~/.local/share/applications`, using `favicon.png`, and opens a terminal because the launcher is a console program. macOS writes `~/Applications/Hydra Trader.app` and the same app on the desktop; a double-click opens Terminal. Every launcher prefers `.venv` when it is present. `hydra shortcuts` checks this; `hydra shortcuts --apply` writes it again. A machine with no Desktop folder still gets the menu entry. The desktop program starts the live agent after the cancel window.
+
 `--demo` never calls kraken-cli or loads API keys. Paper and live check for kraken-cli at start and exit with the fix when it is missing.
 
 **Paper and live** need [kraken-cli](https://github.com/krakenfx/kraken-cli) 0.4.1+. Windows calls it through WSL Ubuntu. Linux and macOS call `kraken` on PATH. Paper uses public OHLC and `kraken paper`, no keys. Live also needs Kraken API keys with spot trade and **no withdraw**. A Coinbase Advanced Trade view key can be saved on the same machine; Hydra does not place Coinbase orders. The dashboard needs Node.js 18+.
@@ -79,7 +81,7 @@ Each pair runs one of two strategies, decided by evidence at start-up:
 
 | Strategy | When | What it does |
 |---|---|---|
-| Daily trend sleeve | Its pre-registered gate PASSED, significantly, on your data for that asset | Long-or-flat on the daily trend ensemble (SMA200, EMA20/100, Donchian 55/20) on completed closes, vol-targeted, re-sized every 30 days; no LLM or rule vetoes |
+| Daily trend sleeve | Its pre-registered gate PASSED, significantly, on your data for that asset. SOL never qualifies | Long-or-flat on the daily trend ensemble (SMA200, EMA20/100, Donchian 55/20) on completed closes, vol-targeted, re-sized every 30 days; no LLM or rule vetoes |
 | 1h rails engine | Otherwise (the default with no gate result) | Capital preservation; in practice it almost never trades |
 
 ```bash
@@ -90,7 +92,7 @@ python tools/trend_sleeve_gate.py --engine        # the pre-registered test (min
 python -m hydra_strategy_gate                     # what Hydra will trade, per pair
 ```
 
-Restart the agent to apply; `HYDRA_TREND_SLEEVE=1` / `0` overrides the evidence. Re-run the gate quarterly: results older than 180 days switch `auto` back off. The gate needs 5+ years of daily history per asset. Build the store once from Kraken's trade-history archive (`python -m tools.bootstrap_history --zip <archive.zip>`), or every pair reports `INSUFFICIENT_DATA` and stays on the 1h engine. Every pair card shows its trade plan: the daily close that flips it and where the breaker sits. The rules and the evidence behind each are in [`docs/TRADE_PLAN.md`](docs/TRADE_PLAN.md). It is not a money machine: the sleeve earns when crypto trends up and holds cash otherwise.
+Restart the agent to apply; `HYDRA_TREND_SLEEVE=1` / `0` overrides the evidence. SOL stays on the 1h engine either way. Re-run the gate quarterly: results older than 180 days switch `auto` back off. The gate needs 5+ years of daily history per asset. Build the store once from Kraken's trade-history archive (`python -m tools.bootstrap_history --zip <archive.zip>`), or every pair reports `INSUFFICIENT_DATA` and stays on the 1h engine. Every pair card shows its trade plan: the daily close that flips it and where the breaker sits. The rules and the evidence behind each are in [`docs/TRADE_PLAN.md`](docs/TRADE_PLAN.md). It is not a money machine: the sleeve earns when crypto trends up and holds cash otherwise.
 
 ### Config
 

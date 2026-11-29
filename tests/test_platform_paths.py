@@ -145,5 +145,259 @@ def test_coinbase_profile_has_no_order_client():
         assert "write_kraken_env" not in text
 
 
+def _entry(path, target, workdir="", icon="", description=""):
+    return {
+        "path": str(path),
+        "name": Path(path).name,
+        "target": str(target),
+        "workdir": str(workdir),
+        "icon": icon,
+        "description": description,
+    }
+
+
+def _after_plan(found, plan, host):
+    """What a re-read would see after the writes and removes, without touching disk."""
+    removed = {hydra_platform.shortcut_identity(path) for path in plan["remove"]}
+    kept = []
+    for entry in found:
+        if hydra_platform.shortcut_identity(entry["path"]) in removed:
+            continue
+        if hydra_platform.is_hydra_launcher_shortcut(entry, host):
+            continue
+        kept.append(entry)
+    for entry in plan["write"]:
+        kept.append(
+            {
+                "path": entry["path"],
+                "name": Path(entry["path"]).name,
+                "target": entry["target"],
+                "workdir": entry["workdir"],
+                "icon": entry["icon"],
+                "description": entry["description"],
+            }
+        )
+    return kept
+
+
+def test_shortcut_plan_replaces_an_old_install(tmp_path):
+    repo = tmp_path / "Hydra"
+    desktop = tmp_path / "Desktop"
+    startup = tmp_path / "Startup"
+    old = tmp_path / "old" / "Hydra"
+    for path in (repo, desktop, startup, old):
+        path.mkdir(parents=True)
+    (repo / "start_all.bat").write_text("@echo off\r\n", encoding="utf-8")
+    icon_dir = repo / "dashboard" / "public"
+    icon_dir.mkdir(parents=True)
+    (icon_dir / "favicon.ico").write_bytes(b"ico")
+    notes = desktop / "Hydra notes.lnk"
+    found = [
+        _entry(
+            desktop / "Hydra Trader.lnk",
+            old / "start_all.bat",
+            old,
+            str(old / "old.ico") + ",0",
+        ),
+        _entry(desktop / "HYDRA old.lnk", old / "start_all.bat", old, str(old / "old.ico")),
+        _entry(startup / "HYDRA.lnk", old / "start_all.bat", old, str(old / "app.ico")),
+        _entry(desktop / "HydraAgent.lnk", old / "HydraAgent.exe", old),
+        _entry(notes, desktop / "notes.docx", desktop),
+    ]
+    before = hydra_platform.shortcut_problems(found, repo, desktop, host="windows")
+    assert any("outside this install" in item or "does not match" in item for item in before)
+    plan = hydra_platform.plan_shortcut_refresh(found, repo, desktop, host="windows")
+    removed = {Path(path).name for path in plan["remove"]}
+    assert removed == {"HYDRA old.lnk", "HydraAgent.lnk"}
+    written = {Path(entry["path"]).name: entry for entry in plan["write"]}
+    assert set(written) == {"Hydra Trader.lnk", "HYDRA.lnk"}
+    canon = hydra_platform.canonical_desktop_shortcut(repo, "windows")
+    assert written["Hydra Trader.lnk"]["target"] == canon["target"]
+    assert written["Hydra Trader.lnk"]["icon"] == canon["icon"]
+    assert written["HYDRA.lnk"]["target"] == canon["target"]
+    assert written["HYDRA.lnk"]["workdir"] == canon["workdir"]
+    after = _after_plan(found, plan, "windows")
+    assert hydra_platform.shortcut_problems(after, repo, desktop, host="windows") == []
+    assert any(entry["path"].endswith("Hydra notes.lnk") for entry in after)
+
+
+def _posix_repo(tmp_path, icon_name):
+    repo = tmp_path / "Hydra"
+    icon_dir = repo / "dashboard" / "public"
+    icon_dir.mkdir(parents=True)
+    (repo / "start_all.sh").write_text("#!/bin/sh\n", encoding="utf-8")
+    (icon_dir / icon_name).write_bytes(b"png")
+    return repo
+
+
+def test_linux_desktop_entry_replaces_an_old_install(tmp_path):
+    repo = _posix_repo(tmp_path, "favicon.png")
+    desktop = tmp_path / "Desktop"
+    menu = tmp_path / "applications" / "hydra-trader.desktop"
+    autostart = tmp_path / "autostart"
+    old = tmp_path / "old" / "Hydra"
+    for path in (desktop, menu.parent, autostart, old):
+        path.mkdir(parents=True)
+    found = [
+        _entry(
+            desktop / "Hydra Trader.desktop",
+            old / "start_all.sh",
+            old,
+            str(old / "favicon.png"),
+        ),
+        _entry(desktop / "HYDRA old.desktop", old / "start_all.sh", old, str(old / "old.png")),
+        _entry(autostart / "hydra.desktop", old / "start_all.sh", old, ""),
+        _entry(desktop / "notes.desktop", desktop / "notes.txt", desktop, ""),
+    ]
+    plan = hydra_platform.plan_shortcut_refresh(found, repo, desktop, host="linux", also=[menu])
+    removed = {Path(path).name for path in plan["remove"]}
+    assert removed == {"HYDRA old.desktop"}
+    written = {hydra_platform.shortcut_identity(entry["path"]): entry for entry in plan["write"]}
+    canon = hydra_platform.canonical_desktop_shortcut(repo, "linux")
+    desktop_entry = written[hydra_platform.shortcut_identity(desktop / "Hydra Trader.desktop")]
+    assert desktop_entry["target"] == canon["target"]
+    assert desktop_entry["icon"] == canon["icon"]
+    assert written[hydra_platform.shortcut_identity(menu)]["target"] == canon["target"]
+    autostart_entry = written[hydra_platform.shortcut_identity(autostart / "hydra.desktop")]
+    assert autostart_entry["workdir"] == str(repo.resolve())
+    text = hydra_platform.render_desktop_entry(desktop_entry)
+    assert "Terminal=true" in text
+    assert "Type=Application" in text
+    parsed = hydra_platform.parse_desktop_entry(text)
+    assert parsed["target"] == canon["target"]
+    assert parsed["icon"] == hydra_platform._icon_file(canon["icon"])
+    after = _after_plan(found, plan, "linux")
+    assert (
+        hydra_platform.shortcut_problems(after, repo, desktop, host="linux", required=[menu]) == []
+    )
+    assert any(entry["name"] == "notes.desktop" for entry in after)
+
+
+def test_linux_without_a_desktop_folder_still_writes_the_menu_entry(tmp_path):
+    repo = _posix_repo(tmp_path, "favicon.png")
+    menu = tmp_path / "applications" / "hydra-trader.desktop"
+    plan = hydra_platform.plan_shortcut_refresh([], repo, None, host="linux", also=[menu])
+    assert [Path(entry["path"]).name for entry in plan["write"]] == ["hydra-trader.desktop"]
+    assert plan["remove"] == []
+    assert hydra_platform.shortcut_problems([], repo, None, host="linux", required=[menu]) == [
+        f"program shortcut missing: {menu}"
+    ]
+
+
+def test_macos_app_replaces_an_old_install(tmp_path):
+    repo = _posix_repo(tmp_path, "favicon.png")
+    desktop = tmp_path / "Desktop"
+    applications = tmp_path / "Applications"
+    old = tmp_path / "old" / "Hydra"
+    for path in (desktop, applications, old):
+        path.mkdir(parents=True)
+    app = applications / "Hydra Trader.app"
+    found = [
+        _entry(desktop / "Hydra Trader.app", old / "start_all.sh", old, str(old / "favicon.png")),
+        _entry(desktop / "HydraAgent.app", old / "HydraAgent.exe", old, ""),
+    ]
+    plan = hydra_platform.plan_shortcut_refresh(found, repo, desktop, host="darwin", also=[app])
+    assert {Path(path).name for path in plan["remove"]} == {"HydraAgent.app"}
+    canon = hydra_platform.canonical_desktop_shortcut(repo, "darwin")
+    written = {Path(entry["path"]).name: entry for entry in plan["write"]}
+    assert written["Hydra Trader.app"]["target"] == canon["target"]
+    script = hydra_platform.render_mac_launcher(written["Hydra Trader.app"])
+    parsed = hydra_platform.parse_mac_launcher(script)
+    assert parsed["target"] == canon["target"]
+    assert parsed["workdir"] == canon["workdir"]
+    assert "osascript" in script
+    after = _after_plan(found, plan, "darwin")
+    assert (
+        hydra_platform.shortcut_problems(after, repo, desktop, host="darwin", required=[app]) == []
+    )
+
+
+def test_posix_program_files_round_trip(tmp_path):
+    repo = _posix_repo(tmp_path, "favicon.png")
+    canon = hydra_platform.canonical_desktop_shortcut(repo, "linux")
+    desktop = tmp_path / "Desktop" / "Hydra Trader.desktop"
+    entry = {
+        "path": str(desktop),
+        "target": canon["target"],
+        "workdir": canon["workdir"],
+        "icon": canon["icon"],
+        "description": canon["description"],
+    }
+    hydra_platform.save_program(entry)
+    loaded = hydra_platform.load_program(desktop)
+    assert loaded["target"] == canon["target"]
+    assert loaded["workdir"] == canon["workdir"]
+    if os.name != "nt":
+        assert desktop.stat().st_mode & 0o755 == 0o755
+    app = tmp_path / "Applications" / "Hydra Trader.app"
+    hydra_platform.save_program({**entry, "path": str(app)})
+    bundle = hydra_platform.load_program(app)
+    assert bundle["target"] == canon["target"]
+    assert (app / "Contents" / "MacOS" / "Hydra Trader").is_file()
+    assert (app / "Contents" / "Resources" / "favicon.png").read_bytes() == b"png"
+    assert "local.hydra.trader" in (app / "Contents" / "Info.plist").read_text(encoding="utf-8")
+
+
+def test_desktop_exec_round_trips_a_path_with_spaces():
+    raw = "/home/a b/Hydra/start_all.sh"
+    text = hydra_platform.render_desktop_entry(
+        {
+            "target": raw,
+            "workdir": "/home/a b/Hydra",
+            "icon": "/home/a b/Hydra/dashboard/public/favicon.png",
+            "description": hydra_platform.DESKTOP_PROGRAM_DESCRIPTION,
+        }
+    )
+    parsed = hydra_platform.parse_desktop_entry(text)
+    assert parsed["target"] == raw
+    assert parsed["workdir"] == "/home/a b/Hydra"
+    assert "Terminal=true" in text
+    assert text.endswith("\n")
+    assert "\r" not in text
+
+
+def test_menu_paths_follow_each_platform(tmp_path):
+    home = tmp_path / "home"
+    assert hydra_platform.menu_program_path("linux", home, {}).name == "hydra-trader.desktop"
+    assert hydra_platform.menu_program_path("darwin", home, {}).name == "Hydra Trader.app"
+    windows = hydra_platform.menu_program_path("windows", home, {"APPDATA": str(tmp_path / "roam")})
+    assert windows.name == "Hydra Trader.lnk"
+    assert "Start Menu" in str(windows)
+    config = home / ".config"
+    config.mkdir(parents=True)
+    (config / "user-dirs.dirs").write_text(
+        'XDG_DESKTOP_DIR="$HOME/Desk"\n',
+        encoding="utf-8",
+    )
+    assert hydra_platform._xdg_desktop_dir(home) == home / "Desk"
+
+
+def test_launchers_prefer_the_installed_venv():
+    root = Path(__file__).resolve().parents[1]
+    windows = (
+        "start_hydra.bat",
+        "start_demo.bat",
+        "start_hydra_companion.bat",
+        "start_heartbeat.bat",
+        "run_strategy_gate.bat",
+    )
+    for name in windows:
+        text = (root / name).read_text(encoding="utf-8")
+        assert r".venv\Scripts\python.exe" in text, name
+    assert "start_hydra.bat" in (root / "start_all.bat").read_text(encoding="utf-8")
+    shells = (
+        "start_hydra.sh",
+        "start_demo.sh",
+        "start_hydra_companion.sh",
+        "start_heartbeat.sh",
+    )
+    for name in shells:
+        text = (root / name).read_text(encoding="utf-8")
+        assert ".venv/bin/python" in text, name
+    assert (root / "install.ps1").read_text(encoding="utf-8").count("shortcuts --apply") == 1
+    assert (root / "install.sh").read_text(encoding="utf-8").count("shortcuts --apply") == 1
+    assert "start_hydra.sh" in (root / "start_all.sh").read_text(encoding="utf-8")
+
+
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__, "-q"]))

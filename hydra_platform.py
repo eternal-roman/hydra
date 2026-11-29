@@ -19,7 +19,9 @@ import json
 import os
 import platform
 import shlex
+import shutil
 import socket
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -62,6 +64,589 @@ def launcher_name(host: Optional[str] = None) -> str:
     if host == "windows":
         return "start_hydra.bat"
     return "start_hydra.sh"
+
+
+# The desktop program launches start_all (the LIVE watchdog: dashboard + agent).
+DESKTOP_PROGRAM_DESCRIPTION = "HYDRA Trading Agent and Dashboard"
+DESKTOP_SHORTCUT_DESCRIPTION = DESKTOP_PROGRAM_DESCRIPTION
+WINDOWS_LAUNCHERS = (
+    "start_all.bat",
+    "start_hydra.bat",
+    "start_demo.bat",
+    "start_hydra_companion.bat",
+    "start_dashboard.bat",
+    "start_heartbeat.bat",
+    "run_strategy_gate.bat",
+)
+POSIX_LAUNCHERS = (
+    "start_all.sh",
+    "start_hydra.sh",
+    "start_demo.sh",
+    "start_hydra_companion.sh",
+    "start_dashboard.sh",
+    "start_heartbeat.sh",
+)
+# build_installer.bat used to emit this name. A shortcut to it is an old install.
+_OLD_PACKAGED_NAMES = ("hydraagent.exe", "hydra.exe")
+_EXACT_PROGRAM_NAMES = {"hydra trader", "hydra", "hydra-trader"}
+_MAC_EXECUTABLE = "Hydra Trader"
+_MAC_INFO_PLIST = """<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleName</key><string>Hydra Trader</string>
+  <key>CFBundleDisplayName</key><string>Hydra Trader</string>
+  <key>CFBundleIdentifier</key><string>local.hydra.trader</string>
+  <key>CFBundleVersion</key><string>1</string>
+  <key>CFBundleShortVersionString</key><string>1</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleExecutable</key><string>Hydra Trader</string>
+  <key>CFBundleIconFile</key><string>{{ICON}}</string>
+  <key>LSMinimumSystemVersion</key><string>11.0</string>
+  <key>NSHighResolutionCapable</key><true/>
+</dict>
+</plist>
+"""
+
+
+def venv_python(repo: Path, host: Optional[str] = None) -> Path:
+    """Interpreter `install.ps1` / `install.sh` creates. Launchers prefer it."""
+    repo = Path(repo)
+    if (host or host_name()) == "windows":
+        return repo / ".venv" / "Scripts" / "python.exe"
+    return repo / ".venv" / "bin" / "python"
+
+
+def favicon_path(repo: Path, host: Optional[str] = None) -> Path:
+    """Windows shortcuts use the .ico. Freedesktop and the Mac bundle use the PNG."""
+    name = "favicon.ico" if (host or host_name()) == "windows" else "favicon.png"
+    return Path(repo) / "dashboard" / "public" / name
+
+
+def launchers_for(host: Optional[str] = None) -> tuple:
+    if (host or host_name()) == "windows":
+        return WINDOWS_LAUNCHERS
+    return POSIX_LAUNCHERS
+
+
+def desktop_program_name(host: Optional[str] = None) -> str:
+    host = host or host_name()
+    if host == "windows":
+        return "Hydra Trader.lnk"
+    if host == "darwin":
+        return "Hydra Trader.app"
+    return "Hydra Trader.desktop"
+
+
+def program_kind(path) -> str:
+    name = Path(str(path)).name.lower()
+    if name.endswith(".lnk"):
+        return "lnk"
+    if name.endswith(".desktop"):
+        return "desktop"
+    if name.endswith(".app"):
+        return "app"
+    if name.endswith(".command"):
+        return "command"
+    return ""
+
+
+def menu_program_path(
+    host: Optional[str] = None,
+    home: Optional[Path] = None,
+    environ: Optional[Mapping[str, str]] = None,
+) -> Path:
+    """Per-user application entry: Start Menu, XDG applications, or ~/Applications."""
+    host = host or host_name()
+    env = os.environ if environ is None else environ
+    home_path = Path(home) if home is not None else Path.home()
+    if host == "windows":
+        base = (env.get("APPDATA") or "").strip() or str(home_path / "AppData" / "Roaming")
+        return (
+            Path(base)
+            / "Microsoft"
+            / "Windows"
+            / "Start Menu"
+            / "Programs"
+            / desktop_program_name(host)
+        )
+    if host == "darwin":
+        return home_path / "Applications" / desktop_program_name(host)
+    data = (env.get("XDG_DATA_HOME") or "").strip()
+    root = Path(data) if data else home_path / ".local" / "share"
+    return root / "applications" / "hydra-trader.desktop"
+
+
+def desktop_dir(
+    host: Optional[str] = None,
+    home: Optional[Path] = None,
+    environ: Optional[Mapping[str, str]] = None,
+) -> Optional[Path]:
+    """The desktop folder when it exists. A headless machine has none, and that is not an error."""
+    host = host or host_name()
+    env = os.environ if environ is None else environ
+    home_path = Path(home) if home is not None else Path.home()
+    if host != "windows":
+        override = (env.get("XDG_DESKTOP_DIR") or "").strip()
+        if override:
+            candidate = Path(os.path.expandvars(override))
+        else:
+            candidate = _xdg_desktop_dir(home_path)
+        return candidate if candidate.is_dir() else None
+    return None
+
+
+def _xdg_desktop_dir(home: Path) -> Path:
+    config = home / ".config" / "user-dirs.dirs"
+    if config.is_file():
+        try:
+            lines = config.read_text(encoding="utf-8").splitlines()
+        except (OSError, UnicodeDecodeError):
+            lines = []
+        for line in lines:
+            if not line.startswith("XDG_DESKTOP_DIR="):
+                continue
+            value = line.split("=", 1)[1].strip().strip('"').strip("'")
+            value = value.replace("${HOME}", str(home)).replace("$HOME", str(home))
+            return Path(value)
+    return home / "Desktop"
+
+
+def canonical_desktop_shortcut(repo: Path, host: Optional[str] = None) -> dict:
+    """The desktop program an install writes. The target is this checkout's start_all."""
+    host = host or host_name()
+    repo = Path(repo).resolve()
+    launcher = "start_all.bat" if host == "windows" else "start_all.sh"
+    icon = str(favicon_path(repo, host).resolve())
+    if host == "windows":
+        icon += ",0"
+    return {
+        "name": desktop_program_name(host),
+        "target": str((repo / launcher).resolve()),
+        "workdir": str(repo),
+        "icon": icon,
+        "description": DESKTOP_PROGRAM_DESCRIPTION,
+    }
+
+
+def _norm_path(text: str) -> str:
+    raw = (text or "").strip().strip('"')
+    if not raw:
+        return ""
+    return os.path.normcase(os.path.normpath(raw))
+
+
+def shortcut_identity(path) -> str:
+    """Identity of a shortcut path. Does not follow a symlink, so a desktop alias stays itself."""
+    return os.path.normcase(os.path.abspath(str(path)))
+
+
+def _icon_file(icon: str) -> str:
+    raw = (icon or "").strip().strip('"')
+    file_part, sep, index = raw.rpartition(",")
+    if sep and index.strip().isdigit():
+        raw = file_part.strip()
+    return _norm_path(raw)
+
+
+def _under(path: Path, root: Path) -> bool:
+    try:
+        Path(path).resolve().relative_to(Path(root).resolve())
+    except ValueError:
+        return False
+    return True
+
+
+def is_hydra_launcher_shortcut(entry: Mapping, host: Optional[str] = None) -> bool:
+    """True for a Hydra program shortcut, not a document that happens to say Hydra."""
+    host = host or host_name()
+    name = Path(str(entry.get("name") or Path(str(entry.get("path") or "")).name)).stem.lower()
+    target = str(entry.get("target") or "")
+    workdir = str(entry.get("workdir") or "")
+    target_name = Path(target).name.lower()
+    known = {item.lower() for item in launchers_for(host)}
+    packaged = set(_OLD_PACKAGED_NAMES)
+    blob = f"{target} {workdir}".lower()
+    if target_name in known and ("hydra" in blob or "hydra" in name):
+        return True
+    if target_name in packaged and "hydra" in name:
+        return True
+    if name in _EXACT_PROGRAM_NAMES:
+        return True
+    return False
+
+
+def _program_entry(path: str, canon: Mapping) -> dict:
+    return {
+        "path": path,
+        "target": canon["target"],
+        "workdir": canon["workdir"],
+        "icon": canon["icon"],
+        "description": canon["description"],
+    }
+
+
+def plan_shortcut_refresh(
+    found: list,
+    repo: Path,
+    desktop: Optional[Path],
+    host: Optional[str] = None,
+    also: Optional[list] = None,
+) -> dict:
+    """Programs to write and old ones to remove. Does not touch the disk.
+
+    The desktop program is written over when a desktop folder exists. ``also``
+    holds the menu entry (Start Menu, XDG applications, or ~/Applications),
+    which is written the same way. Any other Hydra shortcut on the desktop is
+    removed. A menu, Startup, or autostart shortcut whose launcher still
+    exists in this repo is pointed here and given this favicon. Anything else
+    that launches Hydra is removed. Source trees are not.
+    """
+    host = host or host_name()
+    repo = Path(repo).resolve()
+    canon = canonical_desktop_shortcut(repo, host)
+    known = {item.lower() for item in launchers_for(host)}
+    writes: list[dict] = []
+    planned: set[str] = set()
+    desktop_dir = Path(desktop).resolve() if desktop is not None else None
+    if desktop_dir is not None:
+        desktop_path = str((desktop_dir / canon["name"]))
+        writes.append(_program_entry(desktop_path, canon))
+        planned.add(shortcut_identity(desktop_path))
+    for extra in also or []:
+        extra_path = str(extra)
+        ident = shortcut_identity(extra_path)
+        if ident in planned:
+            continue
+        writes.append(_program_entry(extra_path, canon))
+        planned.add(ident)
+    removes: list[str] = []
+    for entry in found:
+        if not is_hydra_launcher_shortcut(entry, host):
+            continue
+        path = str(entry.get("path") or "")
+        if shortcut_identity(path) in planned:
+            continue
+        launcher = Path(str(entry.get("target") or "")).name
+        on_desktop = desktop_dir is not None and shortcut_identity(
+            Path(path).parent
+        ) == shortcut_identity(desktop_dir)
+        if on_desktop or launcher.lower() not in known or not (repo / launcher).is_file():
+            removes.append(str(Path(path)))
+            continue
+        writes.append(
+            {
+                "path": str(Path(path)),
+                "target": str((repo / launcher).resolve()),
+                "workdir": str(repo),
+                "icon": canon["icon"],
+                "description": canon["description"],
+            }
+        )
+    return {"write": writes, "remove": removes}
+
+
+def shortcut_problems(
+    found: list,
+    repo: Path,
+    desktop: Optional[Path],
+    host: Optional[str] = None,
+    required: Optional[list] = None,
+) -> list[str]:
+    """Empty when every Hydra shortcut belongs to this install and the required ones match."""
+    host = host or host_name()
+    repo = Path(repo).resolve()
+    canon = canonical_desktop_shortcut(repo, host)
+    problems: list[str] = []
+    icon_path = Path(_icon_file(canon["icon"]))
+    if not icon_path.is_file():
+        problems.append(f"favicon missing: {icon_path}")
+    desktop_dir = Path(desktop).resolve() if desktop is not None else None
+    canon_ident = shortcut_identity(desktop_dir / canon["name"]) if desktop_dir is not None else ""
+    match = None
+    for entry in found:
+        if not is_hydra_launcher_shortcut(entry, host):
+            continue
+        path = Path(str(entry.get("path") or ""))
+        if canon_ident and shortcut_identity(path) == canon_ident:
+            match = entry
+            continue
+        target = Path(str(entry.get("target") or ""))
+        if not _under(target, repo):
+            problems.append(f"old shortcut still points outside this install: {path} -> {target}")
+        elif not _same_file(_icon_file(str(entry.get("icon") or "")), _icon_file(canon["icon"])):
+            problems.append(f"shortcut icon is not this install's favicon: {path}")
+        if desktop_dir is not None and shortcut_identity(path.parent) == shortcut_identity(
+            desktop_dir
+        ):
+            problems.append(f"extra desktop shortcut: {path.name}")
+    if desktop_dir is not None and match is None:
+        problems.append(f"desktop shortcut missing: {desktop_dir / canon['name']}")
+    elif match is not None and not _shortcut_matches(match, canon):
+        problems.append(
+            "desktop shortcut does not match this install "
+            f"(target {match.get('target')}, icon {match.get('icon')})"
+        )
+    by_ident = {shortcut_identity(entry.get("path")): entry for entry in found}
+    for extra in required or []:
+        entry = by_ident.get(shortcut_identity(extra))
+        label = Path(str(extra)).name
+        if entry is None:
+            problems.append(f"program shortcut missing: {extra}")
+        elif not _shortcut_matches(entry, canon):
+            problems.append(
+                f"program shortcut does not match this install: {label} "
+                f"(target {entry.get('target')})"
+            )
+    return problems
+
+
+def _same_file(left: str, right: str) -> bool:
+    if _norm_path(left) == _norm_path(right):
+        return True
+    try:
+        return os.path.samefile(left, right)
+    except OSError:
+        return False
+
+
+def _shortcut_matches(entry: Mapping, expected: Mapping) -> bool:
+    return (
+        _same_file(str(entry.get("target") or ""), str(expected["target"]))
+        and _same_file(str(entry.get("workdir") or ""), str(expected["workdir"]))
+        and _same_file(_icon_file(str(entry.get("icon") or "")), _icon_file(str(expected["icon"])))
+    )
+
+
+def _desktop_exec(path: str) -> str:
+    if any(ch in path for ch in "\n\r"):
+        raise ValueError("desktop entry path contains a newline")
+    if path and all(ch not in path for ch in ' \t"\\$`'):
+        return path
+    return '"' + path.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def _unescape_exec(value: str) -> str:
+    text = value.strip()
+    if len(text) >= 2 and text[0] == text[-1] == '"':
+        text = text[1:-1].replace('\\"', '"').replace("\\\\", "\\")
+    return text
+
+
+def render_desktop_entry(entry: Mapping) -> str:
+    """Freedesktop desktop entry. Terminal=true because start_all is a console watchdog."""
+    target = str(entry["target"])
+    workdir = str(entry["workdir"])
+    icon = _icon_file(str(entry.get("icon") or ""))
+    comment = str(entry.get("description") or DESKTOP_PROGRAM_DESCRIPTION).replace("\n", " ")
+    lines = [
+        "[Desktop Entry]",
+        "Version=1.0",
+        "Type=Application",
+        "Name=Hydra Trader",
+        f"Comment={comment}",
+        f"Exec={_desktop_exec(target)}",
+        f"TryExec={_desktop_exec(target)}",
+        f"Path={workdir}",
+        f"Icon={icon}",
+        "Terminal=true",
+        "Categories=Office;Finance;",
+        "StartupNotify=false",
+        "",
+    ]
+    return "\n".join(lines)
+
+
+def parse_desktop_entry(text: str) -> dict:
+    fields: dict[str, str] = {}
+    for line in text.splitlines():
+        if not line or line.startswith("#") or line.startswith("["):
+            continue
+        key, sep, value = line.partition("=")
+        if sep:
+            fields[key.strip()] = value.strip()
+    return {
+        "name": fields.get("Name", ""),
+        "target": _unescape_exec(fields.get("Exec", "")),
+        "workdir": fields.get("Path", ""),
+        "icon": fields.get("Icon", ""),
+        "description": fields.get("Comment", ""),
+    }
+
+
+def render_mac_launcher(entry: Mapping) -> str:
+    """Double-click opens Terminal. A shell that already has a tty execs start_all directly."""
+    target = str(entry["target"])
+    workdir = str(entry["workdir"])
+    icon = _icon_file(str(entry.get("icon") or ""))
+    quoted_target = shlex.quote(target)
+    quoted_workdir = shlex.quote(workdir)
+    return (
+        "#!/bin/bash\n"
+        f"# hydra-target: {target}\n"
+        f"# hydra-workdir: {workdir}\n"
+        f"# hydra-icon: {icon}\n"
+        "set -e\n"
+        f"cd {quoted_workdir}\n"
+        "if [ -t 1 ]; then\n"
+        f"  exec {quoted_target}\n"
+        "fi\n"
+        "if command -v osascript >/dev/null 2>&1; then\n"
+        f"  osascript - \"$PWD\" {quoted_target} <<'APPLESCRIPT'\n"
+        "on run argv\n"
+        "  set workdir to item 1 of argv\n"
+        "  set target to item 2 of argv\n"
+        '  tell application "Terminal"\n'
+        '    do script "cd " & quoted form of workdir & " && exec " & quoted form of target\n'
+        "    activate\n"
+        "  end tell\n"
+        "end run\n"
+        "APPLESCRIPT\n"
+        "  exit 0\n"
+        "fi\n"
+        f"exec {quoted_target}\n"
+    )
+
+
+def parse_mac_launcher(text: str) -> dict:
+    fields = {"target": "", "workdir": "", "icon": "", "description": DESKTOP_PROGRAM_DESCRIPTION}
+    for line in text.splitlines():
+        if line.startswith("# hydra-target: "):
+            fields["target"] = line.split(": ", 1)[1].strip()
+        elif line.startswith("# hydra-workdir: "):
+            fields["workdir"] = line.split(": ", 1)[1].strip()
+        elif line.startswith("# hydra-icon: "):
+            fields["icon"] = line.split(": ", 1)[1].strip()
+    return fields
+
+
+def _try_mac_icns(png: Path, dest: Path) -> None:
+    """Best-effort icon on macOS. Other hosts keep the PNG copy."""
+    if sys.platform != "darwin":
+        return
+    if shutil.which("sips") is None or shutil.which("iconutil") is None:
+        return
+    iconset = dest.with_suffix(".iconset")
+    try:
+        iconset.mkdir(parents=True, exist_ok=True)
+        sizes = (16, 32, 64, 128, 256, 512)
+        for size in sizes:
+            out = iconset / f"icon_{size}x{size}.png"
+            subprocess.run(
+                ["sips", "-z", str(size), str(size), str(png), "--out", str(out)],
+                check=True,
+                capture_output=True,
+                timeout=30,
+            )
+            if size <= 256:
+                subprocess.run(
+                    [
+                        "sips",
+                        "-z",
+                        str(size * 2),
+                        str(size * 2),
+                        str(png),
+                        "--out",
+                        str(iconset / f"icon_{size}x{size}@2x.png"),
+                    ],
+                    check=True,
+                    capture_output=True,
+                    timeout=30,
+                )
+        subprocess.run(
+            ["iconutil", "-c", "icns", str(iconset), "-o", str(dest)],
+            check=True,
+            capture_output=True,
+            timeout=30,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return
+    finally:
+        if iconset.is_dir():
+            shutil.rmtree(iconset, ignore_errors=True)
+
+
+def _trust_desktop_launcher(path: Path) -> None:
+    """GNOME will not launch a new desktop file until this metadata bit is set.
+
+    The applications-directory entry does not need it. ``gio`` is absent on
+    macOS, Windows, and a headless install; a failure leaves the file in place.
+    """
+    if path.parent.name.lower() != "desktop":
+        return
+    gio = shutil.which("gio")
+    if not gio:
+        return
+    try:
+        subprocess.run(
+            [gio, "set", str(path), "metadata::trusted", "true"],
+            check=False,
+            capture_output=True,
+            timeout=10,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return
+
+
+def save_program(entry: Mapping) -> None:
+    """Write a .desktop file or a macOS .app. Windows .lnk files are written elsewhere."""
+    path = Path(str(entry["path"]))
+    kind = program_kind(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if kind == "desktop":
+        path.write_text(render_desktop_entry(entry), encoding="utf-8", newline="\n")
+        path.chmod(0o755 if path.parent.name.lower() == "desktop" else 0o644)
+        _trust_desktop_launcher(path)
+        return
+    if kind == "app":
+        macos = path / "Contents" / "MacOS"
+        resources = path / "Contents" / "Resources"
+        macos.mkdir(parents=True, exist_ok=True)
+        resources.mkdir(parents=True, exist_ok=True)
+        script = macos / _MAC_EXECUTABLE
+        script.write_text(render_mac_launcher(entry), encoding="utf-8", newline="\n")
+        script.chmod(0o755)
+        icon = Path(_icon_file(str(entry.get("icon") or "")))
+        icon_key = "favicon.png"
+        if icon.is_file():
+            copied = resources / "favicon.png"
+            shutil.copyfile(icon, copied)
+            icns = resources / "favicon.icns"
+            _try_mac_icns(copied, icns)
+            if icns.is_file():
+                icon_key = "favicon"
+        (path / "Contents" / "Info.plist").write_text(
+            _MAC_INFO_PLIST.replace("{{ICON}}", icon_key),
+            encoding="utf-8",
+            newline="\n",
+        )
+        return
+    raise ValueError(f"cannot save program file {path}")
+
+
+def load_program(path) -> dict:
+    """Read a .desktop file, a .command script, or a Hydra .app back into a shortcut entry."""
+    target = Path(path)
+    kind = program_kind(target)
+    if kind == "desktop":
+        parsed = parse_desktop_entry(target.read_text(encoding="utf-8"))
+    elif kind == "app":
+        script = target / "Contents" / "MacOS" / _MAC_EXECUTABLE
+        parsed = parse_mac_launcher(script.read_text(encoding="utf-8"))
+    elif kind == "command":
+        parsed = parse_mac_launcher(target.read_text(encoding="utf-8", errors="replace"))
+        if not parsed.get("target"):
+            parsed["target"] = str(target)
+    else:
+        raise ValueError(f"cannot load program file {target}")
+    return {
+        "path": str(target),
+        "name": target.name,
+        "target": parsed.get("target", ""),
+        "workdir": parsed.get("workdir", ""),
+        "icon": parsed.get("icon", ""),
+        "description": parsed.get("description", ""),
+    }
 
 
 def platform_fact(host: Optional[str] = None) -> dict:

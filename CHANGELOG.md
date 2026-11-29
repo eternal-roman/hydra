@@ -6,6 +6,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ---
 
+## [Unreleased]
+
+### Removed
+
+- **SOL does not run the daily trend sleeve or the daily trend overlay.** The base is withdrawn: `HYDRA_TREND_SLEEVE=1`, a PASS in the gate report, and `HydraEngine(..., trend_sleeve=True)` all leave a SOL pair on the 1h engine. `HYDRA_TREND_OVERLAY` stays off for SOL, so the daily score does not block, flatten, or resize it. The gate skips SOL and does not write a report when SOL is the only pair. The paper flywheel is a BTC/USD trend book only: no carry sleeve, and `tools/carry_backtest.py` is gone. A saved SOL trend balance is dropped on load and a saved carry notional is cleared to cash. `tools/flywheel_validation.py` replays BTC only. The SOL rows are gone from `research/data/trend_results.json`.
+
 ## [2.36.0] — 2026-11-29
 
 The 2026-11-28 end-to-end audit release: every HIGH and MEDIUM finding fixed (H4 in an interim form, M5 and M12 in part), 16 of 18 LOW fixed (L14 did not reproduce; L18 is open), and the first increment of the audit spec's three tracks: install and profiles, AI and agent connections, and the visual system. Live trading behaviour and the state layout change only when the operator opts in (`HYDRA_HOME`, `hydra migrate --apply`). Regression tests: `tests/test_account_hardening.py`, `tests/test_first_run.py`, `tests/test_profiles.py`, `tests/test_mcp.py`, `dashboard/src/liveDisplay.test.js`.

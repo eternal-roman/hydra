@@ -81,7 +81,9 @@ Idle cash earns 0% in every arm. A 4% sensitivity is reported, applied to
 - `hydra_history.sqlite`: grain 86400 if present, else 3600 resampled to
   the last close per UTC day. Alternatively `--csv PAIR=path` (date or
   timestamp, close).
-- Pairs: BTC/USD, ETH/USD, ZEC/USD (the default cores).
+- Pairs: BTC/USD, ETH/USD, ZEC/USD (the default cores). SOL is outside
+  this registration. The runner skips it and does not score it, and the
+  engine will not run the sleeve on a SOL pair.
 - Evaluation starts on the first day the sleeve is warm. The same window
   is used for every arm of an asset.
 - **An asset needs ≥ 5 years evaluated.** Below that it is
