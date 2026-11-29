@@ -359,6 +359,24 @@ class TestStartAgentGate(unittest.TestCase):
             "assert ack['success'], ack\n"
         )
 
+    def test_non_admin_child_gets_no_operator_credentials(self):
+        """Security review: a non-admin's engine never inherits the operator's keys."""
+        self._go(
+            "ack = H._handle_start_agent(b, {'jwt': usr, 'mode': 'paper'})\n"
+            "assert ack['success'], ack\n"
+            "env = calls[-1][1]['env']\n"
+            "for name in hydra_auth.CREDENTIAL_ENV:\n"
+            "    assert name not in env, name\n"
+            "assert env['HYDRA_ENV_PATH'].endswith('.hydra-no-env')\n"
+            "assert env['HYDRA_AUTH_DB_PATH'] == hydra_auth.DB_PATH\n"
+            "ack = H._handle_start_agent(b, {'jwt': adm, 'mode': 'demo'})\n"
+            "assert ack['success'], ack\n"
+            "assert calls[-1][1]['env'].get('KRAKEN_API_KEY') == 'operator-key'\n",
+            KRAKEN_API_KEY="operator-key",
+            KRAKEN_API_SECRET="operator-secret",
+            ANTHROPIC_API_KEY="operator-ai",
+        )
+
     def test_stop_signals_the_child(self):
         self._go(
             "ack = H._handle_start_agent(b, {'jwt': adm})\n"
@@ -419,6 +437,7 @@ class TestEngineScope(unittest.TestCase):
         "    async def send(self, raw):\n"
         "        self.sent.append(json.loads(raw))\n"
         "b.auth_token = 'tok'\n"
+        "b.browser_token = 'btok'\n"
         "b.production_mode = False\n"
         "b.clients = set()\n"
         "b.pending = set()\n"
@@ -442,7 +461,7 @@ class TestEngineScope(unittest.TestCase):
     def test_admin_browser_is_promoted(self):
         self._go(
             "ws = WS()\n"
-            "ack = run(ws, {'type': 'auth', 'auth': 'tok', 'jwt': adm})\n"
+            "ack = run(ws, {'type': 'auth', 'auth': 'btok', 'jwt': adm})\n"
             "assert ack['success'] is True, ack\n"
             "assert ws in b.clients\n"
             "assert any(m.get('type') == 'state' for m in ws.sent)\n"
@@ -451,14 +470,14 @@ class TestEngineScope(unittest.TestCase):
     def test_non_admin_browser_gets_no_state_but_keeps_settings(self):
         self._go(
             "ws = WS()\n"
-            "ack = run(ws, {'type': 'auth', 'auth': 'tok', 'jwt': bobt})\n"
+            "ack = run(ws, {'type': 'auth', 'auth': 'btok', 'jwt': bobt})\n"
             "assert ack['success'] is False and ack['code'] == 'engine_not_yours', ack\n"
             "assert ws not in b.clients and ws not in b.pending\n"
             "assert not any(m.get('type') == 'state' or 'pairs' in m for m in ws.sent), ws.sent\n"
-            "ack = run(ws, {'type': 'research_dataset_coverage', 'auth': 'tok', 'jwt': bobt})\n"
+            "ack = run(ws, {'type': 'research_dataset_coverage', 'auth': 'btok', 'jwt': bobt})\n"
             "assert ack['success'] is False and ack['code'] == 'engine_not_yours', ack\n"
             "assert ws not in b.clients\n"
-            "ack = run(ws, {'type': 'change_password', 'auth': 'tok', 'jwt': bobt,\n"
+            "ack = run(ws, {'type': 'change_password', 'auth': 'btok', 'jwt': bobt,\n"
             "               'current_password': 'bob-pass-01', 'new_password': 'bob-pass-02'})\n"
             "assert ack['success'] is True, ack\n"
             "assert ws not in b.clients\n"
@@ -468,15 +487,44 @@ class TestEngineScope(unittest.TestCase):
     def test_browser_without_a_sign_in_is_refused(self):
         self._go(
             "ws = WS()\n"
-            "ack = run(ws, {'type': 'auth', 'auth': 'tok'})\n"
+            "ack = run(ws, {'type': 'auth', 'auth': 'btok'})\n"
             "assert ack['success'] is False and ack['code'] == 'sign_in_required', ack\n"
             "assert ws not in b.clients and ws in b.pending\n"
         )
 
-    def test_non_browser_token_client_is_unchanged(self):
+    def test_local_token_passes_without_an_account(self):
+        """The repo-root token proves the owner's file access (CLI, MCP)."""
         self._go(
             "ws = WS(origin=None)\n"
             "ack = run(ws, {'type': 'auth', 'auth': 'tok'})\n"
+            "assert ack['success'] is True and ws in b.clients, ack\n"
+        )
+
+    def test_dropping_origin_does_not_bypass_the_check(self):
+        """Security review: the served browser token without Origin is not a pass."""
+        self._go(
+            "ws = WS(origin=None)\n"
+            "ack = run(ws, {'type': 'auth', 'auth': 'btok', 'jwt': bobt})\n"
+            "assert ack['success'] is False and ack['code'] == 'engine_not_yours', ack\n"
+            "assert ws not in b.clients\n"
+            "ack = run(ws, {'type': 'research_dataset_coverage', 'auth': 'btok', 'jwt': bobt})\n"
+            "assert ack['success'] is False and ack['code'] == 'engine_not_yours', ack\n"
+            "ws = WS(origin=None)\n"
+            "ack = run(ws, {'type': 'auth', 'auth': 'btok'})\n"
+            "assert ack['success'] is False and ack['code'] == 'sign_in_required', ack\n"
+            "assert not any('pairs' in m for m in ws.sent)\n"
+        )
+
+    def test_production_mode_scopes_a_bare_jwt(self):
+        """Security review: in production a non-admin's own JWT is not enough."""
+        self._go(
+            "b.production_mode = True\n"
+            "ws = WS(origin=None)\n"
+            "ack = run(ws, {'type': 'auth', 'jwt': bobt})\n"
+            "assert ack['success'] is False and ack['code'] == 'engine_not_yours', ack\n"
+            "assert ws not in b.clients\n"
+            "ws = WS(origin=None)\n"
+            "ack = run(ws, {'type': 'auth', 'jwt': adm})\n"
             "assert ack['success'] is True and ws in b.clients, ack\n"
         )
 
@@ -484,7 +532,7 @@ class TestEngineScope(unittest.TestCase):
         self._go(
             "b.owner = 'bob'\n"
             "ws = WS()\n"
-            "ack = run(ws, {'type': 'auth', 'auth': 'tok', 'jwt': bobt})\n"
+            "ack = run(ws, {'type': 'auth', 'auth': 'btok', 'jwt': bobt})\n"
             "assert ack['success'] is True and ws in b.clients, ack\n"
         )
 
@@ -495,7 +543,7 @@ class TestEngineScope(unittest.TestCase):
             "c.execute(\"UPDATE users SET role = 'user' WHERE username = 'auditor'\")\n"
             "c.commit(); c.close()\n"
             "ws = WS()\n"
-            "ack = run(ws, {'type': 'auth', 'auth': 'tok', 'jwt': bobt})\n"
+            "ack = run(ws, {'type': 'auth', 'auth': 'btok', 'jwt': bobt})\n"
             "assert ack['success'] is True, ack\n"
         )
 
@@ -569,3 +617,45 @@ def test_cli_rule_text_matches_the_limits():
 
     assert f"at least {hydra_auth.MIN_PASSWORD_LEN} characters" in hydra_auth.CLI_LENGTH_RULE
     assert f"at most {hydra_auth.MAX_PASSWORD_BYTES} bytes" in hydra_auth.CLI_LENGTH_RULE
+
+
+class TestAccountEnviron(unittest.TestCase):
+    """Security review: an engine for a non-admin runs only on its own keys."""
+
+    def test_non_admin_drops_inherited_credentials(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            r = _run(
+                _env(
+                    Path(tmp),
+                    KRAKEN_API_KEY="operator-key",
+                    KRAKEN_API_SECRET="operator-secret",
+                    ANTHROPIC_API_KEY="operator-ai",
+                    XAI_API_KEY="operator-xai",
+                ),
+                _SETUP + "import os\n"
+                "assert hydra_auth.create_user('bob', 'bob-pass-01', 'user')\n"
+                "bob = hydra_auth.get_user('bob')\n"
+                "assert hydra_auth.save_api_keys(bob['id'], 'xai', 'xai-...abcd', 'xai-' + 'B' * 30)\n"
+                "assert hydra_auth.runs_for_operator(None) is True\n"
+                "assert hydra_auth.runs_for_operator('auditor') is True\n"
+                "assert hydra_auth.runs_for_operator('ghost') is False\n"
+                "assert hydra_auth.prepare_account_environ('bob') is False\n"
+                "assert 'KRAKEN_API_KEY' not in os.environ\n"
+                "assert 'KRAKEN_API_SECRET' not in os.environ\n"
+                "assert 'ANTHROPIC_API_KEY' not in os.environ\n"
+                "assert os.environ['XAI_API_KEY'].startswith('xai-B')\n"
+                "print('OK')\n",
+            )
+            self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+
+    def test_operator_keeps_its_environment(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            r = _run(
+                _env(Path(tmp), KRAKEN_API_KEY="operator-key"),
+                _SETUP + "import os\n"
+                "assert hydra_auth.prepare_account_environ('auditor') is True\n"
+                "assert os.environ['KRAKEN_API_KEY'] == 'operator-key'\n"
+                "assert hydra_auth.prepare_account_environ(None) is True\n"
+                "print('OK')\n",
+            )
+            self.assertEqual(r.returncode, 0, r.stderr + r.stdout)

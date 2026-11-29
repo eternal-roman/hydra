@@ -7294,9 +7294,17 @@ def main():
     login_ws = DashboardBroadcaster(port=args.ws_port, host_mode=run_mode, owner=args.user)
     login_ws.start()
     print(f"  [WS] Login server starting on ws://{login_ws.host}:{login_ws.port}")
-    if not args.demo:
-        import hydra_auth
+    import hydra_auth
 
+    # Security review (v2.36.0): an engine run for a non-admin account
+    # (`--user`, e.g. one started from Settings) must not run on the
+    # operator's exchange or AI keys. It drops every inherited credential and
+    # loads only that account's own saved keys. The operator's engine (no
+    # --user, or an admin) loads the saved admin profile as before.
+    operator = hydra_auth.runs_for_operator(args.user)
+    if not operator:
+        hydra_auth.prepare_account_environ(args.user)
+    elif not args.demo:
         # Saved keys stay encrypted on disk. This process reads them
         # into its own environment and does not write them out.
         hydra_auth.apply_saved_profile_to_environ()
@@ -7341,16 +7349,23 @@ def main():
     if not args.paper and not args.demo:
         print("  Dead man's switch will be active.")
     if args.user and not args.demo:
-        # The account's own AI keys (Settings), unless the environment has them.
-        hydra_auth.apply_ai_keys_for_username(args.user)
+        if operator:
+            # The account's own AI keys (Settings), unless the environment has them.
+            hydra_auth.apply_ai_keys_for_username(args.user)
         keys = hydra_auth.get_api_keys_by_username(args.user, "kraken")
         if keys:
             os.environ["KRAKEN_API_KEY"] = keys["api_key"]
             os.environ["KRAKEN_API_SECRET"] = keys["api_secret"]
             print(f"  [AUTH] Injected Kraken API keys for user '{args.user}'")
-        else:
+        elif operator:
             print(
                 f"  [AUTH] WARNING: No API keys found for user '{args.user}'. Falling back to default env."
+            )
+        else:
+            # Fail closed: never the operator's key for another account.
+            print(
+                f"  [AUTH] No Kraken key saved for '{args.user}'. This engine runs "
+                "without exchange credentials."
             )
     print()
     _hold_agent_lock(run_mode, args.ws_port, args.user)

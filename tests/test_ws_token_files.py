@@ -44,15 +44,16 @@ class TokenFileWriteTests(unittest.TestCase):
         return json.loads((self.root / rel).read_text())["token"]
 
     def test_writes_root_and_public(self):
+        """Root files carry the local token; served files the browser token."""
         b = self._make_broadcaster()
-        for p in ("hydra_ws_token.json", "dashboard/public/hydra_ws_token.json"):
-            self.assertTrue((self.root / p).exists(), f"{p} should be written")
-            self.assertEqual(self._token(p), b.auth_token)
+        self.assertEqual(self._token("hydra_ws_token.json"), b.auth_token)
+        self.assertEqual(self._token("dashboard/public/hydra_ws_token.json"), b.browser_token)
+        self.assertNotEqual(b.auth_token, b.browser_token)
 
     def test_default_port_also_writes_its_per_port_file(self):
         b = self._make_broadcaster()
-        for p in ("hydra_ws_token_8765.json", "dashboard/public/hydra_ws_token_8765.json"):
-            self.assertEqual(self._token(p), b.auth_token)
+        self.assertEqual(self._token("hydra_ws_token_8765.json"), b.auth_token)
+        self.assertEqual(self._token("dashboard/public/hydra_ws_token_8765.json"), b.browser_token)
 
     def test_dist_skipped_without_sentinel(self):
         # No dashboard/dist/index.html → dist/hydra_ws_token.json should NOT be
@@ -66,19 +67,18 @@ class TokenFileWriteTests(unittest.TestCase):
         (self.root / "dashboard/dist").mkdir(parents=True, exist_ok=True)
         (self.root / "dashboard/dist/index.html").write_text("<html></html>")
         b = self._make_broadcaster()
-        self.assertEqual(self._token("dashboard/dist/hydra_ws_token.json"), b.auth_token)
+        self.assertEqual(self._token("dashboard/dist/hydra_ws_token.json"), b.browser_token)
 
-    def test_dist_token_matches_root_token(self):
-        # When sentinel is present, all three files must carry the same token.
+    def test_served_files_never_carry_the_local_token(self):
+        # The files a web server can hand to anyone hold only the browser
+        # token; the local (file-access) token stays in the repo root.
         (self.root / "dashboard/dist").mkdir(parents=True, exist_ok=True)
         (self.root / "dashboard/dist/index.html").write_text("<html></html>")
         b = self._make_broadcaster()
-        for p in (
-            "hydra_ws_token.json",
-            "dashboard/public/hydra_ws_token.json",
-            "dashboard/dist/hydra_ws_token.json",
-        ):
-            self.assertEqual(self._token(p), b.auth_token, f"{p} drifted from auth_token")
+        for p in ("dashboard/public/hydra_ws_token.json", "dashboard/dist/hydra_ws_token.json"):
+            self.assertEqual(self._token(p), b.browser_token, p)
+            self.assertNotIn(b.auth_token, (self.root / p).read_text())
+        self.assertEqual(self._token("hydra_ws_token.json"), b.auth_token)
 
 
 class PerPortTokenTests(unittest.TestCase):
@@ -110,11 +110,12 @@ class PerPortTokenTests(unittest.TestCase):
         parent = self._make(8765)
         child = self._make(8766)
         self.assertNotEqual(parent.auth_token, child.auth_token)
-        for rel in ("hydra_ws_token.json", "dashboard/public/hydra_ws_token.json"):
-            body = json.loads((self.root / rel).read_text())
-            self.assertEqual(body["token"], parent.auth_token, rel)
+        body = json.loads((self.root / "hydra_ws_token.json").read_text())
+        self.assertEqual(body["token"], parent.auth_token)
+        body = json.loads((self.root / "dashboard/public/hydra_ws_token.json").read_text())
+        self.assertEqual(body["token"], parent.browser_token)
         body = json.loads((self.root / "dashboard/public/hydra_ws_token_8766.json").read_text())
-        self.assertEqual(body["token"], child.auth_token)
+        self.assertEqual(body["token"], child.browser_token)
 
     def test_child_removes_only_its_own_files_on_stop(self):
         parent = self._make(8765)
@@ -122,7 +123,8 @@ class PerPortTokenTests(unittest.TestCase):
         child.stop()
         self.assertFalse((self.root / "dashboard/public/hydra_ws_token_8766.json").exists())
         body = json.loads((self.root / "dashboard/public/hydra_ws_token.json").read_text())
-        self.assertEqual(body["token"], parent.auth_token)
+        self.assertEqual(body["token"], parent.browser_token)
+        self.assertFalse((self.root / "hydra_ws_token_8766.json").exists())
 
 
 if __name__ == "__main__":

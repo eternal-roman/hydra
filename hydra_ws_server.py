@@ -258,6 +258,13 @@ class DashboardBroadcaster:
         # the dispatch channel against dashboard-XSS-chain attacks even
         # though the socket is bound to 127.0.0.1.
         self.auth_token = secrets.token_hex(32)
+        # Two credentials (security review, v2.36.0). `auth_token` is the
+        # LOCAL token: written only to the repo-root token files (0600), so
+        # holding it proves the owner's file access (CLI tools, hydra_mcp,
+        # tests). `browser_token` is the one the dashboard fetches over HTTP
+        # from dashboard/public and dist, which anyone who can load the page
+        # can read, so it never exempts a socket from the account check.
+        self.browser_token = secrets.token_hex(32)
         # Seconds a socket may sit unauthenticated before it is closed.
         self.auth_grace_s = float(os.environ.get("HYDRA_WS_AUTH_GRACE_S", "10"))
         self.TOKEN_FILES, self.TOKEN_FILE_SENTINELS = self._token_paths(port)
@@ -676,8 +683,9 @@ class DashboardBroadcaster:
         phrase LIVE_CONFIRM_PHRASE in `confirm`, and a free live state
         directory. Every mode refuses a state directory another agent
         holds. The child is this interpreter running this checkout's
-        `hydra_agent.py` with `--user`, so it loads only that account's
-        saved Kraken key.
+        `hydra_agent.py` with `--user`. A non-admin's child inherits no
+        exchange or AI credential and no .env, so it runs only on that
+        account's own saved keys.
         """
         jwt_token = payload.get("jwt")
         if not jwt_token:
@@ -771,6 +779,16 @@ class DashboardBroadcaster:
         child_env = {
             k: v for k, v in os.environ.items() if k not in ("HYDRA_STATE_DIR", "HYDRA_STATE_MODE")
         }
+        if caller.get("role") != "admin":
+            # Security review (v2.36.0): an engine for a non-admin account must
+            # not run on the operator's exchange or AI keys, which would show
+            # the operator's real balances and spend the operator's AI quota.
+            # It gets no inherited credential and does not re-read the
+            # operator's .env; the child loads only that account's own saved
+            # keys (hydra_agent.main, prepare_account_environ).
+            for name in hydra_auth.CREDENTIAL_ENV:
+                child_env.pop(name, None)
+            child_env["HYDRA_ENV_PATH"] = str(AGENT_SCRIPT.parent / ".hydra-no-env")
         if target_dir is not None and hydra_platform.hydra_home() is not None:
             child_env["HYDRA_STATE_DIR"] = str(target_dir)
             child_env["HYDRA_STATE_MODE"] = mode
@@ -821,21 +839,34 @@ class DashboardBroadcaster:
             return {"success": False, "error": f"{type(e).__name__}: {e}"}
 
     def _token_paths(self, port: int):
-        """(token paths, sentinel map) for this port under `_token_root()`."""
+        """(token paths, sentinel map) for this port under `_token_root()`.
+
+        Also records which paths the dashboard serves over HTTP: those get
+        the browser token, the repo-root files the local token.
+        """
         root = _token_root()
         paths = []
         sentinels = {}
+        served = set()
         for name in token_file_names(port):
             paths.append(root / name)
-            paths.append(root / "dashboard" / "public" / name)
+            public = root / "dashboard" / "public" / name
             dist = root / "dashboard" / "dist" / name
-            paths.append(dist)
+            paths.extend((public, dist))
+            served.update((public, dist))
             sentinels[dist] = root / "dashboard" / "dist" / "index.html"
+        self._served_token_paths = frozenset(served)
         return tuple(paths), sentinels
 
+    def _token_for_path(self, path) -> str:
+        served = getattr(self, "_served_token_paths", frozenset())
+        if path in served:
+            return getattr(self, "browser_token", self.auth_token)
+        return self.auth_token
+
     def _write_token_files(self) -> None:
-        payload = json.dumps({"token": self.auth_token})
         for path in self.TOKEN_FILES:
+            payload = json.dumps({"token": self._token_for_path(path)})
             sentinel = self.TOKEN_FILE_SENTINELS.get(path)
             if sentinel is not None and not sentinel.exists():
                 # Dev-only checkout (no production build); skip silently
@@ -904,7 +935,9 @@ class DashboardBroadcaster:
         if self.port != DEFAULT_WS_PORT:
             for path in self.TOKEN_FILES:
                 try:
-                    if path.is_file() and self.auth_token in path.read_text(encoding="utf-8"):
+                    if path.is_file() and self._token_for_path(path) in path.read_text(
+                        encoding="utf-8"
+                    ):
                         path.unlink()
                 except OSError:
                     pass
@@ -930,26 +963,45 @@ class DashboardBroadcaster:
             return True  # non-browser client (tests, CLI)
         return any(origin.startswith(p) for p in self.ALLOWED_ORIGIN_PREFIXES)
 
+    def _holds_local_token(self, msg: dict) -> bool:
+        """True when `msg` carries the repo-root (file-access) token."""
+        provided = msg.get("auth", "")
+        return isinstance(provided, str) and secrets.compare_digest(provided, self.auth_token)
+
     def _client_authenticated(self, msg: dict) -> bool:
-        """True when `msg` carries a valid credential for this process."""
+        """True when `msg` carries a valid credential for this process.
+
+        The local token always counts. Production mode otherwise needs a
+        valid JWT; token mode accepts the browser token too. Which engine
+        state the socket may then see is `_view_denied`'s decision.
+        """
+        if self._holds_local_token(msg):
+            return True
         if self.production_mode:
             jwt_token = msg.get("jwt")
             return bool(jwt_token and hydra_auth.verify_token(jwt_token))
         provided = msg.get("auth", "")
-        return isinstance(provided, str) and secrets.compare_digest(provided, self.auth_token)
+        browser = getattr(self, "browser_token", None)
+        return (
+            isinstance(provided, str)
+            and isinstance(browser, str)
+            and secrets.compare_digest(provided, browser)
+        )
 
     def _view_denied(self, websocket, msg: dict) -> Optional[dict]:
         """None when this socket may receive this engine's state (H4).
 
-        A non-browser client (no Origin: tests, CLI tools) that holds the
-        per-process token has the same file access as the owner and passes,
-        as before. A browser must also carry a JWT for an account that may
-        view the engine: an admin, the engine's `owner`, or, on an
-        operator engine (no owner) in a database with no confirmed admin,
-        any account (a legacy install whose only account was made with
-        `create-user` and no --admin).
+        Only the LOCAL token (repo-root file, owner file access) passes
+        without an account. Every other credential, the browser token the
+        dashboard serves over HTTP or a bare JWT in production mode, must
+        come with a JWT for an account that may view the engine: an admin,
+        the engine's `owner`, or, on an operator engine (no owner) in a
+        database with no confirmed admin, any account (a legacy install
+        whose only account was made with `create-user` and no --admin).
+        The Origin header plays no part: a client chooses whether to send
+        one (security review, v2.36.0).
         """
-        if not self._request_origin(websocket):
+        if self._holds_local_token(msg):
             return None
         jwt_token = msg.get("jwt")
         info = (

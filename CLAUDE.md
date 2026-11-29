@@ -90,7 +90,7 @@ Execution-path bullets below give the rule. The full text, with the failure behi
 **Pairs, config and auth**
 - **Pair identity has one source of truth**: `hydra_pair_registry.PairRegistry`. Never re-implement an alias dict. CLI schema drift skips a pair loudly, never falls back to a literal.
 - **Roles, not literal pair names, in coordinator/agent logic** (`stable_sol`, `stable_btc`, `bridge`). Every `STABLE_QUOTES` member is $1; switching the default quote is a config flip.
-- **The dashboard WS authenticates BOTH directions** — an unauthenticated socket receives nothing (no `latest_state`, no broadcast) and closes after `HYDRA_WS_AUTH_GRACE_S`; auth, not loopback binding, protects the account, and nothing is restored on connect behind `_origin_allowed`. A browser socket also needs a JWT for an account that may view that engine (admin or the engine's `--user` owner); others get Settings only, never state. Full invariant: `.claude/rules/dashboard-ws.md`.
+- **The dashboard WS authenticates BOTH directions** — an unauthenticated socket receives nothing (no `latest_state`, no broadcast) and closes after `HYDRA_WS_AUTH_GRACE_S`; auth, not loopback binding, protects the account, and nothing is restored on connect behind `_origin_allowed`. Only the repo-root (local) token skips the account check; the browser token the dashboard serves over HTTP, or a bare JWT, needs an account that may view that engine (admin or the engine's `--user` owner). Others get Settings only, never state, whatever Origin they send. An engine for a non-admin account runs on that account's own keys only, never the operator's. Full invariant: `.claude/rules/dashboard-ws.md`.
 
 ## Pointers and tooling
 

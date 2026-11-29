@@ -633,6 +633,51 @@ def apply_saved_profile_to_environ() -> None:
     apply_ai_keys_to_environ(user_id)
 
 
+# Every environment variable that carries an exchange or AI credential.
+# An engine run for a non-admin account starts with none of them
+# (prepare_account_environ, and the Settings launcher's child env).
+CREDENTIAL_ENV = (
+    "KRAKEN_API_KEY",
+    "KRAKEN_API_SECRET",
+    "KRAKEN_SECRET",
+    "COINBASE_API_KEY",
+    "COINBASE_API_SECRET",
+    "ANTHROPIC_API_KEY",
+    "XAI_API_KEY",
+    "OPENAI_API_KEY",
+)
+
+
+def runs_for_operator(username: Optional[str]) -> bool:
+    """True when an engine for `username` may use the operator's credentials.
+
+    No --user (the operator's own engine) or an admin account: yes. Any other
+    account, including one the DB does not know: no (fail closed).
+    """
+    if not username:
+        return True
+    user = get_user(username)
+    return bool(user) and user.get("role") == "admin"
+
+
+def prepare_account_environ(username: Optional[str]) -> bool:
+    """Load the credentials an engine for `username` may use. Returns operator?
+
+    The operator (or an admin): the saved admin profile, as before; a
+    variable already set wins. Any other account: every inherited
+    credential is removed first, then only that account's own saved AI keys
+    load (its Kraken key is injected by the caller). Never reads or prints a
+    secret value.
+    """
+    if runs_for_operator(username):
+        apply_saved_profile_to_environ()
+        return True
+    for name in CREDENTIAL_ENV:
+        os.environ.pop(name, None)
+    apply_ai_keys_for_username(username or "")
+    return False
+
+
 # AI provider keys saved from Settings (v2.36.0). Stored like exchange
 # keys: the key itself encrypted in api_secret_encrypted, a masked hint in
 # api_key. Loaded into the process at start; a variable already set wins.
