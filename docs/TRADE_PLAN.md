@@ -89,9 +89,9 @@ Replaces opt-in `HYDRA_REGIME_SELECTIVE` (weaker floor, no ride-through).
 | Long + `TREND_DOWN` (or `VOLATILE` with the EMA downtrend underneath) → force SELL | Bag-holding dumps | Defensive flatten (session CB still separate) |
 | Mid-`TREND_UP` SELL → HOLD unless extreme overbought | Noise fade-outs that cut winners | Extreme-RSI / reason-tagged exits still fire |
 
-Friction gate, 15% drawdown breaker, limit post-only, Kelly sizing, AI brain,
-and R1–R11 are **unchanged**. Rails re-apply on `execute_signal` so brain /
-coordinator cannot bypass.
+Friction gate, drawdown limit (when Settings sets one), limit post-only,
+Kelly sizing, AI brain, and R1–R11 are **unchanged**. Rails re-apply on
+`execute_signal` so brain / coordinator cannot bypass.
 
 ### Decision tree
 

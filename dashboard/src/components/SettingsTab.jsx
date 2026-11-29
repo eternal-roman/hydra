@@ -562,6 +562,10 @@ export default function SettingsTab({
   };
 
   const handleChangePassword = () => {
+    if (newPassword.length < 8) {
+      setStatus({ type: "error", msg: "Password must be at least 8 characters." });
+      return;
+    }
     setChangingPassword(true);
     setStatus(null);
     const ok = wsSend({

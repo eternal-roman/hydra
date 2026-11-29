@@ -3393,6 +3393,7 @@ class HydraEngine:
         vol_current = self.candles[-1].volume if self.candles else 0.0
         vol_window = self.candles[-20:] if self.candles else []
         vol_avg = (sum(c.volume for c in vol_window) / len(vol_window)) if vol_window else 0.0
+        daily_score = self.daily_trend_score()
 
         state = {
             "tick": self.tick_count,
@@ -3433,6 +3434,12 @@ class HydraEngine:
             "trend": {
                 "ema20": round(ema20, 8),
                 "ema50": round(ema50, 8),
+            },
+            "trend_overlay": {
+                "enabled": bool(self.trend_overlay),
+                "score": round(daily_score, 2) if daily_score is not None else None,
+                "long": self.daily_trend_long(),
+                "vol_mult": round(self._trend_vol_multiplier(), 2),
             },
             "volatility": {
                 "atr": round(atr_val, 8),

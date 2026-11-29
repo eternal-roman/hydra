@@ -37,6 +37,8 @@ import {
   shouldRevertAgentUrl,
   tokenUrlsFor,
   TRADABLE_FALSE_TITLE,
+  drawdownLimitCell,
+  trendOverlayBadge,
   wsPortOf,
 } from "./liveDisplay.js";
 
@@ -240,13 +242,15 @@ test("Settings defaults to exchanges when keys are missing, else trading, and ho
   assert.equal(defaultSettingsSection("ready", "unknown"), "trading");
 });
 
-test("Kraken key badge reflects demo, missing/unreadable, connected, or saved", () => {
+test("Kraken key badge reflects demo, missing/unreadable, connected, saved, or checking", () => {
   assert.equal(krakenKeyBadge("missing", null, "demo").label, "Not used in demo");
   assert.equal(krakenKeyBadge("unreadable", null, "live").tone, "danger");
   assert.equal(krakenKeyBadge("missing", null, "live").tone, "warn");
   assert.equal(krakenKeyBadge("", { ok: true }, "live").label, "Connected");
   assert.equal(krakenKeyBadge("", { ok: false, message: "lockout" }, "live").label, "Check key");
-  assert.equal(krakenKeyBadge("", null, "live").label, "Saved");
+  assert.equal(krakenKeyBadge("ready", null, "live").label, "Saved");
+  assert.equal(krakenKeyBadge("", null, "live").label, "Checking…");
+  assert.equal(krakenKeyBadge("", null, "live").tone, "muted");
 });
 
 test("jwtSubject extracts sub safely and returns empty string on invalid tokens", () => {
@@ -295,4 +299,20 @@ test("isTradingPrefsDirty detects cancel toggle, drawdown toggle, and limit edit
   assert.equal(isTradingPrefsDirty(saved, true, true, 12.5), true);
   assert.equal(isTradingPrefsDirty(saved, false, false, 12.5), true);
   assert.equal(isTradingPrefsDirty(saved, false, true, 15), true);
+});
+
+test("drawdownLimitCell reflects Settings prefs and never hardcodes 15%", () => {
+  assert.deepEqual(drawdownLimitCell(null), { text: "Off", active: false });
+  assert.deepEqual(drawdownLimitCell({ drawdown_limit_pct: null }), { text: "Off", active: false });
+  assert.deepEqual(drawdownLimitCell({ drawdown_limit_pct: 25 }), { text: "25% DD", active: true });
+  assert.deepEqual(drawdownLimitCell({ drawdown_limit_pct: 12.5 }), { text: "12.5% DD", active: true });
+});
+
+test("trendOverlayBadge reflects long, vol-scaled long, flat, warmup, and off states", () => {
+  assert.equal(trendOverlayBadge(null), null);
+  assert.equal(trendOverlayBadge({ enabled: false, score: 0.8, long: null, vol_mult: 1 }).label, "DAILY OFF");
+  assert.equal(trendOverlayBadge({ enabled: true, score: 0.8, long: true, vol_mult: 1.0 }).label, "DAILY LONG");
+  assert.equal(trendOverlayBadge({ enabled: true, score: 1.0, long: true, vol_mult: 0.65 }).label, "DAILY LONG · 0.65×");
+  assert.equal(trendOverlayBadge({ enabled: true, score: 0.2, long: false, vol_mult: 1.0 }).label, "DAILY FLAT");
+  assert.equal(trendOverlayBadge({ enabled: true, score: null, long: null, vol_mult: 1.0 }).label, "DAILY WARMUP");
 });

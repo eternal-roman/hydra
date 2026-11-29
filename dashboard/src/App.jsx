@@ -7,10 +7,12 @@ import {
   aiChipLabel,
   currentDrawdownPct,
   displaySignal,
+  drawdownLimitCell,
   fmtInd,
   fmtPrice,
   deadManCell,
   finitePct,
+  trendOverlayBadge,
   accountPanelNotice,
   engineModeOf,
   loginModeDefault,
@@ -203,10 +205,10 @@ function QuantumIcon({ active = true, size = 14, color }) {
 
 function StatCard({ label, value, unit, color = COLORS.text }) {
   return (
-    <div style={{ padding: "12px 16px", background: COLORS.panel, border: `1px solid ${COLORS.panelBorder}`, borderRadius: 8, flex: "1 1 0" }}>
-      <div style={{ fontSize: 10, color: COLORS.textDim, textTransform: "uppercase", letterSpacing: "0.08em", marginBottom: 4, fontFamily: mono }}>{label}</div>
-      <div style={{ fontSize: 20, fontWeight: 700, color, fontFamily: heading, letterSpacing: "-0.02em" }}>
-        {value}<span style={{ fontSize: 11, fontWeight: 400, opacity: 0.6, marginLeft: 2 }}>{unit}</span>
+    <div style={{ padding: "14px 16px", background: COLORS.panel, border: `1px solid ${COLORS.panelBorder}`, borderRadius: 10, flex: "1 1 0" }}>
+      <div style={{ fontSize: 11, color: COLORS.textDim, textTransform: "uppercase", letterSpacing: "0.08em", marginBottom: 6, fontFamily: mono }}>{label}</div>
+      <div style={{ fontSize: 22, fontWeight: 700, color, fontFamily: heading, letterSpacing: "-0.02em", lineHeight: 1.15 }}>
+        {value}<span style={{ fontSize: 12, fontWeight: 400, opacity: 0.65, marginLeft: 3 }}>{unit}</span>
       </div>
     </div>
   );
@@ -2611,13 +2613,13 @@ export function HydraDashboard({ jwtToken, onLogout, keysStatus = "", role = "",
       ) : null}
 
       {activeTab === "LIVE" && isLoaded && (
-        <div style={{ padding: "16px 24px", animation: "hc-dashboard-fade-in 0.8s ease-out forwards" }}>
+        <div style={{ padding: "18px 24px", animation: "hc-dashboard-fade-in 0.8s ease-out forwards" }}>
           <style>{`@keyframes hc-dashboard-fade-in { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: translateY(0); } }`}</style>
           {/* Full grid — stats span top, then pair panels + sidebar below */}
-          <div className="hydra-live-grid" style={{ display: "grid", gap: 12, alignItems: "start" }}>
+          <div className="hydra-live-grid" style={{ display: "grid", gap: 14, alignItems: "start" }}>
             {/* Stats Row — spans both columns for edge-to-edge alignment.
                 Hydra-only toggle gates Fills / Win Rate / P&L cards. */}
-            <div className="hydra-stat-row" style={{ gridColumn: "1 / -1", display: "flex", gap: 8, alignItems: "stretch" }}>
+            <div className="hydra-stat-row" style={{ gridColumn: "1 / -1", display: "flex", gap: 10, alignItems: "stretch" }}>
               <button
                 onClick={() => {
                   const next = !hydraOnly;
@@ -2666,39 +2668,54 @@ export function HydraDashboard({ jwtToken, onLogout, keysStatus = "", role = "",
                 sidebar cards. A journal-derived equity-curve drawdown that respects
                 the Hydra-only toggle is on the v2.21.0 backlog. */}
             {/* LEFT: Pair panels + equity + trade log */}
-            <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+            <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
               {pairNames.map((pair) => {
                 const ps = pairs[pair];
                 const sig = ps.signal || {};
                 const port = ps.portfolio || {};
                 const pos = ps.position || {};
                 const ind = ps.indicators || {};
+                const overlay = trendOverlayBadge(ps.trend_overlay);
+                const overlayColor = overlay?.tone === "buy" ? COLORS.buy
+                  : overlay?.tone === "warn" ? COLORS.warn
+                  : COLORS.textMuted;
 
                 return (
-                  <div key={pair} style={{ background: COLORS.panel, border: `1px solid ${COLORS.panelBorder}`, borderRadius: 10, padding: 16 }}>
+                  <div key={pair} style={{ background: COLORS.panel, border: `1px solid ${COLORS.panelBorder}`, borderRadius: 10, padding: 18 }}>
                     {/* Pair header */}
-                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10 }}>
-                      <div style={{ display: "flex", alignItems: "baseline", gap: 10 }}>
-                        <span style={{ fontSize: 16, fontWeight: 700, fontFamily: heading, color: COLORS.text }}>{pair}</span>
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 10, marginBottom: 12 }}>
+                      <div style={{ display: "flex", alignItems: "baseline", flexWrap: "wrap", gap: 10 }}>
+                        <span style={{ fontSize: 17, fontWeight: 700, fontFamily: heading, color: COLORS.text }}>{pair}</span>
                         <span style={{ fontSize: 22, fontWeight: 700, fontFamily: mono, color: COLORS.text }}>{fmtPrice(ps.price || 0, pairPrefix(pair))}</span>
                         {ps.tradable === false && (
                           <span title={TRADABLE_FALSE_TITLE}
-                                style={{ fontSize: 9, fontFamily: mono, color: COLORS.warn,
-                                         background: `${COLORS.warn}18`, padding: "2px 6px",
-                                         borderRadius: 3, letterSpacing: "0.08em", fontWeight: 700 }}>
+                                style={{ fontSize: 10, fontFamily: mono, color: COLORS.warn,
+                                         background: `${COLORS.warn}18`, padding: "2px 7px",
+                                         borderRadius: 4, letterSpacing: "0.06em", fontWeight: 700 }}>
                             ENTRIES BLOCKED
                           </span>
                         )}
                         {ps.exit_only === true && (
                           <span title="Exit only: new entries are blocked. Sells are still allowed."
-                                style={{ fontSize: 9, fontFamily: mono, color: COLORS.warn,
-                                         background: `${COLORS.warn}18`, padding: "2px 6px",
-                                         borderRadius: 3, letterSpacing: "0.08em", fontWeight: 700 }}>
+                                style={{ fontSize: 10, fontFamily: mono, color: COLORS.warn,
+                                         background: `${COLORS.warn}18`, padding: "2px 7px",
+                                         borderRadius: 4, letterSpacing: "0.06em", fontWeight: 700 }}>
                             EXIT-ONLY
                           </span>
                         )}
                       </div>
-                      <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                      <div style={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
+                        {overlay && (
+                          <span title={overlay.detail}
+                                style={{ fontSize: 10, fontFamily: mono, fontWeight: 700,
+                                         color: overlayColor,
+                                         background: `${overlayColor}18`,
+                                         border: `1px solid ${overlayColor}40`,
+                                         padding: "2px 7px", borderRadius: 4,
+                                         letterSpacing: "0.05em", textTransform: "uppercase" }}>
+                            {overlay.label}
+                          </span>
+                        )}
                         <div style={{ width: 7, height: 7, borderRadius: "50%", background: regimeColor(ps.regime),
                                       boxShadow: `0 0 12px ${regimeColor(ps.regime)}cc, 0 0 4px ${regimeColor(ps.regime)}` }} />
                         <span style={{ fontSize: 11, fontWeight: 700, color: regimeColor(ps.regime), fontFamily: mono,
@@ -2707,8 +2724,8 @@ export function HydraDashboard({ jwtToken, onLogout, keysStatus = "", role = "",
                         </span>
                         {ps.strategy && (
                           <span style={{ fontSize: 11, fontFamily: mono, color: COLORS.text,
-                                         background: `${regimeColor(ps.regime)}26`, padding: "2px 7px",
-                                         borderRadius: 3, letterSpacing: "0.05em", textTransform: "uppercase",
+                                         background: `${regimeColor(ps.regime)}26`, padding: "2px 8px",
+                                         borderRadius: 4, letterSpacing: "0.05em", textTransform: "uppercase",
                                          boxShadow: `0 0 8px ${regimeColor(ps.regime)}30` }}>
                             {ps.strategy.replace("_", " ")}
                           </span>
@@ -2835,78 +2852,78 @@ export function HydraDashboard({ jwtToken, onLogout, keysStatus = "", role = "",
                     })()}
 
                     {/* Signal + Position + Equity row */}
-                    <div className="hydra-signal-row" style={{ display: "flex", gap: 16, marginTop: 10 }}>
+                    <div className="hydra-signal-row" style={{ display: "flex", gap: 18, marginTop: 14, paddingTop: 12, borderTop: `1px solid ${COLORS.panelBorder}` }}>
                       {/* Signal */}
-                      <div style={{ flex: 1 }}>
+                      <div style={{ flex: 1, minWidth: 0 }}>
                         <ConfidenceMeter confidence={sig.confidence || 0} signal={sig.action || "HOLD"} positionSize={pos.size} />
                         {ps.cross_pair_override && ps.cross_pair_override.confluence_source && (
                           <div style={{ marginTop: 4, display: "inline-flex", alignItems: "center", gap: 6,
                                         fontSize: 10, fontFamily: mono, color: COLORS.accent,
-                                        background: `${COLORS.accent}18`, padding: "2px 6px", borderRadius: 3,
+                                        background: `${COLORS.accent}18`, padding: "2px 7px", borderRadius: 4,
                                         letterSpacing: "0.04em", fontWeight: 700 }}
                                title={`Rule 4 confluence: ${ps.cross_pair_override.confluence_source.source_pair} conf ${ps.cross_pair_override.confluence_source.other_conf}`}>
                             ρ={(ps.cross_pair_override.confluence_source.rho ?? 0).toFixed(2)}
                             &nbsp;↑ +{(ps.cross_pair_override.confluence_source.bonus ?? 0).toFixed(3)}
                           </div>
                         )}
-                        <div style={{ fontSize: 11, color: COLORS.textMuted, fontFamily: mono, lineHeight: 1.4 }}>{sig.reason || ""}</div>
+                        <div style={{ fontSize: 11, color: COLORS.textMuted, fontFamily: mono, lineHeight: 1.5, marginTop: 2 }}>{sig.reason || ""}</div>
                       </div>
                       {/* Position */}
-                      <div className="hydra-signal-col" style={{ minWidth: 170, borderLeft: `1px solid ${COLORS.panelBorder}`, paddingLeft: 16 }}>
-                        <div style={{ fontSize: 10, color: COLORS.textDim, textTransform: "uppercase", fontFamily: mono, marginBottom: 4 }}>Position</div>
+                      <div className="hydra-signal-col" style={{ minWidth: 175, borderLeft: `1px solid ${COLORS.panelBorder}`, paddingLeft: 16 }}>
+                        <div style={{ fontSize: 11, color: COLORS.textDim, textTransform: "uppercase", fontFamily: mono, letterSpacing: "0.06em", marginBottom: 6 }}>Position</div>
                         {pos.size > 0 ? (
                           <>
-                            <div style={{ fontSize: 14, fontWeight: 700, fontFamily: mono }}>{pos.size.toFixed(8)}</div>
-                            <div style={{ fontSize: 10, color: COLORS.textDim, fontFamily: mono }}>@ {fmtPrice(pos.avg_entry || 0, pairPrefix(pair))}</div>
-                            <div style={{ fontSize: 12, fontWeight: 700, fontFamily: mono, color: (pos.unrealized_pnl || 0) >= 0 ? COLORS.buy : COLORS.sell, marginTop: 2 }}>
+                            <div style={{ fontSize: 15, fontWeight: 700, fontFamily: mono }}>{pos.size.toFixed(8)}</div>
+                            <div style={{ fontSize: 11, color: COLORS.textDim, fontFamily: mono, marginTop: 2 }}>@ {fmtPrice(pos.avg_entry || 0, pairPrefix(pair))}</div>
+                            <div style={{ fontSize: 12, fontWeight: 700, fontFamily: mono, color: (pos.unrealized_pnl || 0) >= 0 ? COLORS.buy : COLORS.sell, marginTop: 4 }}>
                               {fmtPrice(Math.abs(pos.unrealized_pnl || 0), (pos.unrealized_pnl || 0) >= 0 ? "+" + pairPrefix(pair) : "-" + pairPrefix(pair))}
                             </div>
                           </>
                         ) : (
-                          <div style={{ fontSize: 11, color: COLORS.textMuted, fontFamily: mono }}>Flat</div>
+                          <div style={{ fontSize: 12, color: COLORS.textMuted, fontFamily: mono }}>Flat</div>
                         )}
                       </div>
                       {/* Equity */}
-                      <div className="hydra-signal-col" style={{ minWidth: 110, borderLeft: `1px solid ${COLORS.panelBorder}`, paddingLeft: 16 }}>
-                        <div style={{ fontSize: 10, color: COLORS.textDim, textTransform: "uppercase", fontFamily: mono, marginBottom: 4 }}>Balance</div>
-                        <div style={{ fontSize: 14, fontWeight: 700, fontFamily: mono }}>{fmtPrice(port.equity || 0, pairPrefix(pair))}</div>
-                        <div style={{ fontSize: 11, fontFamily: mono, color: (port.pnl_pct || 0) >= 0 ? COLORS.buy : COLORS.sell }}>
+                      <div className="hydra-signal-col" style={{ minWidth: 120, borderLeft: `1px solid ${COLORS.panelBorder}`, paddingLeft: 16 }}>
+                        <div style={{ fontSize: 11, color: COLORS.textDim, textTransform: "uppercase", fontFamily: mono, letterSpacing: "0.06em", marginBottom: 6 }}>Balance</div>
+                        <div style={{ fontSize: 15, fontWeight: 700, fontFamily: mono }}>{fmtPrice(port.equity || 0, pairPrefix(pair))}</div>
+                        <div style={{ fontSize: 12, fontFamily: mono, fontWeight: 600, marginTop: 2, color: (port.pnl_pct || 0) >= 0 ? COLORS.buy : COLORS.sell }}>
                           {(port.pnl_pct || 0) >= 0 ? "+" : ""}{(port.pnl_pct || 0).toFixed(2)}%
                         </div>
                       </div>
                     </div>
 
-                    {/* Indicators */}
-                    {ind.rsi !== undefined && (
-                      <div style={{ display: "flex", gap: 16, marginTop: 8, fontSize: 11, fontFamily: mono, color: COLORS.textDim, flexWrap: "wrap" }}>
-                        <span>RSI <span style={{ color: ind.rsi > 70 ? COLORS.sell : ind.rsi < 30 ? COLORS.buy : COLORS.text, fontWeight: 600 }}>{ind.rsi}</span></span>
-                        <span>MACD <span style={{ color: (ind.macd_histogram || 0) > 0 ? COLORS.buy : COLORS.sell, fontWeight: 600 }}>{fmtInd(ind.macd_histogram)}</span></span>
-                        <span>BB <span style={{ color: COLORS.text }}>[{fmtInd(ind.bb_lower)} — {fmtInd(ind.bb_upper)}]</span></span>
-                        <span>Width <span style={{ color: (ind.bb_width || 0) > 0.06 ? COLORS.volatile : COLORS.text, fontWeight: 600 }}>{((ind.bb_width || 0) * 100).toFixed(2)}%</span></span>
-                        {(() => {
-                          const fees = state?.fee_tier?.pair_fees?.[pair];
-                          if (!fees) return null;
-                          const m = fees.maker_pct;
-                          const t = fees.taker_pct;
-                          // Only render when at least one side has a real numeric value —
-                          // otherwise null would silently collapse to "0.00%" via `?? 0`,
-                          // misleading the user into thinking fees are zero.
-                          if (m == null && t == null) return null;
-                          const fmt = (v) => (v == null ? "—" : v.toFixed(2));
-                          return (
-                            <span>Fee M/T <span style={{ color: COLORS.text, fontWeight: 600 }}>
-                              {fmt(m)}/{fmt(t)}%
-                            </span></span>
-                          );
-                        })()}
+                    {/* Indicators + Spread (unified mono rail) */}
+                    {(ind.rsi !== undefined || (ps.spread && ps.spread.spread_bps != null)) && (
+                      <div style={{ display: "flex", gap: 16, marginTop: 12, paddingTop: 10, borderTop: `1px solid ${COLORS.panelBorder}`, fontSize: 11, fontFamily: mono, color: COLORS.textDim, flexWrap: "wrap", alignItems: "baseline" }}>
+                        {ind.rsi !== undefined && (
+                          <>
+                            <span>RSI <span style={{ color: ind.rsi > 70 ? COLORS.sell : ind.rsi < 30 ? COLORS.buy : COLORS.text, fontWeight: 600 }}>{ind.rsi}</span></span>
+                            <span>MACD <span style={{ color: (ind.macd_histogram || 0) > 0 ? COLORS.buy : COLORS.sell, fontWeight: 600 }}>{fmtInd(ind.macd_histogram)}</span></span>
+                            <span>BB <span style={{ color: COLORS.text }}>[{fmtInd(ind.bb_lower)} — {fmtInd(ind.bb_upper)}]</span></span>
+                            <span>Width <span style={{ color: (ind.bb_width || 0) > 0.06 ? COLORS.volatile : COLORS.text, fontWeight: 600 }}>{((ind.bb_width || 0) * 100).toFixed(2)}%</span></span>
+                            {(() => {
+                              const fees = state?.fee_tier?.pair_fees?.[pair];
+                              if (!fees) return null;
+                              const m = fees.maker_pct;
+                              const t = fees.taker_pct;
+                              // Only render when at least one side has a real numeric value —
+                              // otherwise null would silently collapse to "0.00%" via `?? 0`,
+                              // misleading the user into thinking fees are zero.
+                              if (m == null && t == null) return null;
+                              const fmt = (v) => (v == null ? "—" : v.toFixed(2));
+                              return (
+                                <span>Fee M/T <span style={{ color: COLORS.text, fontWeight: 600 }}>
+                                  {fmt(m)}/{fmt(t)}%
+                                </span></span>
+                              );
+                            })()}
+                          </>
+                        )}
+                        {ps.spread && ps.spread.spread_bps != null && (
+                          <span>Spread <span style={{ color: COLORS.text, fontWeight: 600 }}>{(ps.spread.spread_bps || 0).toFixed(1)}</span> bps</span>
+                        )}
                       </div>
-                    )}
-
-                    {/* Spread from TickerStream */}
-                    {ps.spread && ps.spread.spread_bps != null && (
-                      <span style={{ marginLeft: 12, color: COLORS.textMuted, fontSize: 11 }}>
-                        Spread <span style={{ color: COLORS.text, fontWeight: 600 }}>{(ps.spread.spread_bps || 0).toFixed(1)}</span> bps
-                      </span>
                     )}
 
                     {/* AI Reasoning — v2.14.2 7-band redesign. Each band
@@ -2937,19 +2954,19 @@ export function HydraDashboard({ jwtToken, onLogout, keysStatus = "", role = "",
                         : COLORS.textMuted;
                       const pill = (txt, color, bg = null, extra = {}) => (
                         <span style={{
-                          fontSize: 8, fontFamily: mono, fontWeight: 700, letterSpacing: "0.06em",
-                          textTransform: "uppercase", padding: "2px 6px", borderRadius: 3,
+                          fontSize: 10, fontFamily: mono, fontWeight: 700, letterSpacing: "0.06em",
+                          textTransform: "uppercase", padding: "2px 7px", borderRadius: 4,
                           background: bg ?? `${color}18`, color, ...extra,
                         }}>{txt}</span>
                       );
                       const label = (txt, color) => (
                         <span style={{
-                          fontSize: 8, fontWeight: 700, fontFamily: mono, color,
+                          fontSize: 10, fontWeight: 700, fontFamily: mono, color,
                           textTransform: "uppercase", letterSpacing: "0.08em",
                         }}>{txt}</span>
                       );
                       return (
-                        <div style={{ marginTop: 8, padding: "10px 12px", background: `${COLORS.purple}10`, border: `1px solid ${COLORS.purple}25`, borderRadius: 6, display: "flex", flexDirection: "column", gap: 8 }}>
+                        <div style={{ marginTop: 12, padding: "12px 14px", background: `${COLORS.purple}10`, border: `1px solid ${COLORS.purple}25`, borderRadius: 8, display: "flex", flexDirection: "column", gap: 10 }}>
                           {/* Band 1 — Header row */}
                           <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
                             {pill(`AI ${ai.action}`, actionColor, `${actionColor}20`)}
@@ -3169,63 +3186,68 @@ export function HydraDashboard({ jwtToken, onLogout, keysStatus = "", role = "",
               )}
 
               {/* Order Journal */}
-              <div style={{ background: COLORS.panel, border: `1px solid ${COLORS.panelBorder}`, borderRadius: 10, overflow: "hidden" }}>
-                <div style={{ padding: "8px 14px", borderBottom: `1px solid ${COLORS.panelBorder}`, fontSize: 10, fontWeight: 600, color: COLORS.textDim, fontFamily: mono, textTransform: "uppercase", letterSpacing: "0.08em" }}>
-                  Order Journal ({orderJournal.length})
-                </div>
-                <div style={{ maxHeight: 180, overflowY: "auto" }}>
-                  {orderJournal.length === 0 && (
-                    <div style={{ color: COLORS.textMuted, fontSize: 10, padding: 12, fontFamily: mono }}>Awaiting first order...</div>
-                  )}
-                  {orderJournal.filter(e => e?.lifecycle?.state !== "PLACEMENT_FAILED").slice().reverse().map((entry, i) => {
-                    const lifecycle = entry.lifecycle || {};
-                    const intent = entry.intent || {};
-                    const decision = entry.decision || {};
-                    // Renamed from `state` to `entryState` to avoid shadowing
-                    // the outer `state` component state variable.
-                    const entryState = lifecycle.state || "PLACED";
-                    const isFilled = entryState === "FILLED";
-                    const icon = isFilled ? "\u2713" : (entryState === "PLACED" ? "\u22ef" : "\u2717");
-                    const iconColor = isFilled ? COLORS.accent : (entryState === "PLACED" ? COLORS.textDim : COLORS.danger);
-                    const amount = intent.amount || 0;
-                    const price = lifecycle.avg_fill_price || intent.limit_price || 0;
-                    const reasonLine = lifecycle.terminal_reason
-                      ? `${entryState}: ${lifecycle.terminal_reason}`
-                      : (decision.reason || entryState);
-                    return (
-                      <div key={i} style={{ display: "flex", alignItems: "center", gap: 6, padding: "5px 12px", borderBottom: `1px solid ${COLORS.panelBorder}`, fontSize: 9, fontFamily: mono }}>
-                        <span style={{ width: 14, fontWeight: 700, color: iconColor }}>{icon}</span>
-                        <span style={{ width: 30, fontWeight: 700, color: entry.side === "BUY" ? COLORS.buy : COLORS.sell }}>{entry.side}</span>
-                        <span style={{ width: 75 }}>{amount.toFixed(6)}</span>
-                        <span style={{ width: 65, color: COLORS.textDim }}>{entry.pair}</span>
-                        <span style={{ width: 85 }}>{fmtPrice(price, pairPrefix(entry.pair))}</span>
-                        <span style={{ flex: 1, color: COLORS.textMuted, fontSize: 8, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{reasonLine}</span>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
+              {(() => {
+                const visibleJournal = orderJournal.filter(e => e?.lifecycle?.state !== "PLACEMENT_FAILED");
+                return (
+                  <div style={{ background: COLORS.panel, border: `1px solid ${COLORS.panelBorder}`, borderRadius: 10, overflow: "hidden" }}>
+                    <div style={{ padding: "10px 14px", borderBottom: `1px solid ${COLORS.panelBorder}`, fontSize: 11, fontWeight: 700, color: COLORS.textDim, fontFamily: mono, textTransform: "uppercase", letterSpacing: "0.08em" }}>
+                      Order Journal ({visibleJournal.length})
+                    </div>
+                    <div style={{ maxHeight: 220, overflowY: "auto" }}>
+                      {visibleJournal.length === 0 && (
+                        <div style={{ color: COLORS.textMuted, fontSize: 11, padding: "14px", fontFamily: mono }}>Awaiting first order...</div>
+                      )}
+                      {visibleJournal.slice().reverse().map((entry, i) => {
+                        const lifecycle = entry.lifecycle || {};
+                        const intent = entry.intent || {};
+                        const decision = entry.decision || {};
+                        // Renamed from `state` to `entryState` to avoid shadowing
+                        // the outer `state` component state variable.
+                        const entryState = lifecycle.state || "PLACED";
+                        const isFilled = entryState === "FILLED";
+                        const icon = isFilled ? "\u2713" : (entryState === "PLACED" ? "\u22ef" : "\u2717");
+                        const iconColor = isFilled ? COLORS.accent : (entryState === "PLACED" ? COLORS.textDim : COLORS.danger);
+                        const amount = intent.amount || 0;
+                        const price = lifecycle.avg_fill_price || intent.limit_price || 0;
+                        const reasonLine = lifecycle.terminal_reason
+                          ? `${entryState}: ${lifecycle.terminal_reason}`
+                          : (decision.reason || entryState);
+                        return (
+                          <div key={i} style={{ display: "flex", alignItems: "center", gap: 10, padding: "8px 14px", borderBottom: `1px solid ${COLORS.panelBorder}`, fontSize: 11, fontFamily: mono }}>
+                            <span style={{ width: 14, fontWeight: 700, color: iconColor, flexShrink: 0 }}>{icon}</span>
+                            <span style={{ width: 34, fontWeight: 700, color: entry.side === "BUY" ? COLORS.buy : COLORS.sell, flexShrink: 0 }}>{entry.side}</span>
+                            <span style={{ width: 82, flexShrink: 0 }}>{amount.toFixed(6)}</span>
+                            <span style={{ width: 72, color: COLORS.textDim, flexShrink: 0 }}>{entry.pair}</span>
+                            <span style={{ width: 92, flexShrink: 0 }}>{fmtPrice(price, pairPrefix(entry.pair))}</span>
+                            <span style={{ flex: 1, minWidth: 0, color: COLORS.textMuted, fontSize: 10, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={reasonLine}>{reasonLine}</span>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })()}
             </div>
 
             {/* RIGHT SIDEBAR — aligned with first pair panel */}
-            <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+            <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
               {/* Kraken Account */}
-              <div style={{ background: COLORS.panel, border: `1px solid ${COLORS.panelBorder}`, borderRadius: 8, padding: 12 }}>
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
-                  <div style={{ fontSize: 10, color: COLORS.textDim, textTransform: "uppercase", letterSpacing: "0.08em", fontFamily: mono }}>Kraken Account</div>
+              <div style={{ background: COLORS.panel, border: `1px solid ${COLORS.panelBorder}`, borderRadius: 10, padding: 14 }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10 }}>
+                  <div style={{ fontSize: 11, fontWeight: 700, color: COLORS.textDim, textTransform: "uppercase", letterSpacing: "0.08em", fontFamily: mono }}>Kraken Account</div>
                   {balanceUsd && !state?.demo && (state?.balance_status?.ok || balanceUsd.assets?.length > 0) && (
-                    <div style={{ fontSize: 11, color: COLORS.text, fontWeight: 700, fontFamily: mono }}>${balanceUsd.total_usd?.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
+                    <div style={{ fontSize: 12, color: COLORS.text, fontWeight: 700, fontFamily: mono }}>${balanceUsd.total_usd?.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
                   )}
                 </div>
                 {state?.balance_status?.ok && !state?.demo && (
-                  <div style={{ fontSize: 9, color: COLORS.textMuted, fontFamily: mono, marginTop: -4, marginBottom: 6 }}>
+                  <div style={{ fontSize: 10, color: COLORS.textMuted, fontFamily: mono, marginTop: -6, marginBottom: 8 }}>
                     {state.paper ? "Exchange account · paper fills" : "Exchange account"}
                   </div>
                 )}
                 {balanceUsd?.assets?.length > 0 ? balanceUsd.assets.map((a) => (
-                  <div key={a.asset} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontFamily: mono, fontSize: 11, padding: "2px 0", opacity: a.staked ? 0.5 : 1 }}>
+                  <div key={a.asset} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontFamily: mono, fontSize: 11, padding: "3px 0", opacity: a.staked ? 0.5 : 1 }}>
                     <span style={{ color: COLORS.textDim }}>
-                      {a.asset}{a.staked && <span style={{ fontSize: 8, color: COLORS.warn, marginLeft: 4, textTransform: "uppercase" }}>staked</span>}
+                      {a.asset}{a.staked && <span style={{ fontSize: 9, color: COLORS.warn, marginLeft: 5, textTransform: "uppercase" }}>staked</span>}
                     </span>
                     <span style={{ display: "flex", gap: 8 }}>
                       <span style={{ color: COLORS.textMuted }}>{(a.amount ?? 0).toFixed(6)}</span>
@@ -3233,22 +3255,22 @@ export function HydraDashboard({ jwtToken, onLogout, keysStatus = "", role = "",
                     </span>
                   </div>
                 )) : Object.entries(balance).length > 0 ? Object.entries(balance).map(([asset, amount]) => (
-                  <div key={asset} style={{ display: "flex", justifyContent: "space-between", fontFamily: mono, fontSize: 11, padding: "2px 0" }}>
+                  <div key={asset} style={{ display: "flex", justifyContent: "space-between", fontFamily: mono, fontSize: 11, padding: "3px 0" }}>
                     <span style={{ color: COLORS.textDim }}>{asset}</span>
                     <span style={{ color: COLORS.text, fontWeight: 600 }}>{typeof amount === "number" ? amount.toFixed(6) : amount}</span>
                   </div>
                 )) : (
-                  <div style={{ fontSize: accountNotice ? 11 : 9, color: accountNotice ? COLORS.warn : COLORS.textMuted, fontFamily: mono, lineHeight: 1.45 }}>
+                  <div style={{ fontSize: 11, color: accountNotice ? COLORS.warn : COLORS.textMuted, fontFamily: mono, lineHeight: 1.5 }}>
                     {krakenAccountEmptyCopy({ connected, isLoaded, demo: !!state?.demo, notice: accountNotice })}
                   </div>
                 )}
                 {accountNotice && (balanceUsd?.assets?.length > 0 || Object.keys(balance).length > 0) && (
-                  <div style={{ marginTop: 6, fontSize: 11, color: COLORS.warn, fontFamily: mono, lineHeight: 1.45 }}>
+                  <div style={{ marginTop: 8, fontSize: 11, color: COLORS.warn, fontFamily: mono, lineHeight: 1.45 }}>
                     {accountNotice}
                   </div>
                 )}
                 {balanceUsd && balanceUsd.staked_usd > 0 && (
-                  <div style={{ marginTop: 6, paddingTop: 6, borderTop: `1px solid ${COLORS.panelBorder}`, display: "flex", justifyContent: "space-between", fontFamily: mono, fontSize: 10 }}>
+                  <div style={{ marginTop: 8, paddingTop: 8, borderTop: `1px solid ${COLORS.panelBorder}`, display: "flex", justifyContent: "space-between", fontFamily: mono, fontSize: 11 }}>
                     <span style={{ color: COLORS.textMuted }}>Tradable</span>
                     <span style={{ color: COLORS.accent, fontWeight: 600 }}>${balanceUsd.tradable_usd?.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
                   </div>
@@ -3256,8 +3278,8 @@ export function HydraDashboard({ jwtToken, onLogout, keysStatus = "", role = "",
               </div>
 
               {/* Strategy Matrix */}
-              <div style={{ background: COLORS.panel, border: `1px solid ${COLORS.panelBorder}`, borderRadius: 8, padding: 12 }}>
-                <div style={{ fontSize: 10, color: COLORS.textDim, textTransform: "uppercase", letterSpacing: "0.08em", marginBottom: 8, fontFamily: mono }}>Strategy Matrix</div>
+              <div style={{ background: COLORS.panel, border: `1px solid ${COLORS.panelBorder}`, borderRadius: 10, padding: 14 }}>
+                <div style={{ fontSize: 11, fontWeight: 700, color: COLORS.textDim, textTransform: "uppercase", letterSpacing: "0.08em", marginBottom: 10, fontFamily: mono }}>Strategy Matrix</div>
                 <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
                   {[
                     { regime: "TREND_UP", strategy: "MOMENTUM" },
@@ -3330,12 +3352,12 @@ export function HydraDashboard({ jwtToken, onLogout, keysStatus = "", role = "",
                 const curDd = currentDrawdownPct(ps.portfolio);
                 const maxDd = finitePct(ps.portfolio?.max_drawdown_pct);
                 return (
-                  <div key={pair} style={{ background: `${regimeColor(ps.regime)}08`, border: `1px solid ${regimeColor(ps.regime)}25`, borderRadius: 8, padding: 12 }}>
-                    <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 6 }}>
+                  <div key={pair} style={{ background: `${regimeColor(ps.regime)}08`, border: `1px solid ${regimeColor(ps.regime)}25`, borderRadius: 10, padding: 14 }}>
+                    <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 10 }}>
                       <div style={{ width: 8, height: 8, borderRadius: "50%", background: regimeColor(ps.regime), boxShadow: `0 0 10px ${regimeColor(ps.regime)}80` }} />
                       <span style={{ fontSize: 12, fontWeight: 700, color: regimeColor(ps.regime), fontFamily: mono }}>{pair}</span>
                     </div>
-                    <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 4, fontSize: 10, fontFamily: mono }}>
+                    <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6, fontSize: 11, fontFamily: mono }}>
                       <span style={{ color: COLORS.textDim }}>Fills</span>
                       <span style={{ color: COLORS.text, textAlign: "right" }}>{pairFills}{pairFills > 0 ? ` (${pf.buys}B/${pf.sells}S)` : ""}</span>
                       <span style={{ color: COLORS.textDim }}>P&L</span>
@@ -3361,12 +3383,12 @@ export function HydraDashboard({ jwtToken, onLogout, keysStatus = "", role = "",
 
               {/* AI Brain */}
               {aiBrain && (
-                <div style={{ background: `${COLORS.blue}08`, border: `1px solid ${COLORS.blue}25`, borderRadius: 8, padding: 12 }}>
-                  <div style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 6 }}>
+                <div style={{ background: `${COLORS.blue}08`, border: `1px solid ${COLORS.blue}25`, borderRadius: 10, padding: 14 }}>
+                  <div style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 10 }}>
                     <div style={{ width: 6, height: 6, borderRadius: "50%", background: aiBrain.active ? COLORS.accent : COLORS.danger, boxShadow: `0 0 6px ${aiBrain.active ? COLORS.accent : COLORS.danger}` }} />
-                    <span style={{ fontSize: 10, color: COLORS.blue, textTransform: "uppercase", letterSpacing: "0.08em", fontFamily: mono, fontWeight: 700 }}>AI Brain</span>
+                    <span style={{ fontSize: 11, color: COLORS.blue, textTransform: "uppercase", letterSpacing: "0.08em", fontFamily: mono, fontWeight: 700 }}>AI Brain</span>
                   </div>
-                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 4, fontSize: 10, fontFamily: mono }}>
+                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6, fontSize: 11, fontFamily: mono }}>
                     <span style={{ color: COLORS.textDim }}>Decisions</span>
                     <span style={{ color: COLORS.text, textAlign: "right" }}>{aiBrain.decisions_today}</span>
                     <span style={{ color: COLORS.textDim }}>Overrides</span>
@@ -3395,8 +3417,8 @@ export function HydraDashboard({ jwtToken, onLogout, keysStatus = "", role = "",
                   <div style={{
                     background: `${COLORS.danger}14`,
                     border: `1px solid ${COLORS.danger}50`,
-                    borderRadius: 8, padding: 10, marginBottom: 8,
-                    fontSize: 10, fontFamily: mono, color: COLORS.danger,
+                    borderRadius: 10, padding: 12,
+                    fontSize: 11, fontFamily: mono, color: COLORS.danger, lineHeight: 1.45,
                   }}>
                     {haltedPairs.length
                       ? `HALTED ${haltedPairs.join(", ")}`
@@ -3409,25 +3431,33 @@ export function HydraDashboard({ jwtToken, onLogout, keysStatus = "", role = "",
               })()}
 
               {/* Session Info */}
-              <div style={{ background: `${COLORS.purple}08`, border: `1px solid ${COLORS.purple}25`, borderRadius: 8, padding: 12 }}>
-                <div style={{ fontSize: 10, color: COLORS.purple, textTransform: "uppercase", letterSpacing: "0.08em", marginBottom: 6, fontFamily: mono, fontWeight: 700 }}>Session</div>
-                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 4, fontSize: 10, fontFamily: mono }}>
-                  <span style={{ color: COLORS.textDim }}>Orders</span>
-                  <span style={{ color: COLORS.text, textAlign: "right" }}>Limit Post-Only</span>
-                  <span style={{ color: COLORS.textDim }}>Interval</span>
-                  <span style={{ color: COLORS.text, textAlign: "right" }}>{state?.interval ? `${state.interval}s` : "—"}</span>
-                  <span style={{ color: COLORS.textDim }}>Pairs</span>
-                  <span style={{ color: COLORS.text, textAlign: "right" }}>{pairNames.length}</span>
-                  <span style={{ color: COLORS.textDim }}>Circuit Brk</span>
-                  <span style={{ color: COLORS.text, textAlign: "right" }}>15% DD</span>
-                  <span style={{ color: COLORS.textDim }}>Dead Man</span>
-                  <span style={{ color: deadMan.neutral ? COLORS.textMuted : COLORS.text, textAlign: "right" }}>{deadMan.text}</span>
-                  <span style={{ color: COLORS.textDim }}>Sizing</span>
-                  <span style={{ color: COLORS.text, textAlign: "right" }}>{state?.mode === "competition" ? "Half-Kelly" : "Quarter-Kelly"}</span>
-                  <span style={{ color: COLORS.textDim }}>FX Session</span>
-                  <span style={{ color: getForexSession().color, textAlign: "right" }}>{getForexSession().label}</span>
-                </div>
-              </div>
+              {(() => {
+                const ddCell = drawdownLimitCell(state?.trading_prefs);
+                const cancelExit = state?.trading_prefs?.cancel_orders_on_exit === true;
+                return (
+                  <div style={{ background: `${COLORS.purple}08`, border: `1px solid ${COLORS.purple}25`, borderRadius: 10, padding: 14 }}>
+                    <div style={{ fontSize: 11, color: COLORS.purple, textTransform: "uppercase", letterSpacing: "0.08em", marginBottom: 10, fontFamily: mono, fontWeight: 700 }}>Session</div>
+                    <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6, fontSize: 11, fontFamily: mono }}>
+                      <span style={{ color: COLORS.textDim }}>Orders</span>
+                      <span style={{ color: COLORS.text, textAlign: "right" }}>Limit Post-Only</span>
+                      <span style={{ color: COLORS.textDim }}>Interval</span>
+                      <span style={{ color: COLORS.text, textAlign: "right" }}>{state?.interval ? `${state.interval}s` : "—"}</span>
+                      <span style={{ color: COLORS.textDim }}>Pairs</span>
+                      <span style={{ color: COLORS.text, textAlign: "right" }}>{pairNames.length}</span>
+                      <span style={{ color: COLORS.textDim }}>Drawdown</span>
+                      <span style={{ color: ddCell.active ? COLORS.warn : COLORS.textMuted, fontWeight: ddCell.active ? 700 : 400, textAlign: "right" }}>{ddCell.text}</span>
+                      <span style={{ color: COLORS.textDim }}>On Exit</span>
+                      <span style={{ color: cancelExit ? COLORS.warn : COLORS.textMuted, textAlign: "right" }}>{cancelExit ? "Cancel open" : "Keep open"}</span>
+                      <span style={{ color: COLORS.textDim }}>Dead Man</span>
+                      <span style={{ color: deadMan.neutral ? COLORS.textMuted : COLORS.text, textAlign: "right" }}>{deadMan.text}</span>
+                      <span style={{ color: COLORS.textDim }}>Sizing</span>
+                      <span style={{ color: COLORS.text, textAlign: "right" }}>{state?.mode === "competition" ? "Half-Kelly" : "Quarter-Kelly"}</span>
+                      <span style={{ color: COLORS.textDim }}>FX Session</span>
+                      <span style={{ color: getForexSession().color, textAlign: "right" }}>{getForexSession().label}</span>
+                    </div>
+                  </div>
+                );
+              })()}
             </div>
           </div>
         </div>
@@ -3459,8 +3489,8 @@ export function HydraDashboard({ jwtToken, onLogout, keysStatus = "", role = "",
       />
 
       {/* Footer */}
-      <div style={{ padding: "10px 24px", borderTop: `1px solid ${COLORS.panelBorder}`, display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-        <div style={{ fontSize: 8, color: COLORS.textMuted, fontFamily: mono }}>
+      <div style={{ padding: "12px 24px", borderTop: `1px solid ${COLORS.panelBorder}`, display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
+        <div style={{ fontSize: 11, color: COLORS.textMuted, fontFamily: mono }}>
           HYDRA v2.36.0 | {krakenCliLabel(state)} | {wsUrl}
           {jwtToken && (
             <span style={{ marginLeft: 16, cursor: "pointer", color: COLORS.warn }} onClick={onLogout}>
@@ -3468,7 +3498,7 @@ export function HydraDashboard({ jwtToken, onLogout, keysStatus = "", role = "",
             </span>
           )}
         </div>
-        <div style={{ fontSize: 8, color: COLORS.textMuted, fontFamily: mono }}>
+        <div style={{ fontSize: 11, color: COLORS.textMuted, fontFamily: mono }}>
           Not financial advice.{" "}
           {(state?.demo || state?.paper)
             ? (state?.demo ? "Offline demo — no orders reach Kraken."
@@ -3636,24 +3666,25 @@ function AuthSurface({ onLogin }) {
   return (
     <div style={{
       display: "flex", alignItems: "center", justifyContent: "center",
-      minHeight: "100vh", fontFamily: mono, color: COLORS.text,
+      minHeight: "100vh", padding: 16, fontFamily: mono, color: COLORS.text,
       background: `radial-gradient(circle at 50% 50%, ${COLORS.panel}, ${COLORS.bg})`
     }}>
       <div style={{
-        padding: "40px 32px",
+        padding: "32px 28px",
         background: `${COLORS.panel}dd`,
         backdropFilter: "blur(12px)",
         border: `1px solid ${COLORS.panelBorder}`,
         borderRadius: 12,
-        width: 460,
+        width: "100%",
+        maxWidth: 440,
         boxShadow: `0 8px 32px rgba(0,0,0,0.5), inset 0 0 20px ${COLORS.accent}11`,
         textAlign: "center"
       }}>
-        <div style={{ marginBottom: 32 }}>
+        <div style={{ marginBottom: 24 }}>
           <div style={{
             display: "inline-flex", alignItems: "center", justifyContent: "center",
-            width: 94, height: 94,
-            marginBottom: 16
+            width: 82, height: 82,
+            marginBottom: 12
           }}>
             <img src="/favicon.png" alt="Hydra" style={{ width: "100%", height: "100%", filter: "drop-shadow(0 0 16px rgba(16, 185, 129, 0.6))" }} />
           </div>

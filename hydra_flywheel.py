@@ -281,9 +281,13 @@ def mark_and_rebalance(
     ledger.equity += interest
 
     # 4) rebalance toward targets (band to avoid fee churn)
-    for asset, weight in targets.trend.items():
+    rebalance_assets = list(dict.fromkeys([*targets.trend.keys(), *ledger.trend_units.keys()]))
+    for asset in rebalance_assets:
+        weight = targets.trend.get(asset, 0.0)
         px = closes.get(asset)
         if not px:
+            if asset not in targets.trend:
+                ledger.trend_units.pop(asset, None)
             continue
         want_value = weight * ledger.equity
         have_value = ledger.trend_units.get(asset, 0.0) * px
@@ -292,7 +296,12 @@ def mark_and_rebalance(
             fee = turnover * SPOT_FEE_BPS / 10_000.0
             ledger.fees_paid += fee
             ledger.equity -= fee
-            ledger.trend_units[asset] = want_value / px
+            if want_value == 0.0 and asset not in targets.trend:
+                ledger.trend_units.pop(asset, None)
+            else:
+                ledger.trend_units[asset] = want_value / px
+        elif asset not in targets.trend and abs(have_value) <= 1e-12:
+            ledger.trend_units.pop(asset, None)
 
     # 3) drawdown bookkeeping
     ledger.days += 1

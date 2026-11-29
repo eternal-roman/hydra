@@ -383,3 +383,43 @@ export function isTradingPrefsDirty(saved, draftCancel, draftDrawdownEnabled, dr
     draftLimit !== base.drawdown_limit_pct
   );
 }
+
+/** Session sidebar cell for the active drawdown limit (matches Settings, never hardcoded). */
+export function drawdownLimitCell(tradingPrefs) {
+  const norm = normalizeTradingPrefs(tradingPrefs);
+  if (norm.drawdown_limit_pct !== null) {
+    return { text: `${norm.drawdown_limit_pct}% DD`, active: true };
+  }
+  return { text: "Off", active: false };
+}
+
+/** Pair header badge for the daily trend overlay filter (SMA200 / EMA20x100 / Donchian). */
+export function trendOverlayBadge(overlay) {
+  if (!overlay || typeof overlay !== "object") return null;
+  if (overlay.enabled === false) {
+    return { label: "DAILY OFF", tone: "muted", detail: "Daily trend overlay disabled (HYDRA_TREND_OVERLAY=0)." };
+  }
+  const scoreTxt = typeof overlay.score === "number" ? `score ${overlay.score.toFixed(2)}` : "";
+  if (overlay.long === true) {
+    const vm = typeof overlay.vol_mult === "number" && overlay.vol_mult < 0.995
+      ? ` · ${overlay.vol_mult.toFixed(2)}×`
+      : "";
+    return {
+      label: `DAILY LONG${vm}`,
+      tone: "buy",
+      detail: `Daily trend overlay is LONG (${scoreTxt || "≥ 0.60"}). Entries allowed; vol scalar ${(overlay.vol_mult ?? 1).toFixed(2)}×.`,
+    };
+  }
+  if (overlay.long === false) {
+    return {
+      label: "DAILY FLAT",
+      tone: "warn",
+      detail: `Daily trend overlay is FLAT (${scoreTxt || "< 0.60"}). New 1h BUYs are blocked and open books flatten.`,
+    };
+  }
+  return {
+    label: "DAILY WARMUP",
+    tone: "muted",
+    detail: "Daily trend overlay warming up (<210 daily closes); failing open to 1h rails.",
+  };
+}

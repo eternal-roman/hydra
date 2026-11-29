@@ -285,6 +285,32 @@ def test_double_tick_skips_second_mark_same_day():
         assert e.ledger.funding_collected == fund1
 
 
+def test_rebalance_liquidates_and_prunes_untargeted_assets():
+    # Priced untargeted asset liquidates to 0 with turnover fee and is dropped.
+    led = Ledger(equity=10_000.0, trend_units={"BTC/USD": 0.05, "ALT/USD": 10.0})
+    t = Targets(trend={"BTC/USD": 0.25}, carry=0.0, cash=0.75)
+    mark_and_rebalance(
+        led,
+        t,
+        closes={"BTC/USD": 50_000.0, "ALT/USD": 100.0},
+        prev_closes={"BTC/USD": 50_000.0, "ALT/USD": 100.0},
+        cash_apy_pct=0.0,
+    )
+    assert "ALT/USD" not in led.trend_units
+    assert led.fees_paid > 0.0
+
+    # Unpriced untargeted asset (no longer in universe) is pruned cleanly.
+    led2 = Ledger(equity=10_000.0, trend_units={"BTC/USD": 0.05, "OLD/USD": 4.0})
+    mark_and_rebalance(
+        led2,
+        t,
+        closes={"BTC/USD": 50_000.0},
+        prev_closes={"BTC/USD": 50_000.0},
+        cash_apy_pct=0.0,
+    )
+    assert "OLD/USD" not in led2.trend_units
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_") and callable(fn):
