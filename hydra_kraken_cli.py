@@ -90,7 +90,7 @@ from hydra_pair_registry import (
 )
 
 # ═══════════════════════════════════════════════════════════════
-# KRAKEN CLI WRAPPER (via WSL)
+# KRAKEN CLI WRAPPER (WSL on Windows, PATH on Linux and macOS)
 # ═══════════════════════════════════════════════════════════════
 
 
@@ -140,7 +140,10 @@ def describe_error(payload: dict) -> str:
 
 
 class KrakenCLI:
-    """Wraps kraken-cli v0.4.1 running in WSL Ubuntu.
+    """Wraps kraken-cli v0.4.1.
+
+    Windows runs it inside WSL (``HYDRA_WSL_DISTRO``, default Ubuntu).
+    Linux and macOS run ``kraken`` from PATH and never call ``wsl``.
 
     Contract alignment carried forward from the v0.3.2 pin:
       - `paper buy|sell` take VOLUME positionally, not via `--volume`.
@@ -471,7 +474,7 @@ class KrakenCLI:
 
     @classmethod
     def _run(cls, args: list, timeout: int = 20, retries: int = None) -> dict:
-        """Execute a kraken CLI command via WSL and return parsed JSON.
+        """Execute a kraken CLI command and return parsed JSON.
 
         Retries are attempted ONLY when the command is read-only and the CLI
         reported a retryable failure (`network`, `rate_limit`, or a Hydra
