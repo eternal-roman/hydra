@@ -19,7 +19,7 @@ import React, { useState, useEffect } from "react";
 import { COLORS, mono, heading, wilcoxonColor } from "../../theme";
 import { labHasHistory, labPairs, labRunSettled } from "../../liveDisplay.js";
 
-// L9 (v2.35.2): the list follows the pairs this agent runs.
+// L9 (v2.36.0): the list follows the pairs this agent runs.
 
 const LABELS = {
   volatile_atr_mult: "Volatile ATR multiplier",
@@ -242,7 +242,7 @@ export default function LabPane({
     if (!list.includes(pair)) setPair(list[0]);
   }, [pairsKey, pair]);
 
-  // M9 (v2.35.2): ask for coverage once so Run can refuse a pair with no 1h bars.
+  // M9 (v2.36.0): ask for coverage once so Run can refuse a pair with no 1h bars.
   useEffect(() => {
     if (coverageData == null) sendMessage({ type: "research_dataset_coverage" });
   }, [coverageData, sendMessage]);

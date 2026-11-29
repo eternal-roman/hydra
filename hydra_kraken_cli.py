@@ -283,7 +283,7 @@ class KrakenCLI:
 
     @classmethod
     def preflight(cls, attempts: int = 2, timeout: float = 10.0) -> dict:
-        """Is kraken-cli reachable? No network, no credentials (M7, v2.35.2).
+        """Is kraken-cli reachable? No network, no credentials (M7, v2.36.0).
 
         Paper and live used to boot without the CLI and grind through about
         50 s of failing calls before an empty loop. The agent calls this

@@ -940,7 +940,7 @@ def mount_backtest_routes(
 
 
 def lab_slider_step(lo: float, hi: float) -> float:
-    """A power of ten near 1/100 of the range (M8, v2.35.2).
+    """A power of ten near 1/100 of the range (M8, v2.36.0).
 
     The old magnitude buckets gave any range of 0.5 or more a step of 1.0,
     so the ATR and Bollinger multipliers (1.2 to 3.0) could only be 1.2 or

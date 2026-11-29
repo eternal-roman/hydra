@@ -51,7 +51,7 @@ STOP=0
 trap 'STOP=1' INT TERM
 
 while true; do
-  # M13 (v2.35.2): a busy :8765 at restart (a lingering socket, or an agent
+  # M13 (v2.36.0): a busy :8765 at restart (a lingering socket, or an agent
   # started from Settings) used to end this watchdog for good, leaving the
   # agent down. Wait with backoff instead, and name who holds the port.
   wait_s=10

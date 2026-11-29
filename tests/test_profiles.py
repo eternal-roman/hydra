@@ -1,4 +1,4 @@
-"""Profiles, `hydra doctor` and `hydra run` (audit section 9, v2.36 track).
+"""Profiles, `hydra doctor` and `hydra run` (audit section 9, v2.36.0).
 
 - A profile override (HYDRA_STATE_DIR) applies only to the mode named in
   HYDRA_STATE_MODE, so an inherited environment cannot redirect another mode.

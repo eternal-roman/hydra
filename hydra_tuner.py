@@ -392,7 +392,7 @@ class ParameterTracker:
 
 
 if __name__ == "__main__":  # pragma: no cover
-    # L11 (v2.35.2): a library module, but `--help` must say so, not print nothing.
+    # L11 (v2.36.0): a library module, but `--help` must say so, not print nothing.
     import argparse
 
     argparse.ArgumentParser(

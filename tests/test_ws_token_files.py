@@ -1,7 +1,7 @@
 """Tests for WS token-file writing, including the dist/ sentinel gate
 that keeps dev-only checkouts from materializing a stray dist/ dir, and
 the per-port names that keep a Settings-started agent from overwriting
-the dashboard's token (H2, v2.35.1).
+the dashboard's token (H2, v2.36.0).
 """
 
 import json

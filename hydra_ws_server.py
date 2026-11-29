@@ -56,7 +56,7 @@ _AI_PROVIDERS = frozenset({"anthropic", "xai"})
 _AI_KEY_VALUE = re.compile(r"^[A-Za-z0-9_-]{20,300}$")
 
 
-# One username rule for setup, add-account and the CLI (M3, v2.35.1).
+# One username rule for setup, add-account and the CLI (M3, v2.36.0).
 _username_ok = hydra_auth.username_ok
 
 DEFAULT_WS_PORT = 8765
@@ -66,7 +66,7 @@ LIVE_CONFIRM_PHRASE = "LIVE"
 AGENT_PORT_RANGE = range(8766, 8800)
 AGENT_SCRIPT = hydra_platform.repo_root() / "hydra_agent.py"
 
-# H4 (interim, v2.35.x): commands a signed-in browser may send to an engine
+# H4 (interim, v2.36.0): commands a signed-in browser may send to an engine
 # whose state it may not view. Each acts on the caller's own account only and
 # returns no engine state. Everything else (state, companions, research)
 # needs `_view_denied` to pass.
@@ -87,7 +87,7 @@ LOGIN_FAILED_ERROR = (
 
 
 def token_file_names(port: int) -> tuple:
-    """Token file names for a WS port (H2, v2.35.1).
+    """Token file names for a WS port (H2, v2.36.0).
 
     Every process writes ``hydra_ws_token_<port>.json``. Only the default
     port also writes the legacy ``hydra_ws_token.json``, so an agent that
@@ -282,7 +282,7 @@ class DashboardBroadcaster:
             # Missing or unreadable keys do not fail sign-in.
             "keys_status": hydra_auth.kraken_key_status(user["username"]),
             "coinbase_status": hydra_auth.kraken_key_status(user["username"], "coinbase"),
-            # M6 (v2.35.2): a demo engine never uses keys, so the dashboard
+            # M6 (v2.36.0): a demo engine never uses keys, so the dashboard
             # skips the missing-key banner and the Settings first screen.
             "engine_mode": getattr(self, "host_mode", None),
         }
@@ -669,7 +669,7 @@ class DashboardBroadcaster:
         }
 
     def _handle_start_agent(self, payload: dict) -> dict:
-        """Start an agent for the signed-in account (H1, v2.35.1).
+        """Start an agent for the signed-in account (H1, v2.36.0).
 
         Mode is `demo`, `paper` (the default when the request names none)
         or `live`. Live needs the admin role from the users DB, the typed

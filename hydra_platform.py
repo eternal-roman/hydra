@@ -228,7 +228,7 @@ def load_dotenv_file(
 # directory break the one-resting-order-per-pair rule and the fill
 # true-up. `hydra_agent.main` records itself in AGENT_LOCK_NAME there, and
 # the dashboard's Settings launcher refuses to start a second agent on a
-# held directory (H1, v2.35.1). The agent itself never refuses to boot on
+# held directory (H1, v2.36.0). The agent itself never refuses to boot on
 # a lock: a wrong liveness answer must not keep the production watchdog
 # down. v2.36's per-profile lock replaces this file.
 
@@ -238,7 +238,7 @@ _WIN_STILL_ACTIVE = 259
 _WIN_ERROR_INVALID_PARAMETER = 87
 
 
-# ─── Profiles (opt-in, v2.36 track) ───────────────────────────────────
+# ─── Profiles (opt-in, v2.36.0) ───────────────────────────────────
 #
 # `hydra run --profile <account>/<mode>` points an agent at
 # HYDRA_HOME/profiles/<account>/<mode>/ through HYDRA_STATE_DIR. The override

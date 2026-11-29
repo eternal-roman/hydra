@@ -23,7 +23,7 @@ v2.17.1 hardening:
   there. `python hydra_auth.py` points the path variables at those files.
   Importing this module does not.
 
-v2.35.1 hardening:
+v2.36.0 hardening:
 - Importing this module touches no disk. The users database and the
   auth state file are created on first use (`_connect`, `_secrets`), so
   a bare `import hydra_auth` (pytest, a tool) no longer plants
@@ -161,7 +161,7 @@ def _secrets() -> Tuple[str, str, object]:
     """(jwt secret, encryption key, fernet), resolved on first use.
 
     Resolving at import wrote `hydra_auth_state.json` into whatever
-    directory imported this module (M1, v2.35.1).
+    directory imported this module (M1, v2.36.0).
     """
     global _SECRETS
     if _SECRETS is None:
@@ -281,7 +281,7 @@ def case_duplicate_usernames(conn: Optional[sqlite3.Connection] = None) -> list:
 
 
 def _ensure_nocase_index(conn: sqlite3.Connection) -> bool:
-    """Case-insensitive uniqueness for a database created before v2.35.1.
+    """Case-insensitive uniqueness for a database created before v2.36.0.
 
     Refuses (returns False, logs the names) when case-only duplicates
     already exist: the operator picks which account keeps the name.
@@ -389,7 +389,7 @@ def _resolve_rows(rows: list, username: str) -> Optional[tuple]:
     """One row for `username`: the exact-case match, or the only match.
 
     Several case-insensitive matches with no exact one resolve to None
-    so a sign-in can never land on a different account (H3, v2.35.1).
+    so a sign-in can never land on a different account (H3, v2.36.0).
     """
     if not rows:
         return None
@@ -633,7 +633,7 @@ def apply_saved_profile_to_environ() -> None:
     apply_ai_keys_to_environ(user_id)
 
 
-# AI provider keys saved from Settings (v2.37 track). Stored like exchange
+# AI provider keys saved from Settings (v2.36.0). Stored like exchange
 # keys: the key itself encrypted in api_secret_encrypted, a masked hint in
 # api_key. Loaded into the process at start; a variable already set wins.
 AI_PROVIDER_ENV = {"anthropic": "ANTHROPIC_API_KEY", "xai": "XAI_API_KEY"}

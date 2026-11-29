@@ -577,7 +577,7 @@ class FlywheelEngine:
         led = self.ledger
         lines = [
             "HYDRA Flywheel - paper ledger",
-            # L10 (v2.35.2): this research universe (trend on ASSETS, SOL
+            # L10 (v2.36.0): this research universe (trend on ASSETS, SOL
             # staking carry) is fixed by the saved ledger and evidence; it is
             # not the agent's pair list and does not trade.
             f"  universe          {', '.join(ASSETS)} (research only; not the agent's pairs)",

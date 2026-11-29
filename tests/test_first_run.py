@@ -1,4 +1,4 @@
-"""Regression tests for the v2.35.2 first-run and Lab fixes.
+"""Regression tests for the v2.36.0 first-run and Lab fixes.
 
 From the 2026-11-28 end-to-end audit:
 

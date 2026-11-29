@@ -4,7 +4,7 @@ cd /d "%~dp0"
 
 REM Dashboard plus an offline demo agent: synthetic prices, simulated fills,
 REM no exchange keys, no WSL, no kraken-cli, nothing saved. The safe first
-REM run (M10, v2.35.2). Sign in with the local account.
+REM run (M10, v2.36.0). Sign in with the local account.
 for /f "usebackq delims=" %%L in (`python -m hydra_platform --export-cmd`) do set "%%L"
 
 echo ========================================

@@ -100,7 +100,7 @@ class NudgeScheduler:
         prompt = self._nudge_prompt(trigger, context, comp.soul.display_name)
         # Run the turn via the companion so the voice stays in soul.
         try:
-            # Hidden from the chat transcript (M4, v2.35.2).
+            # Hidden from the chat transcript (M4, v2.36.0).
             result = comp.respond(prompt, prompt_role=NUDGE_ROLE)
         except Exception:
             return

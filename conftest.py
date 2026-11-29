@@ -6,7 +6,7 @@ worked, because that form injects CWD into sys.path. About half the test files
 paper over it with their own `sys.path.insert` preamble and half do not, so the
 failure depended on which file pytest happened to import first.
 
-Runtime-file isolation (M1, v2.35.1): before any test module imports
+Runtime-file isolation (M1, v2.36.0): before any test module imports
 `hydra_auth`, `hydra_ws_server` or `hydra_brain`, every per-machine file they
 write is pointed at one throwaway directory. A bare `pytest` used to plant
 `hydra_users.db` (0644), `hydra_auth_state.json` (JWT secret and Fernet key),

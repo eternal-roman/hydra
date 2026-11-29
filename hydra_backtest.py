@@ -51,7 +51,7 @@ from hydra_engine import (
     session_confidence_delta,
 )
 
-HYDRA_VERSION = "2.35.0"
+HYDRA_VERSION = "2.36.0"
 
 # Reasonable defaults; enforced at config construction and runtime.
 DEFAULT_MAX_TICKS = 200_000
@@ -1724,7 +1724,7 @@ if __name__ == "__main__":  # simple CLI demo
     print(
         f"[backtest] status={res.status}  ticks={res.candles_processed}  wall={res.wall_clock_seconds:.2f}s"
     )
-    # L12 (v2.35.2): a Sharpe from a handful of trades is noise (the demo
+    # L12 (v2.36.0): a Sharpe from a handful of trades is noise (the demo
     # printed 5.25 from one trade). The metric itself is unchanged.
     sharpe_txt = (
         f"{m.sharpe:.2f}"

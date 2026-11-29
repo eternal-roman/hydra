@@ -819,7 +819,7 @@ if __name__ == "__main__":  # pragma: no cover
     import argparse
     import tempfile
 
-    # L11 (v2.35.2): parse first, so `--help` prints usage and runs nothing.
+    # L11 (v2.36.0): parse first, so `--help` prints usage and runs nothing.
     argparse.ArgumentParser(
         prog="python hydra_backtest_tool.py",
         description=(

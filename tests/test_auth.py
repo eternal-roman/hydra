@@ -161,7 +161,7 @@ class TestAdminBootstrap(unittest.TestCase):
             # Build a "legacy" DB by importing hydra_auth with the old default password set,
             # then re-import without the env var — _audit_legacy_default_admin should fire.
             env_setup = _fresh_auth_env(Path(tmp), {"HYDRA_ADMIN_PASSWORD": "admin"})
-            # v2.35.1: the database opens on first use, not at import.
+            # v2.36.0: the database opens on first use, not at import.
             r0 = _run_in_subprocess(
                 env_setup, "import hydra_auth; hydra_auth.count_users(); print('seeded')"
             )

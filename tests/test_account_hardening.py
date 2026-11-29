@@ -1,4 +1,4 @@
-"""Regression tests for the v2.35.1 account and launch fixes.
+"""Regression tests for the v2.36.0 account and launch fixes.
 
 One test class per audit finding (2026-11-28 end-to-end audit):
 
@@ -123,7 +123,7 @@ class TestCaseInsensitiveIdentity(unittest.TestCase):
             self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
 
     def test_legacy_duplicates_resolve_exact_or_not_at_all(self):
-        """A database from before v2.35.1 may hold `bob` and `BOB`."""
+        """A database from before v2.36.0 may hold `bob` and `BOB`."""
         with tempfile.TemporaryDirectory() as tmp:
             tmp = Path(tmp)
             db = tmp / "users.db"
@@ -515,7 +515,7 @@ class TestEngineScope(unittest.TestCase):
 
 
 class TestAiProviderKeys(unittest.TestCase):
-    """v2.37 track: AI keys saved from Settings, encrypted, loaded at start."""
+    """v2.36.0: AI keys saved from Settings, encrypted, loaded at start."""
 
     def test_save_encrypted_hint_only_and_env_wins(self):
         with tempfile.TemporaryDirectory() as tmp:

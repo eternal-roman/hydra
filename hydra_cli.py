@@ -1,4 +1,4 @@
-"""`hydra` command: setup checks and launch wrappers (audit section 9, v2.36 track).
+"""`hydra` command: setup checks and launch wrappers (audit section 9, v2.36.0).
 
 Subcommands:
 

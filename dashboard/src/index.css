@@ -29,7 +29,7 @@ body {
   50%      { opacity: 0.55; transform: scale(0.75); }
 }
 
-/* ─── Responsive layout (M11, v2.38 track) ─────────────────────────────
+/* ─── Responsive layout (M11, v2.36.0) ─────────────────────────────
    Breakpoints: under 600 px (phone), 600-1023 (tablet), 1024+ (desktop).
    Inline styles cannot hold media queries, so the layout containers carry
    these classes and their breakpoint-dependent properties live here. */

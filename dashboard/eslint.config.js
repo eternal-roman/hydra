@@ -29,7 +29,7 @@ export default defineConfig([
       // Track for React 19-style derived state; do not block dep upgrade.
       'react-hooks/set-state-in-effect': 'off',
       'react-hooks/purity': 'off',
-      // M14 (v2.38 track): colours live in src/theme.js only.
+      // M14 (v2.36.0): colours live in src/theme.js only.
       'no-restricted-syntax': [
         'error',
         {

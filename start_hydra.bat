@@ -26,7 +26,7 @@ REM leak fix, so it informs nothing a trade depends on until re-run.
 REM start_heartbeat.bat is idempotent if heartbeat.exe is already up.
 if "%HYDRA_START_HEARTBEAT%"=="1" call "%~dp0start_heartbeat.bat"
 :loop
-REM M13 (v2.35.2): a busy :8765 at restart used to end this watchdog for
+REM M13 (v2.36.0): a busy :8765 at restart used to end this watchdog for
 REM good. Wait and name the PID instead; the agent starts once it is free.
 set "HYDRA_PORT_PID="
 for /f "tokens=5" %%P in ('netstat -ano ^| findstr /R /C:":8765 .*LISTENING"') do set "HYDRA_PORT_PID=%%P"

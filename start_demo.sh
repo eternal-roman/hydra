@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Dashboard plus an offline demo agent: synthetic prices, simulated fills,
 # no exchange keys, no kraken-cli, nothing saved. The safe first run (M10,
-# v2.35.2). Sign in with the local account; the dashboard opens on LIVE.
+# v2.36.0). Sign in with the local account; the dashboard opens on LIVE.
 set -u
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 cd "$ROOT"

@@ -46,7 +46,7 @@ function sanitizeWsUrl(candidate) {
 // the legacy hydra_ws_token.json). Vite serves public/ at root, so a plain
 // fetch returns the current token. Rotates every agent restart — a stale
 // cache returns auth_required and we refetch. `tokenUrlsFor` picks the
-// file for the agent this dashboard is following (H2, v2.35.1).
+// file for the agent this dashboard is following (H2, v2.36.0).
 
 
 const getForexSession = () => {
@@ -58,7 +58,7 @@ const getForexSession = () => {
   return { label: "Dead Zone", color: COLORS.textDim };
 };
 
-// L1 (v2.35.2): what the agent found at boot, not a hardcoded pin.
+// L1 (v2.36.0): what the agent found at boot, not a hardcoded pin.
 function krakenCliLabel(state) {
   if (!state) return "kraken-cli —";
   if (state.demo) return "kraken-cli not used (demo)";
@@ -1356,7 +1356,7 @@ function LoadingScreen({ connected, wsUrl = DEFAULT_WS_URL, authProblem = "" }) 
       }}>HYDRA</div>
 
       <div style={{ width: 320, maxWidth: "90vw", display: "flex", flexDirection: "column", gap: 14, alignItems: "center" }}>
-        {/* L6 (v2.38 track): an indeterminate bar. The old one counted to a
+        {/* L6 (v2.36.0): an indeterminate bar. The old one counted to a
             made-up 99% and hid the real reason (e.g. auth rejected). */}
         <div role="progressbar" aria-label="Waiting for the agent" style={{ width: "100%", height: 6, background: COLORS.panelBorder, borderRadius: 3, overflow: "hidden", position: "relative" }}>
           <div style={{ width: "30%", height: "100%", background: COLORS.accent, animation: "hc-indeterminate 1.4s ease-in-out infinite" }} />
@@ -1389,7 +1389,7 @@ export function HydraDashboard({ jwtToken, onLogout, keysStatus = "", role = "" 
   const [activeTab, setActiveTab] = useState(
     () => (keysStatus && keysStatus !== "ready" ? "SETTINGS" : "LIVE")
   );
-  // M6 (v2.35.2): a session restored from storage may still carry a key
+  // M6 (v2.36.0): a session restored from storage may still carry a key
   // status from a live sign-in. The first demo frame moves the key nag's
   // Settings default back to LIVE, once.
   const nagTabRef = useRef(activeTab === "SETTINGS");
@@ -1987,7 +1987,7 @@ export function HydraDashboard({ jwtToken, onLogout, keysStatus = "", role = "" 
           setWsUrl(DEFAULT_WS_URL);
         } else {
           // A just-started agent may not be listening yet; onclose retries
-          // with backoff before giving up on it (H2, v2.35.1).
+          // with backoff before giving up on it (H2, v2.36.0).
           console.warn(`[HYDRA] ${wsUrl} not answering yet (try ${agentSwitchFailuresRef.current}); retrying`);
         }
       }
@@ -3326,7 +3326,7 @@ export function HydraDashboard({ jwtToken, onLogout, keysStatus = "", role = "" 
       {/* Footer */}
       <div style={{ padding: "10px 24px", borderTop: `1px solid ${COLORS.panelBorder}`, display: "flex", justifyContent: "space-between", alignItems: "center" }}>
         <div style={{ fontSize: 8, color: COLORS.textMuted, fontFamily: mono }}>
-          HYDRA v2.35.0 | {krakenCliLabel(state)} | {wsUrl}
+          HYDRA v2.36.0 | {krakenCliLabel(state)} | {wsUrl}
           {jwtToken && (
             <span style={{ marginLeft: 16, cursor: "pointer", color: COLORS.warn }} onClick={onLogout}>
               [Logout]
@@ -3616,7 +3616,7 @@ function SettingsSurface({
   const [newUsername, setNewUsername] = useState("");
   const [newUserPassword, setNewUserPassword] = useState("");
   const [addingUser, setAddingUser] = useState(false);
-  // H1 (v2.35.1): the launcher defaults to paper; live is admin-only and
+  // H1 (v2.36.0): the launcher defaults to paper; live is admin-only and
   // needs the word LIVE typed. The server enforces both again.
   const [launchMode, setLaunchMode] = useState("paper");
   const [liveConfirm, setLiveConfirm] = useState("");

@@ -6653,7 +6653,7 @@ class HydraAgent:
             "paper": bool(getattr(self, "paper", False)),
             "demo": bool(getattr(self, "demo", False)),
             "platform": hydra_platform.platform_fact(),
-            # L3 (v2.38 track): the books total rounded once. Summing each
+            # L3 (v2.36.0): the books total rounded once. Summing each
             # pair's display-rounded equity showed $99.99 for a $100 start.
             "books_equity_usd": _round_or_none(self._books_equity_usd(), 2),
             # Which AI providers this process holds a key for (presence only;
@@ -6663,7 +6663,7 @@ class HydraAgent:
                 for name, env in (("anthropic", "ANTHROPIC_API_KEY"), ("xai", "XAI_API_KEY"))
                 if os.environ.get(env)
             ],
-            # L1 (v2.35.2): the dashboard footer shows what is installed, not a
+            # L1 (v2.36.0): the dashboard footer shows what is installed, not a
             # hardcoded pin. None in demo or before a preflight ran.
             "kraken_cli": {
                 "version": None if getattr(self, "demo", False) else KrakenCLI.detected_version,
@@ -6819,7 +6819,7 @@ class HydraAgent:
             print("\n  (offline --demo: session files not written to disk)")
         else:
             ts = int(time.time())
-            # L13 (v2.35.x): exports go to this mode's own state directory
+            # L13 (v2.36.0): exports go to this mode's own state directory
             # (live: the agent directory, as before; paper: .hydra-paper/),
             # and a session with no orders writes no order dump.
             base_dir = getattr(self, "_snapshot_dir", None) or os.path.dirname(
@@ -6994,7 +6994,7 @@ class HydraAgent:
 
         results = {
             "agent": "HYDRA",
-            "version": "2.35.0",
+            "version": "2.36.0",
             "mode": self.mode,
             "paper": self.paper,
             "timestamp_start": datetime.fromtimestamp(self.start_time, tz=timezone.utc).isoformat()
@@ -7180,7 +7180,7 @@ def _hold_agent_lock(run_mode: str, ws_port: int, user: Optional[str]) -> None:
     """Record this agent in its state directory's advisory lock.
 
     The dashboard's Settings launcher reads it to refuse a second agent on
-    the same snapshot and journal (H1, v2.35.1). Boot never refuses on it:
+    the same snapshot and journal (H1, v2.36.0). Boot never refuses on it:
     a stale or misread lock must not keep the production watchdog down, so
     a held lock only prints a warning here. Demo persists nothing and
     takes no lock.
@@ -7280,7 +7280,7 @@ def main():
     args = parser.parse_args()
     run_mode = "demo" if args.demo else ("paper" if args.paper else "live")
     if run_mode != "demo":
-        # M7 (v2.35.2): paper and live need kraken-cli for every price and
+        # M7 (v2.36.0): paper and live need kraken-cli for every price and
         # order. Without it the agent used to grind through failing calls,
         # then idle. Exit with the fix instead; the watchdog retries.
         cli = KrakenCLI.preflight()

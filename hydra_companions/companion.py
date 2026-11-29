@@ -135,7 +135,7 @@ def _scrub_mode_labels(text: str, patterns: list[re.Pattern]) -> str:
     return out.strip()
 
 
-# M4 (v2.35.2): the nudge scheduler's instruction ("system: volunteer a brief
+# M4 (v2.36.0): the nudge scheduler's instruction ("system: volunteer a brief
 # proactive market observation...") was journaled as a user turn, so the
 # dashboard replayed it in the chat as if the person had typed it. It is now
 # journaled under NUDGE_ROLE: replayed to the model as the user turn it was
@@ -153,7 +153,7 @@ _PROVIDER_KEYS = {"anthropic": "ANTHROPIC_API_KEY", "xai": "XAI_API_KEY"}
 
 
 def provider_error_message(provider: str, err_text: str) -> str:
-    """What the chat shows when no model answered (M5, v2.35.x).
+    """What the chat shows when no model answered (M5, v2.36.0).
 
     A new user used to read `(unable to reach xai: RuntimeError: XAI_API_KEY
     not set)`. The raw text stays in TurnResult.error and the routing log.

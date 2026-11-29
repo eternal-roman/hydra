@@ -6,11 +6,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ---
 
-## [Unreleased]
+## [2.36.0] — 2026-11-29
 
-Fixes from the 2026-11-28 end-to-end audit, v2.35.1 scope (money and access). Each finding has a regression test in `tests/test_account_hardening.py`.
+The 2026-11-28 end-to-end audit release: every HIGH and MEDIUM finding fixed (H4 in an interim form, M5 and M12 in part), 16 of 18 LOW fixed (L14 did not reproduce; L18 is open), and the first increment of the audit spec's three tracks: install and profiles, AI and agent connections, and the visual system. Live trading behaviour and the state layout change only when the operator opts in (`HYDRA_HOME`, `hydra migrate --apply`). Regression tests: `tests/test_account_hardening.py`, `tests/test_first_run.py`, `tests/test_profiles.py`, `tests/test_mcp.py`, `dashboard/src/liveDisplay.test.js`.
 
-### Security
+### Security: money and access
 
 - **H1: Settings can no longer start a live engine by accident.** "Start Hydra Agent" defaulted to a LIVE child with the saved key and no prompt, from any account, even from a demo session. `start_agent` now takes a mode (`paper` default, `demo`, `live`). Live needs the admin role read from the users DB, the typed word `LIVE`, and a live state directory no other agent holds. A request that names no mode starts paper. Any mode is refused when this process, a child it started, or another process's `hydra_agent.lock` already uses that mode's snapshot and journal. The child is `sys.executable` running this checkout's `hydra_agent.py` by absolute path. Stop asks it to shut down through its own handler (SIGTERM, or CTRL_BREAK_EVENT on Windows, which the agent now traps), so it cancels resting orders first. The panel shows a mode picker, a typed confirmation for live, Stop, and Back to the main engine.
 - **H2: a second agent no longer locks the dashboard out.** Each agent writes `hydra_ws_token_<port>.json`; only 8765 also writes the legacy `hydra_ws_token.json`. The dashboard fetches the token for the port it follows, and it retries a just-started agent with backoff (5 tries) before reverting. A non-default port removes its own token files on stop. Verified in a browser: launch a demo child, reload, still connected.
@@ -18,19 +18,19 @@ Fixes from the 2026-11-28 end-to-end audit, v2.35.1 scope (money and access). Ea
 - **H4 (interim, ahead of v2.36 profiles): a non-admin account no longer sees the owner's engine.** Signed in as a role=user account, the dashboard showed the owner's balances, fills, journal and companion transcripts, because one per-process token unlocked everything. A browser socket now also needs a JWT for an account that may view that engine: an admin, or the account a Settings-started engine runs for (`--user`). Anyone else gets a banner and the Settings tab: they can manage their own keys and password and start their own demo or paper engine, and they never receive state. Companions use the engine's own account (the operator's engine keeps `local` and its transcripts), never a client-supplied `user_id`. A legacy install whose only account has role `user` still sees its own engine. Non-browser token clients are unchanged. Verified in a browser.
 - **L16: one sign-in error, and a throttle.** An unknown name and a wrong password get the same message. Five failures for a name within 120 s lock that name out until the window clears, checked before the password. An unknown name costs the same bcrypt time as a real check.
 
-### Fixed
+### Fixed: accounts and test isolation
 
 - **M1: importing `hydra_auth` writes nothing.** The users DB and the auth state file (JWT secret, Fernet key) are created on first use instead of at import, and the DB is chmod 0600. A bare `pytest` planted both in the repo root, where the agent then preferred them to the per-user directory. The root `conftest.py` now points the auth files, the WS token files (`HYDRA_WS_TOKEN_DIR`, new) and the brain log at a temp directory, so a test run cannot rewrite a running dashboard's token either.
 - **M2 and M3: one credential rule everywhere.** `hydra_auth.username_ok` and `password_problem` (8 or more characters, at most 72 bytes) apply to setup, add-account, password change and both CLI commands. Settings accepted a 1-character password and the CLI accepted `abc`. Add-account accepted `eve<script>` and `zed user`.
 - **L2:** setup and Settings no longer mention Binance.
 
-### Added
+### Added: launch safety, demo launcher, CI
 
 - `hydra_agent.lock` (repo root for live, `.hydra-paper/` for paper): an advisory marker each agent writes at boot and removes at exit. Boot only warns on a held lock and never refuses, so a stale file cannot keep the production watchdog down.
 - **M10: `start_demo.sh` / `start_demo.bat`.** Dashboard plus an offline `--demo` agent: no keys, no kraken-cli, no orders, nothing saved. The README quick start leads with it. `start_all` (the LIVE production watchdog) now says so and waits 10 s, cancellable, before going live.
 - **CI runs the `heartbeat/tests` (128) and `s3bounce/tests` (53) package suites** at the end of `engine-tests`, after `pip install -e heartbeat` (L17). They never ran in CI.
 
-### Added (v2.36 track: install and profiles, first increments)
+### Added: install and profiles
 
 - **`hydra doctor`** (`hydra_cli.py`): one read-only screen of Python and packages, Node and the dashboard install, kraken-cli against the pin (WSL distro on Windows), which secret files are in use and their permissions, the encryption key, accounts (and case-only duplicates), agent locks, ports, and which AI provider keys are present. It never creates the users DB or the state file and never prints a secret. `--for paper|live` fails on what that mode needs (kraken-cli; a Kraken key for live). `--json` for scripts.
 - **`pyproject.toml`**: `pip install -e .` installs the checkout and a `hydra` command. The version reads `hydra_backtest.HYDRA_VERSION`, so no new version site. `tests/test_profiles.py` keeps its module list and dependencies in step with the tree and `requirements.txt`.
@@ -39,13 +39,13 @@ Fixes from the 2026-11-28 end-to-end audit, v2.35.1 scope (money and access). Ea
 - **One-command install: `install.sh` and `install.ps1`, plus `hydra setup`.** The installer picks Python 3.12 or 3.11 (or uses uv), creates `.venv`, installs Hydra editable with its dev tools and the heartbeat package, then runs `hydra setup`. Setup installs the dashboard's npm packages when Node is present, creates `HYDRA_HOME` when set, says how to get kraken-cli (it never downloads a binary), and ends with `hydra doctor`. On Windows it says how to install WSL when it is missing. `install.sh` was run end to end on Linux. `install.ps1` has not yet run on Windows. The README quick start now leads with it.
 - **L13: session exports go to the mode's state directory**, and a session with no orders writes no order dump. Paper no longer drops `hydra_orders_*.json` and `competition_results_*.json` into the repo root; live keeps writing them where it always has.
 
-### Added (v2.37 track: AI and agent connections, first increment)
+### Added: AI and agent connections
 
 - **`hydra_mcp.py`: connect your own agent app over MCP** (audit section 7, mode B). Claude Code or Claude Desktop launches it over stdio, and it reads the running agent through its dashboard socket using the per-process token file. Your agent reasons on your own plan, and Hydra stores no provider key for this path. Six read-only tools: `hydra_status` (mode, balance, portfolio drawdown and breaker, per-pair regime, strategy, signal, position), `hydra_pair` (one pair's full state and its last 24 candles), `hydra_journal`, `hydra_research_status` (gate verdict, heartbeat, S3; display only), `hydra_trade_plan` and `hydra_dataset_coverage`. There is no order, engine-control or settings path, and `tests/test_mcp.py` greps for one, as the S3 and heartbeat surfaces are guarded. `python hydra_mcp.py --print-config` prints the `claude mcp add` line and the Desktop JSON. Verified end to end over stdio against a running demo agent. Paper proposals through MCP and Lab runs are next.
 - **AI provider keys in Settings** (M5, rest). Settings → 5. AI (optional) saves an Anthropic or xAI key for the signed-in account, encrypted like the exchange keys (the plain-text column keeps only a masked hint such as `sk-ant-...wxyz`, and the ack never echoes the key). The agent loads it at start, for the operator or for the `--user` an engine runs for, and a variable already set wins. The same panel points to `hydra_mcp.py --print-config` for connecting an agent app with no key stored. State carries `ai_providers` (presence only). A key test call and model routing per companion remain.
 - **L7: the AI chip.** The header's dead "ENGINE ONLY" pill is now a button that opens Settings and reads `AI: Anthropic` (brain), `AI: companions` (a key but no brain), or `AI: off`. Its tooltip no longer claims signals go "straight to the order layer": the R1-R11 guardrails run either way.
 
-### Changed (v2.38 track: visual system and layout)
+### Changed: visual system and layout
 
 - **M11: the dashboard fits phone, tablet and desktop.** At 390 px it rendered the desktop layout with 554 px of horizontal overflow. Layout containers now carry classes with three breakpoints (under 600, 600 to 1023, 1024 and up): the header and tabs wrap, the tabs go full width with 44 px targets, stat tiles become a 2 x 2 grid, the sidebar drops below the pair cards under 1024 px, and pair-card columns wrap. Inputs are 16 px on phones so iOS does not zoom. Measured with Playwright: `scrollWidth <= innerWidth` at 390, 768 and 1440 px.
 - **M14: one colour source, AA contrast.** `src/theme.js` holds the darker, more vivid palette from the audit (page `#030304`, panels `#0b0b0e`, a `raised` tier, brighter signal colours), keeps the old names as aliases, and writes every token to `:root` as `--hydra-*`. App.jsx no longer keeps its own palette copy, `index.css` no longer sets a third background, and an ESLint rule rejects hex colours outside `theme.js`. CI's dashboard job now runs lint and the node tests. HOLD is neutral slate instead of amber; the FX session chip uses info or dim, not warning or error colours. Muted text (`#8a8a96`, was 3.67:1) and purple (`#a77bff`, was 4.18:1) now pass WCAG AA, and a 9 px muted strategy chip became 11 px primary text. axe-core reports 0 contrast failures on LIVE and Settings.
@@ -56,9 +56,7 @@ Fixes from the 2026-11-28 end-to-end audit, v2.35.1 scope (money and access). Ea
 - **L6: the loader tells the truth.** The fake percentage is gone, replaced by an indeterminate bar. The status line names the URL it is waiting on and, when the agent refused the dashboard, the reason and the fix (a console-only "WS auth rejected" before).
 - **L8: plain-language tooltips** for the strategy-gate verdicts (`FIDELITY_FAIL`, `INSUFFICIENT_DATA`) and the S3 states (`none`, `degraded`), pointing to `docs/TRADE_PLAN.md` and the S3 results.
 
-### Fixed (v2.35.2 scope: first run and Lab)
-
-Regression tests in `tests/test_first_run.py` and the dashboard's `liveDisplay.test.js`.
+### Fixed: first run and Lab
 
 - **M7: paper and live check kraken-cli at boot.** Without it they ground through about 50 s of failing calls and then idled past `--duration`. `KrakenCLI.preflight` runs `kraken --version` (retried once for a cold WSL start). A missing CLI exits 2 with the fix: install the pinned version, set `HYDRA_WSL_DISTRO`, or use `--demo`. Presence is the exit status, so a CLI that runs but prints an unfamiliar version only warns, and so does any version other than the 0.4.1 pin: refusing would stop exits after an upgrade.
 - **L1: the footer shows the kraken-cli the agent found** (`state.kraken_cli`), "not used (demo)" in demo, and the pin beside a different version. It was hardcoded to v0.4.1. The boot banner reuses the preflight result instead of printing `vunknown`.
