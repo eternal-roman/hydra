@@ -64,15 +64,27 @@ import hydra_platform
 JWT_ALGORITHM = "HS256"
 ACCESS_TOKEN_EXPIRE_MINUTES = 60 * 24 * 7  # 7 days
 
-# `python hydra_auth.py` on a new install uses the runtime directory.
-# Importing this module (tests, the agent) does not redirect: the agent
-# and the launchers set HYDRA_AUTH_* before this import when they are
-# the process entry. An existing repo file is left where it is.
+# `python hydra_auth.py` points the path variables at the existing profile
+# before they are bound. Importing this module does not create those files.
+# An explicit HYDRA_AUTH_* value is kept, including one whose file does not
+# exist yet (tests). Unset, the path is the repo file when it exists and
+# otherwise the runtime file, never a working-directory name, which would
+# plant an empty database beside the process and hide the operator profile.
 if __name__ == "__main__":
     hydra_platform.apply_runtime_secret_env()
 
-DB_PATH = os.environ.get("HYDRA_AUTH_DB_PATH", "hydra_users.db")
-AUTH_STATE_PATH = Path(os.environ.get("HYDRA_AUTH_STATE_PATH", "hydra_auth_state.json"))
+
+def _bound_secret_path(env_key: str, resolver) -> str:
+    override = (os.environ.get(env_key) or "").strip()
+    if override:
+        return override
+    return str(resolver())
+
+
+DB_PATH = _bound_secret_path("HYDRA_AUTH_DB_PATH", hydra_platform.resolve_auth_db)
+AUTH_STATE_PATH = Path(
+    _bound_secret_path("HYDRA_AUTH_STATE_PATH", hydra_platform.resolve_auth_state)
+)
 
 
 def _load_state_file() -> dict:
@@ -88,6 +100,7 @@ def _load_state_file() -> dict:
 
 def _persist_state_file(state: dict) -> None:
     try:
+        hydra_platform.ensure_secret_parent(AUTH_STATE_PATH)
         tmp = AUTH_STATE_PATH.with_suffix(AUTH_STATE_PATH.suffix + ".tmp")
         tmp.write_text(json.dumps(state), encoding="utf-8")
         os.replace(tmp, AUTH_STATE_PATH)
@@ -322,6 +335,7 @@ def init_db():
     in place and marked confirmed.
     """
     path = DB_PATH
+    hydra_platform.ensure_secret_parent(path)
     conn = sqlite3.connect(path, timeout=5)
     try:
         _restrict_db_file(path)

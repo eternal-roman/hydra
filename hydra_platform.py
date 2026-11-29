@@ -9,7 +9,11 @@ absent) uses the per-user runtime directory:
 - Linux and macOS: ``$XDG_CONFIG_HOME/hydra`` or ``~/.config/hydra``
 
 This module never reads secret file contents, never moves them, and
-never prints key material.
+never prints key material. ``active_secret_path`` is what the launchers,
+``hydra setup``, and agent start use: an override that already names a
+file wins, and an override that names nothing does not hide a profile
+that exists in the repo or the runtime directory. It does not create or
+copy the file.
 """
 
 from __future__ import annotations
@@ -804,28 +808,77 @@ def resolve_auth_state(
     return runtime_dir(host=host, environ=env, home=home) / "hydra_auth_state.json"
 
 
+def active_secret_path(
+    kind: str,
+    repo: Optional[Path] = None,
+    environ: Optional[Mapping[str, str]] = None,
+    host: Optional[str] = None,
+    home: Optional[Path] = None,
+) -> Path:
+    """Profile path for a launcher, setup, or agent start. Creates nothing.
+
+    ``kind`` is ``env``, ``db``, or ``state``. An override wins when that
+    file already exists. An override that names a missing file does not
+    hide a profile in the repo or, if the repo has none, the runtime
+    directory. When no profile file exists yet, a set override is kept so
+    the first use can create it there; otherwise the path is the repo file
+    when present and the runtime file when it is not.
+    """
+    specs = {
+        "env": ("HYDRA_ENV_PATH", resolve_env_file),
+        "db": ("HYDRA_AUTH_DB_PATH", resolve_auth_db),
+        "state": ("HYDRA_AUTH_STATE_PATH", resolve_auth_state),
+    }
+    try:
+        key, resolver = specs[kind]
+    except KeyError as exc:
+        raise ValueError(f"unknown secret kind {kind!r}") from exc
+    env = os.environ if environ is None else environ
+    current = _override(env, key)
+    stripped = {name: value for name, value in env.items() if name != key}
+    natural = resolver(repo=repo, environ=stripped, host=host, home=home)
+    if not current:
+        return natural
+    chosen = Path(current)
+    if chosen.is_file() or not natural.is_file():
+        return chosen
+    return natural
+
+
+def ensure_secret_parent(path: Path) -> None:
+    """Create the parent of a profile file that is about to be written.
+
+    Does not create or replace the file. An existing directory is left
+    as it is.
+    """
+    parent = Path(path).expanduser().parent
+    if not parent or parent == Path("."):
+        return
+    parent.mkdir(parents=True, exist_ok=True)
+
+
 def apply_runtime_secret_env(
     environ: Optional[MutableMapping[str, str]] = None,
     repo: Optional[Path] = None,
     host: Optional[str] = None,
     home: Optional[Path] = None,
 ) -> None:
-    """Point the three path vars at the active files when they are unset.
+    """Point the three path vars at the active profile files.
 
-    Does not override an operator or test value. Does not read file
-    contents and does not create directories.
+    A variable that already names an existing file is kept. A variable
+    that names a missing file is replaced when a profile exists, so a
+    stale path cannot make the next start look like a new install. Does
+    not read file contents and does not create directories or files.
     """
     env = os.environ if environ is None else environ
-    if not _override(env, "HYDRA_ENV_PATH"):
-        env["HYDRA_ENV_PATH"] = str(resolve_env_file(repo=repo, environ=env, host=host, home=home))
-    if not _override(env, "HYDRA_AUTH_DB_PATH"):
-        env["HYDRA_AUTH_DB_PATH"] = str(
-            resolve_auth_db(repo=repo, environ=env, host=host, home=home)
-        )
-    if not _override(env, "HYDRA_AUTH_STATE_PATH"):
-        env["HYDRA_AUTH_STATE_PATH"] = str(
-            resolve_auth_state(repo=repo, environ=env, host=host, home=home)
-        )
+    for key, kind in (
+        ("HYDRA_ENV_PATH", "env"),
+        ("HYDRA_AUTH_DB_PATH", "db"),
+        ("HYDRA_AUTH_STATE_PATH", "state"),
+    ):
+        path = active_secret_path(kind, repo=repo, environ=env, host=host, home=home)
+        if _override(env, key) != str(path):
+            env[key] = str(path)
 
 
 # Exchange and AI credentials. A name already set in the process environment
@@ -1127,12 +1180,25 @@ def release_agent_lock(mode: str, repo: Optional[Path] = None) -> None:
         pass
 
 
-def export_lines(style: str, repo: Optional[Path] = None) -> str:
+def export_lines(
+    style: str,
+    repo: Optional[Path] = None,
+    environ: Optional[Mapping[str, str]] = None,
+    host: Optional[str] = None,
+    home: Optional[Path] = None,
+) -> str:
     """Shell assignments for the three paths. Paths only, never values."""
+    env = os.environ if environ is None else environ
     specs = (
-        ("HYDRA_ENV_PATH", resolve_env_file(repo=repo)),
-        ("HYDRA_AUTH_DB_PATH", resolve_auth_db(repo=repo)),
-        ("HYDRA_AUTH_STATE_PATH", resolve_auth_state(repo=repo)),
+        ("HYDRA_ENV_PATH", active_secret_path("env", repo=repo, environ=env, host=host, home=home)),
+        (
+            "HYDRA_AUTH_DB_PATH",
+            active_secret_path("db", repo=repo, environ=env, host=host, home=home),
+        ),
+        (
+            "HYDRA_AUTH_STATE_PATH",
+            active_secret_path("state", repo=repo, environ=env, host=host, home=home),
+        ),
     )
     lines = []
     for key, path in specs:

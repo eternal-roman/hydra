@@ -119,6 +119,57 @@ def test_existing_repo_env_stays_the_repo_file(tmp_path):
     assert got.parent == repo
 
 
+def test_missing_override_does_not_hide_an_existing_profile(tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    db = repo / "hydra_users.db"
+    db.write_bytes(b"repo-db")
+    state = repo / "hydra_auth_state.json"
+    state.write_bytes(b"{}")
+    env_file = repo / ".env"
+    env_file.write_bytes(b"EXAMPLE=1\n")
+    app = tmp_path / "app"
+    stale = {
+        "APPDATA": str(app),
+        "XDG_CONFIG_HOME": str(tmp_path / "xdg"),
+        "HYDRA_AUTH_DB_PATH": str(tmp_path / "gone" / "hydra_users.db"),
+        "HYDRA_AUTH_STATE_PATH": str(tmp_path / "gone" / "hydra_auth_state.json"),
+        "HYDRA_ENV_PATH": str(tmp_path / "gone" / ".env"),
+    }
+    assert hydra_platform.active_secret_path("db", repo=repo, environ=stale, host="windows") == db
+    assert (
+        hydra_platform.active_secret_path("state", repo=repo, environ=stale, host="linux") == state
+    )
+    assert (
+        hydra_platform.active_secret_path("env", repo=repo, environ=stale, host="darwin")
+        == env_file
+    )
+    text = hydra_platform.export_lines("sh", repo=repo, environ=stale, host="linux")
+    assert str(db) in text
+    assert "gone" not in text
+    assert db.read_bytes() == b"repo-db"
+    assert not (app / "Hydra").exists()
+    assert not (tmp_path / "gone").exists()
+
+
+def test_runtime_profile_wins_when_the_repo_file_is_absent(tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    runtime = tmp_path / "xdg" / "hydra"
+    runtime.mkdir(parents=True)
+    db = runtime / "hydra_users.db"
+    db.write_bytes(b"runtime-db")
+    env = {
+        "APPDATA": str(tmp_path / "app"),
+        "XDG_CONFIG_HOME": str(tmp_path / "xdg"),
+        "HYDRA_AUTH_DB_PATH": str(repo / "hydra_users.db"),
+    }
+    got = hydra_platform.active_secret_path("db", repo=repo, environ=env, host="linux")
+    assert got == db
+    assert not (repo / "hydra_users.db").exists()
+    assert db.read_bytes() == b"runtime-db"
+
+
 def test_linux_kraken_argv_is_not_wsl(monkeypatch):
     monkeypatch.setattr(hydra_platform, "uses_wsl", lambda host=None: False)
     monkeypatch.setenv("HYDRA_CLI_LEGACY_SECRET_EXPORT", "0")
