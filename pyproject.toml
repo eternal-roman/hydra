@@ -1,0 +1,76 @@
+# Makes the checkout installable (`pip install -e .`) and adds the `hydra`
+# command (hydra_cli: doctor, run). Install EDITABLE: the agent keeps its
+# legacy state beside its own source file, so a copied install would move it.
+# Runtime pins stay in requirements.txt (CI installs that file); this list
+# mirrors it, and tests/test_packaging.py keeps both in step.
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "hydra-agent"
+dynamic = ["version"]
+description = "Regime-adaptive Kraken spot agent with evidence-gated strategies and a live dashboard."
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.11"
+dependencies = [
+    "anthropic>=2.13.0,<3.0",
+    "openai>=3.59.0,<4.0",
+    "PyJWT>=2.15.1",
+    "cryptography>=50.0.2",
+    "passlib[bcrypt]>=1.9.5",
+    "bcrypt<5.0",
+    "websockets>=17.4",
+    "PyYAML>=6.0.4",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=9.2.0", "ruff==0.17.6"]
+
+[project.scripts]
+hydra = "hydra_cli:main"
+
+[tool.setuptools]
+py-modules = [
+    "hydra_agent",
+    "hydra_auth",
+    "hydra_backtest",
+    "hydra_backtest_metrics",
+    "hydra_backtest_server",
+    "hydra_backtest_tool",
+    "hydra_brain",
+    "hydra_cli",
+    "hydra_coinbase_key",
+    "hydra_coinbase_paper",
+    "hydra_config",
+    "hydra_derivatives_stream",
+    "hydra_engine",
+    "hydra_experiments",
+    "hydra_flywheel",
+    "hydra_heartbeat_surface",
+    "hydra_history_store",
+    "hydra_journal_migrator",
+    "hydra_kraken_cli",
+    "hydra_kraken_trades",
+    "hydra_pair_registry",
+    "hydra_platform",
+    "hydra_quant_rules",
+    "hydra_rm_features",
+    "hydra_s3",
+    "hydra_state_migrator",
+    "hydra_strategy_gate",
+    "hydra_streams",
+    "hydra_tape_capture",
+    "hydra_tuner",
+    "hydra_walk_forward",
+    "hydra_ws_server",
+    "journal_maintenance",
+]
+packages = ["hydra_companions"]
+
+[tool.setuptools.package-data]
+hydra_companions = ["*.json", "souls/*.json"]
+
+[tool.setuptools.dynamic]
+version = { attr = "hydra_backtest.HYDRA_VERSION" }

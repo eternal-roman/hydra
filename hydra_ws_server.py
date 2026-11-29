@@ -568,30 +568,51 @@ class DashboardBroadcaster:
             if done:
                 self.active_agents.pop(name, None)
 
-    def _mode_conflict(self, mode: str) -> Optional[str]:
-        """Why a new `mode` agent would share a state directory, or None.
+    def _child_state_dir(self, username: str, mode: str) -> Optional[Path]:
+        """Where a child agent for `username` in `mode` keeps its state.
 
-        Live and paper agents in one checkout write the same snapshot and
-        journal (live: repo root, paper: .hydra-paper/). Demo persists
-        nothing. Checks this process, the children it started, and the
-        advisory lock any agent writes at boot (`hydra_platform`).
+        With HYDRA_HOME set, that account's own profile directory; without
+        it, the legacy repo layout, which every account shares. None for
+        demo, which persists nothing.
         """
         if mode not in ("live", "paper"):
             return None
-        if self.host_mode == mode:
-            return (
-                f"This dashboard is attached to a {mode} agent already. A second "
-                f"{mode} agent would share its snapshot and journal."
-            )
-        for info in self.active_agents.values():
-            if info.get("mode") == mode:
+        home = hydra_platform.hydra_home()
+        if home is not None:
+            return hydra_platform.profile_dir(username, mode, home)
+        return hydra_platform.legacy_state_dir(mode)
+
+    def _mode_conflict(self, mode: str, target_dir: Optional[Path] = None) -> Optional[str]:
+        """Why a new `mode` agent would share a state directory, or None.
+
+        Two agents on one directory overwrite each other's snapshot and
+        journal. Compares the target with this process's own directory,
+        the children it started, and the advisory lock any agent writes at
+        boot (`hydra_platform`). Demo persists nothing.
+        """
+        if mode not in ("live", "paper"):
+            return None
+        if target_dir is None:
+            target_dir = hydra_platform.legacy_state_dir(mode)
+        target = Path(target_dir).resolve()
+        if self.host_mode in ("live", "paper"):
+            host_dir = hydra_platform.agent_state_dir(self.host_mode)
+            if host_dir is not None and Path(host_dir).resolve() == target:
                 return (
-                    f"A {mode} agent started from Settings is already running "
-                    f"(port {info.get('port')}). Stop it first."
+                    f"This dashboard is attached to a {self.host_mode} agent that "
+                    f"already uses {target}. A second agent there would share its "
+                    "snapshot and journal."
                 )
-        holder = hydra_platform.agent_lock_holder(mode)
+        for info in self.active_agents.values():
+            child_dir = info.get("state_dir")
+            if child_dir and Path(child_dir).resolve() == target:
+                return (
+                    f"A {info.get('mode')} agent started from Settings already uses "
+                    f"{target} (port {info.get('port')}). Stop it first."
+                )
+        holder = hydra_platform.agent_lock_holder(mode, state_dir=target)
         if holder:
-            where = hydra_platform.agent_lock_path(mode)
+            where = hydra_platform.agent_lock_path(mode, state_dir=target)
             return (
                 f"A {mode} agent (PID {holder.get('pid')}, port {holder.get('ws_port')}) "
                 f"already holds {where}. Stop it first. If no agent is running, "
@@ -686,7 +707,21 @@ class DashboardBroadcaster:
                 ),
                 "code": "agent_running",
             }
-        conflict = self._mode_conflict(mode)
+        target_dir = self._child_state_dir(username, mode)
+        if mode == "live" and target_dir is not None and hydra_platform.hydra_home() is not None:
+            stranded = hydra_platform.stranded_live_state(target_dir)
+            if stranded:
+                return {
+                    "success": False,
+                    "error": (
+                        "Live state is still in the repo root ("
+                        + ", ".join(stranded)
+                        + "). A new live profile would start flat on an account that may "
+                        "hold coins. Move that state into the profile first, or use start_hydra."
+                    ),
+                    "code": "live_state_in_repo",
+                }
+        conflict = self._mode_conflict(mode, target_dir)
         if conflict:
             return {"success": False, "error": conflict, "code": "state_in_use"}
         port = self._free_agent_port()
@@ -700,7 +735,15 @@ class DashboardBroadcaster:
             cmd.append("--demo")
         if payload.get("resume") is True and mode != "demo":
             cmd.append("--resume")
-        popen_kwargs: Dict[str, Any] = {"cwd": str(AGENT_SCRIPT.parent)}
+        # The child never inherits this process's profile; with HYDRA_HOME it
+        # gets its own account's profile (H4: per-account state).
+        child_env = {
+            k: v for k, v in os.environ.items() if k not in ("HYDRA_STATE_DIR", "HYDRA_STATE_MODE")
+        }
+        if target_dir is not None and hydra_platform.hydra_home() is not None:
+            child_env["HYDRA_STATE_DIR"] = str(target_dir)
+            child_env["HYDRA_STATE_MODE"] = mode
+        popen_kwargs: Dict[str, Any] = {"cwd": str(AGENT_SCRIPT.parent), "env": child_env}
         if os.name == "nt":
             # Own process group, so stop can send CTRL_BREAK_EVENT.
             popen_kwargs["creationflags"] = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
@@ -708,7 +751,12 @@ class DashboardBroadcaster:
             proc = subprocess.Popen(cmd, **popen_kwargs)
         except Exception as e:
             return {"success": False, "error": f"Could not start the engine: {type(e).__name__}"}
-        self.active_agents[username] = {"process": proc, "port": port, "mode": mode}
+        self.active_agents[username] = {
+            "process": proc,
+            "port": port,
+            "mode": mode,
+            "state_dir": str(target_dir) if target_dir is not None else None,
+        }
         print(f"  [WS] Started a {mode} engine for '{username}' on port {port} (PID {proc.pid})")
         return {"success": True, "port": port, "mode": mode}
 

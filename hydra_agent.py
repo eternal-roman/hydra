@@ -220,6 +220,18 @@ def state_dir_for_mode(paper: bool) -> str:
     been). Paper and demo use PAPER_STATE_DIR beneath it, so a paper session
     cannot overwrite the live snapshot that `--resume` restores.
     """
+    # A profile (`hydra run --profile acct/mode`) moves this mode's state to
+    # HYDRA_STATE_DIR. It applies only when HYDRA_STATE_MODE names this mode
+    # (demo shares the paper slot), so an inherited environment in another
+    # mode keeps the legacy layout.
+    override = (
+        hydra_platform.state_dir_override("paper") or hydra_platform.state_dir_override("demo")
+        if paper
+        else hydra_platform.state_dir_override("live")
+    )
+    if override is not None:
+        os.makedirs(override, exist_ok=True)
+        return str(override)
     root = os.path.dirname(os.path.abspath(__file__))
     if not paper:
         return root
@@ -6783,14 +6795,20 @@ class HydraAgent:
             print("\n  (offline --demo: session files not written to disk)")
         else:
             ts = int(time.time())
-            base_dir = os.path.dirname(os.path.abspath(__file__))
-            log_file = os.path.join(base_dir, f"hydra_orders_{ts}.json")
-            try:
-                with open(log_file, "w") as f:
-                    json.dump(self.order_journal, f, indent=2)
-                print(f"\n  Order journal exported to: {log_file}")
-            except Exception as e:
-                print(f"\n  [WARN] Could not export order journal: {e}")
+            # L13 (v2.35.x): exports go to this mode's own state directory
+            # (live: the agent directory, as before; paper: .hydra-paper/),
+            # and a session with no orders writes no order dump.
+            base_dir = getattr(self, "_snapshot_dir", None) or os.path.dirname(
+                os.path.abspath(__file__)
+            )
+            if self.order_journal:
+                log_file = os.path.join(base_dir, f"hydra_orders_{ts}.json")
+                try:
+                    with open(log_file, "w") as f:
+                        json.dump(self.order_journal, f, indent=2)
+                    print(f"\n  Order journal exported to: {log_file}")
+                except Exception as e:
+                    print(f"\n  [WARN] Could not export order journal: {e}")
             self._export_competition_results(base_dir, ts)
 
         print("\n  Past performance does not guarantee future results. Not financial advice.")

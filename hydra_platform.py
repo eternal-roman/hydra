@@ -238,8 +238,68 @@ _WIN_STILL_ACTIVE = 259
 _WIN_ERROR_INVALID_PARAMETER = 87
 
 
+# ─── Profiles (opt-in, v2.36 track) ───────────────────────────────────
+#
+# `hydra run --profile <account>/<mode>` points an agent at
+# HYDRA_HOME/profiles/<account>/<mode>/ through HYDRA_STATE_DIR. The override
+# applies only to the mode named in HYDRA_STATE_MODE, so a child process that
+# inherits the environment in another mode never writes into it. Unset (the
+# production launchers), every path is the legacy repo layout.
+
+PROFILE_MODES = ("demo", "paper", "live")
+
+
+def hydra_home(environ: Optional[Mapping[str, str]] = None) -> Optional[Path]:
+    env = os.environ if environ is None else environ
+    value = _override(env, "HYDRA_HOME")
+    return Path(value) if value else None
+
+
+def profile_dir(account: str, mode: str, home: Path) -> Path:
+    """HYDRA_HOME/profiles/<account>/<mode>. The caller validates both."""
+    return Path(home) / "profiles" / account / mode
+
+
+def state_dir_override(mode: str, environ: Optional[Mapping[str, str]] = None) -> Optional[Path]:
+    """HYDRA_STATE_DIR when HYDRA_STATE_MODE names ``mode``, else None."""
+    env = os.environ if environ is None else environ
+    target = _override(env, "HYDRA_STATE_DIR")
+    if target and _override(env, "HYDRA_STATE_MODE") == mode:
+        return Path(target)
+    return None
+
+
+LEGACY_LIVE_FILES = ("hydra_session_snapshot.json", "hydra_order_journal.json")
+
+
+def stranded_live_state(profile: Path, repo: Optional[Path] = None) -> list:
+    """Legacy live files a NEW live profile would start without.
+
+    Non-empty when ``profile`` has no snapshot yet and the repo root still
+    holds live state: starting there would run flat on an account that may
+    hold coins, with the breaker peak and the journal left behind.
+    """
+    if (Path(profile) / "hydra_session_snapshot.json").exists():
+        return []
+    root = _root(repo)
+    return [name for name in LEGACY_LIVE_FILES if (root / name).exists()]
+
+
 def agent_state_dir(mode: str, repo: Optional[Path] = None) -> Optional[Path]:
-    """State directory a ``live`` or ``paper`` agent writes. None for demo."""
+    """State directory a ``live`` or ``paper`` agent in THIS process writes.
+
+    HYDRA_STATE_DIR when it names that mode, else the legacy layout. None
+    for demo.
+    """
+    if mode in ("live", "paper"):
+        override = state_dir_override(mode)
+        if override is not None:
+            return override
+    return legacy_state_dir(mode, repo=repo)
+
+
+def legacy_state_dir(mode: str, repo: Optional[Path] = None) -> Optional[Path]:
+    """The repo-layout state directory for ``mode``, ignoring any profile."""
     root = _root(repo)
     if mode == "live":
         return root
@@ -248,9 +308,12 @@ def agent_state_dir(mode: str, repo: Optional[Path] = None) -> Optional[Path]:
     return None
 
 
-def agent_lock_path(mode: str, repo: Optional[Path] = None) -> Optional[Path]:
-    state_dir = agent_state_dir(mode, repo=repo)
-    return None if state_dir is None else state_dir / AGENT_LOCK_NAME
+def agent_lock_path(
+    mode: str, repo: Optional[Path] = None, state_dir: Optional[Path] = None
+) -> Optional[Path]:
+    if state_dir is None:
+        state_dir = agent_state_dir(mode, repo=repo)
+    return None if state_dir is None else Path(state_dir) / AGENT_LOCK_NAME
 
 
 def pid_alive(pid) -> bool:
@@ -302,13 +365,15 @@ def read_agent_lock(path: Optional[Path]) -> Optional[dict]:
     return data if isinstance(data, dict) else None
 
 
-def agent_lock_holder(mode: str, repo: Optional[Path] = None) -> Optional[dict]:
+def agent_lock_holder(
+    mode: str, repo: Optional[Path] = None, state_dir: Optional[Path] = None
+) -> Optional[dict]:
     """The lock body when another live process holds ``mode``'s directory.
 
     A lock from this host whose PID is gone is stale and reads as free.
     A lock written on another host cannot be checked and reads as held.
     """
-    body = read_agent_lock(agent_lock_path(mode, repo=repo))
+    body = read_agent_lock(agent_lock_path(mode, repo=repo, state_dir=state_dir))
     if not body:
         return None
     pid = body.get("pid")

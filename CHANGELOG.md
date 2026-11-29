@@ -30,6 +30,13 @@ Fixes from the 2026-11-28 end-to-end audit, v2.35.1 scope (money and access). Ea
 - **M10: `start_demo.sh` / `start_demo.bat`.** Dashboard plus an offline `--demo` agent: no keys, no kraken-cli, no orders, nothing saved. The README quick start leads with it. `start_all` (the LIVE production watchdog) now says so and waits 10 s, cancellable, before going live.
 - **CI runs the `heartbeat/tests` (128) and `s3bounce/tests` (53) package suites** at the end of `engine-tests`, after `pip install -e heartbeat` (L17). They never ran in CI.
 
+### Added (v2.36 track: install and profiles, first increments)
+
+- **`hydra doctor`** (`hydra_cli.py`): one read-only screen of Python and packages, Node and the dashboard install, kraken-cli against the pin (WSL distro on Windows), which secret files are in use and their permissions, the encryption key, accounts (and case-only duplicates), agent locks, ports, and which AI provider keys are present. It never creates the users DB or the state file and never prints a secret. `--for paper|live` fails on what that mode needs (kraken-cli; a Kraken key for live). `--json` for scripts.
+- **`pyproject.toml`**: `pip install -e .` installs the checkout and a `hydra` command. The version reads `hydra_backtest.HYDRA_VERSION`, so no new version site. `tests/test_profiles.py` keeps its module list and dependencies in step with the tree and `requirements.txt`.
+- **Profiles, opt-in** (`HYDRA_HOME`, `hydra run --profile <account>/<mode>`): an agent's snapshot, journal, params, exports and lock move to `HYDRA_HOME/profiles/<account>/<mode>/` through `HYDRA_STATE_DIR`, which applies only to the mode in `HYDRA_STATE_MODE`. With `HYDRA_HOME` set, an engine started from Settings uses that account's own profile, so two accounts' paper engines no longer share a directory and conflicts are judged by directory. Live asks for `LIVE` unless `--yes`, refuses a held profile, and (in `hydra run` and Settings) refuses an empty live profile while live state is still in the repo root. Unset, nothing moves: the production launchers keep the repo layout. `hydra migrate` and the installers are next.
+- **L13: session exports go to the mode's state directory**, and a session with no orders writes no order dump. Paper no longer drops `hydra_orders_*.json` and `competition_results_*.json` into the repo root; live keeps writing them where it always has.
+
 ### Fixed (v2.35.2 scope: first run and Lab)
 
 Regression tests in `tests/test_first_run.py` and the dashboard's `liveDisplay.test.js`.
