@@ -334,7 +334,8 @@ export function krakenKeyBadge(keysStatus, balanceStatus, engineMode) {
   if (keysStatus === "missing") return { label: "Not set", tone: "warn" };
   if (balanceStatus && balanceStatus.ok) return { label: "Connected", tone: "accent" };
   if (balanceStatus && balanceStatus.message) return { label: "Check key", tone: "warn" };
-  return { label: "Saved", tone: "blue" };
+  if (keysStatus === "ready") return { label: "Saved", tone: "blue" };
+  return { label: "Checking…", tone: "muted" };
 }
 
 /** Read the `sub` username from a JWT payload without validating the signature. */
@@ -353,4 +354,32 @@ export function jwtSubject(token) {
   } catch {
     return "";
   }
+}
+
+/** Only saving Kraken credentials clears the Kraken missing/unreadable key nag. */
+export function shouldClearKrakenKeyStatus(exchange) {
+  return String(exchange || "").toLowerCase() === "kraken";
+}
+
+/**
+ * Normalize server trading_prefs without destructively rounding valid
+ * decimal limits (e.g. 12.5% from a manual hydra_preferences.json edit).
+ */
+export function normalizeTradingPrefs(raw) {
+  const n = Number(raw?.drawdown_limit_pct);
+  const clamped = Number.isFinite(n) && n > 0 ? Math.min(50, Math.max(5, n)) : null;
+  return {
+    cancel_orders_on_exit: raw?.cancel_orders_on_exit === true,
+    drawdown_limit_pct: clamped,
+  };
+}
+
+/** True when draft trading limits differ from the engine's saved preferences. */
+export function isTradingPrefsDirty(saved, draftCancel, draftDrawdownEnabled, draftDrawdownValue) {
+  const base = normalizeTradingPrefs(saved);
+  const draftLimit = draftDrawdownEnabled ? Number(draftDrawdownValue) : null;
+  return (
+    Boolean(draftCancel) !== base.cancel_orders_on_exit ||
+    draftLimit !== base.drawdown_limit_pct
+  );
 }

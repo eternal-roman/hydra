@@ -6,8 +6,11 @@ import {
   displaySignal,
   fmtInd,
   fmtPrice,
+  isTradingPrefsDirty,
   jwtSubject,
   krakenKeyBadge,
+  normalizeTradingPrefs,
+  shouldClearKrakenKeyStatus,
   AGENT_SWITCH_MAX_FAILURES,
   DEFAULT_LAB_PAIRS,
   engineBelongsToOther,
@@ -254,4 +257,42 @@ test("jwtSubject extracts sub safely and returns empty string on invalid tokens"
   assert.equal(jwtSubject(`hdr.${b64}.sig`), "eternal-roman");
   assert.equal(jwtSubject("not-a-jwt"), "");
   assert.equal(jwtSubject(null), "");
+});
+
+test("only saving Kraken credentials clears Kraken missing-key status", () => {
+  assert.equal(shouldClearKrakenKeyStatus("kraken"), true);
+  assert.equal(shouldClearKrakenKeyStatus("coinbase"), false);
+  assert.equal(shouldClearKrakenKeyStatus("anthropic"), false);
+  assert.equal(shouldClearKrakenKeyStatus(""), false);
+});
+
+test("normalizeTradingPrefs preserves valid decimals and clamps out-of-range limits", () => {
+  assert.deepEqual(normalizeTradingPrefs(null), {
+    cancel_orders_on_exit: false,
+    drawdown_limit_pct: null,
+  });
+  assert.deepEqual(
+    normalizeTradingPrefs({ cancel_orders_on_exit: true, drawdown_limit_pct: 12.5 }),
+    { cancel_orders_on_exit: true, drawdown_limit_pct: 12.5 },
+  );
+  assert.deepEqual(
+    normalizeTradingPrefs({ cancel_orders_on_exit: false, drawdown_limit_pct: 0 }),
+    { cancel_orders_on_exit: false, drawdown_limit_pct: null },
+  );
+  assert.deepEqual(
+    normalizeTradingPrefs({ cancel_orders_on_exit: false, drawdown_limit_pct: 80 }),
+    { cancel_orders_on_exit: false, drawdown_limit_pct: 50 },
+  );
+  assert.deepEqual(
+    normalizeTradingPrefs({ cancel_orders_on_exit: false, drawdown_limit_pct: 2 }),
+    { cancel_orders_on_exit: false, drawdown_limit_pct: 5 },
+  );
+});
+
+test("isTradingPrefsDirty detects cancel toggle, drawdown toggle, and limit edits", () => {
+  const saved = { cancel_orders_on_exit: false, drawdown_limit_pct: 12.5 };
+  assert.equal(isTradingPrefsDirty(saved, false, true, 12.5), false);
+  assert.equal(isTradingPrefsDirty(saved, true, true, 12.5), true);
+  assert.equal(isTradingPrefsDirty(saved, false, false, 12.5), true);
+  assert.equal(isTradingPrefsDirty(saved, false, true, 15), true);
 });

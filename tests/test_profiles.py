@@ -165,8 +165,9 @@ def test_settings_gives_each_account_its_own_profile(tmp_path):
         "a = H._handle_start_agent(b, {'jwt': tj, 'mode': 'paper'})\n"
         "c = H._handle_start_agent(b, {'jwt': tb, 'mode': 'paper'})\n"
         "assert a['success'] and c['success'], (a, c)\n"
-        "assert calls[0]['HYDRA_STATE_DIR'].endswith('profiles/jon/paper'), calls[0]\n"
-        "assert calls[1]['HYDRA_STATE_DIR'].endswith('profiles/bob/paper'), calls[1]\n"
+        "import pathlib\n"
+        "assert pathlib.Path(calls[0]['HYDRA_STATE_DIR']).parts[-3:] == ('profiles', 'jon', 'paper'), calls[0].get('HYDRA_STATE_DIR')\n"
+        "assert pathlib.Path(calls[1]['HYDRA_STATE_DIR']).parts[-3:] == ('profiles', 'bob', 'paper'), calls[1].get('HYDRA_STATE_DIR')\n"
         "assert calls[1]['HYDRA_STATE_MODE'] == 'paper'\n"
         "print('OK')\n"
     )

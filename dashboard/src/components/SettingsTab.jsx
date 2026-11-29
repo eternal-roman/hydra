@@ -3,8 +3,11 @@ import { COLORS, heading, mono } from "../theme.js";
 import {
   SETTINGS_SECTIONS,
   defaultSettingsSection,
+  isTradingPrefsDirty,
   jwtSubject,
   krakenKeyBadge,
+  normalizeTradingPrefs,
+  shouldClearKrakenKeyStatus,
 } from "../liveDisplay.js";
 
 const DRAWDOWN_PRESETS = [10, 15, 20, 25, 35, 50];
@@ -208,14 +211,6 @@ function ActionButton({ onClick, disabled, tone = "accent", children, style = {}
   );
 }
 
-function normalizePrefs(raw) {
-  const n = Number(raw?.drawdown_limit_pct);
-  return {
-    cancel_orders_on_exit: raw?.cancel_orders_on_exit === true,
-    drawdown_limit_pct: Number.isFinite(n) && n > 0 ? Math.round(n) : null,
-  };
-}
-
 export default function SettingsTab({
   wsSend,
   isAdmin = false,
@@ -239,7 +234,7 @@ export default function SettingsTab({
   const [status, setStatus] = useState(null);
 
   // Trading limits
-  const [savedPrefs, setSavedPrefs] = useState(() => normalizePrefs(tradingPrefs));
+  const [savedPrefs, setSavedPrefs] = useState(() => normalizeTradingPrefs(tradingPrefs));
   const [cancelOnExit, setCancelOnExit] = useState(() => savedPrefs.cancel_orders_on_exit);
   const [drawdownEnabled, setDrawdownEnabled] = useState(
     () => savedPrefs.drawdown_limit_pct !== null,
@@ -317,7 +312,7 @@ export default function SettingsTab({
       prevSyncRef.current = { ...prev, engineMode };
       return;
     }
-    const norm = normalizePrefs(tradingPrefs);
+    const norm = normalizeTradingPrefs(tradingPrefs);
     const prefsChanged =
       prev.cancel !== norm.cancel_orders_on_exit ||
       prev.drawdown !== norm.drawdown_limit_pct;
@@ -377,10 +372,14 @@ export default function SettingsTab({
           setShowKrakenSecret(false);
           setKrakenGuideOpen(false);
         }
-        try {
-          window.dispatchEvent(new CustomEvent("hydra_keys_saved"));
-        } catch {
-          /* ignore */
+        if (shouldClearKrakenKeyStatus(exchange)) {
+          try {
+            window.dispatchEvent(
+              new CustomEvent("hydra_keys_saved", { detail: { exchange } }),
+            );
+          } catch {
+            /* ignore */
+          }
         }
       } else {
         setStatus({ type: "error", msg: msg.error || "Save failed" });
@@ -421,7 +420,7 @@ export default function SettingsTab({
       clearTimer("prefs");
       setSavingPrefs(false);
       if (msg.success) {
-        const norm = normalizePrefs(msg);
+        const norm = normalizeTradingPrefs(msg);
         prevSyncRef.current = {
           ...prevSyncRef.current,
           cancel: norm.cancel_orders_on_exit,
@@ -454,10 +453,14 @@ export default function SettingsTab({
     };
   }, []);
 
+  const hasEngine = Boolean(engineMode);
   const draftDrawdown = drawdownEnabled ? drawdownValue : null;
-  const prefsDirty =
-    cancelOnExit !== savedPrefs.cancel_orders_on_exit ||
-    draftDrawdown !== savedPrefs.drawdown_limit_pct;
+  const prefsDirty = isTradingPrefsDirty(
+    savedPrefs,
+    cancelOnExit,
+    drawdownEnabled,
+    drawdownValue,
+  );
 
   const handleResetTrading = () => {
     setCancelOnExit(savedPrefs.cancel_orders_on_exit);
@@ -467,6 +470,7 @@ export default function SettingsTab({
   };
 
   const handleSaveTrading = () => {
+    if (!hasEngine) return;
     setSavingPrefs(true);
     setStatus(null);
     const ok = wsSend({
@@ -857,9 +861,15 @@ export default function SettingsTab({
 
             <Card
               title="Trading limits"
-              subtitle="Both controls default to off. Changes apply to the running engine on save."
+              subtitle={
+                hasEngine
+                  ? "Both controls default to off. Changes apply to the running engine on save."
+                  : "Start a live, paper, or demo engine above to view and save trading limits."
+              }
               badge={
-                prefsDirty ? (
+                !hasEngine ? (
+                  <Pill label="No engine running" tone="muted" />
+                ) : prefsDirty ? (
                   <Pill label="Unsaved changes" tone="warn" />
                 ) : (
                   <Pill label="Synced" tone="accent" />
@@ -882,6 +892,7 @@ export default function SettingsTab({
                     checked={cancelOnExit}
                     onChange={setCancelOnExit}
                     label="Cancel resting orders on exit"
+                    disabled={!hasEngine}
                   />
                 </div>
 
@@ -919,6 +930,7 @@ export default function SettingsTab({
                       checked={drawdownEnabled}
                       onChange={setDrawdownEnabled}
                       label="Enable drawdown limit"
+                      disabled={!hasEngine}
                     />
                   </div>
 
@@ -930,6 +942,7 @@ export default function SettingsTab({
                         borderRadius: 6,
                         background: COLORS.raised,
                         border: `1px solid ${COLORS.panelBorder}`,
+                        opacity: hasEngine ? 1 : 0.55,
                       }}
                     >
                       <div
@@ -946,6 +959,7 @@ export default function SettingsTab({
                             <button
                               key={pct}
                               type="button"
+                              disabled={!hasEngine}
                               onClick={() => setDrawdownValue(pct)}
                               style={{
                                 padding: "5px 11px",
@@ -953,7 +967,7 @@ export default function SettingsTab({
                                 fontFamily: mono,
                                 fontSize: 12,
                                 fontWeight: 600,
-                                cursor: "pointer",
+                                cursor: hasEngine ? "pointer" : "not-allowed",
                                 background: selected ? `${COLORS.warn}26` : COLORS.panel,
                                 color: selected ? COLORS.warn : COLORS.textDim,
                                 border: `1px solid ${selected ? COLORS.warn : COLORS.panelBorder}`,
@@ -968,7 +982,8 @@ export default function SettingsTab({
                         type="range"
                         min="5"
                         max="50"
-                        step="5"
+                        step="1"
+                        disabled={!hasEngine}
                         value={drawdownValue}
                         onChange={(e) => setDrawdownValue(Number(e.target.value))}
                         aria-label="Drawdown limit"
@@ -1003,14 +1018,14 @@ export default function SettingsTab({
                     flexWrap: "wrap",
                   }}
                 >
-                  {prefsDirty && (
+                  {prefsDirty && hasEngine && (
                     <ActionButton onClick={handleResetTrading} tone="neutral">
                       Reset
                     </ActionButton>
                   )}
                   <ActionButton
                     onClick={handleSaveTrading}
-                    disabled={savingPrefs || !prefsDirty}
+                    disabled={!hasEngine || savingPrefs || !prefsDirty}
                     tone="accent"
                   >
                     {savingPrefs ? "Saving..." : "Save trading limits"}

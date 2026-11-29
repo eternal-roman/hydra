@@ -24,6 +24,7 @@ import {
   sessionUserMissing,
   setupIsPending,
   shouldApplyLiveState,
+  shouldClearKrakenKeyStatus,
   shouldRevertAgentUrl,
   tokenUrlsFor,
   TRADABLE_FALSE_TITLE,
@@ -1274,6 +1275,10 @@ export function HydraDashboard({ jwtToken, onLogout, keysStatus = "", role = "",
     setSettingsNav((prev) => ({ section, seq: prev.seq + 1 }));
     setActiveTab("SETTINGS");
   }, []);
+  const handleSelectTab = useCallback((tab) => {
+    setSettingsNav({ section: "", seq: 0 });
+    setActiveTab(tab);
+  }, []);
   // M6 (v2.36.0): a session restored from storage may still carry a key
   // status from a live sign-in. The first demo frame moves the key nag's
   // Settings default back to LIVE, once.
@@ -2418,7 +2423,7 @@ export function HydraDashboard({ jwtToken, onLogout, keysStatus = "", role = "",
         <div className="hydra-header-controls" style={{ display: "flex", alignItems: "center", gap: 12 }}>
           <TabSwitcher
             activeTab={activeTab}
-            onChange={setActiveTab}
+            onChange={handleSelectTab}
           />
           {/* Mode pill — indicates whether the AI brain is attached on top of
               the engine. Prior copy was "AI LIVE" / "LIVE TRADING" which
@@ -3882,9 +3887,11 @@ export default function App() {
   const [role, setRole] = useState(() => localStorage.getItem("hydra_role") || "");
 
   useEffect(() => {
-    const onSaved = () => {
-      sessionStorage.removeItem("hydra_keys_status");
-      setKeysStatus("");
+    const onSaved = (ev) => {
+      const exchange = ev?.detail?.exchange;
+      if (exchange && !shouldClearKrakenKeyStatus(exchange)) return;
+      sessionStorage.setItem("hydra_keys_status", "ready");
+      setKeysStatus("ready");
     };
     window.addEventListener("hydra_keys_saved", onSaved);
     return () => window.removeEventListener("hydra_keys_saved", onSaved);
@@ -3895,7 +3902,7 @@ export default function App() {
   const handleLogin = (token, status, nextRole, mode) => {
     setJwtToken(token);
     localStorage.setItem("hydra_jwt", token);
-    const next = status && status !== "ready" ? status : "";
+    const next = status || "";
     if (next) sessionStorage.setItem("hydra_keys_status", next);
     else sessionStorage.removeItem("hydra_keys_status");
     setKeysStatus(next);
