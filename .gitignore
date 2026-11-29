@@ -130,3 +130,6 @@ tests/_demo_tmp/
 
 # heartbeat research subsystem: local tape/posterior store + generated reports
 heartbeat/data/
+
+# install.sh / install.ps1 virtualenv
+.venv/

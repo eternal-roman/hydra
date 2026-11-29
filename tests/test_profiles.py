@@ -352,3 +352,24 @@ class TestMigrate:
         assert hydra_agent.state_dir_for_mode(False) == str(
             (home / "profiles" / "jon" / "live").resolve()
         )
+
+
+def test_installers_are_well_formed():
+    sh = (ROOT / "install.sh").read_text(encoding="utf-8")
+    ps = (ROOT / "install.ps1").read_text(encoding="utf-8")
+    assert subprocess.run(["bash", "-n", str(ROOT / "install.sh")]).returncode == 0
+    for text in (sh, ps):
+        assert "hydra_cli setup" in text
+        assert '-e ".[dev]" -e heartbeat' in text
+        assert "kraken-cli" in text
+        assert text.isascii()
+    assert "sys.version_info >= (3, 11)" in sh and "sys.version_info >= (3, 11)" in ps
+
+
+def test_setup_without_npm_ends_with_doctor(capsys, monkeypatch):
+    monkeypatch.delenv("HYDRA_HOME", raising=False)
+    code = hydra_cli.main(["setup", "--no-npm"])
+    out = capsys.readouterr().out
+    assert "hydra doctor - readiness for demo" in out
+    assert code in (0, 1)
+    assert out.isascii()

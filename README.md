@@ -36,8 +36,9 @@ Binding text, including the failure behind each rule: [`CLAUDE.md`](CLAUDE.md).
 
 ```bash
 git clone https://github.com/eternal-roman/hydra.git && cd hydra
-pip install -r requirements.txt
-cd dashboard && npm install && cd ..
+bash install.sh                         # Windows: powershell -ExecutionPolicy Bypass -File install.ps1
+source .venv/bin/activate               # Windows: .venv\Scripts\Activate.ps1
+hydra doctor                            # read-only check; --for paper or --for live
 
 # Start here: dashboard + offline demo agent. No keys, no WSL, no kraken-cli,
 # no orders, nothing saved. Open http://localhost:3000 and sign in.
@@ -49,6 +50,8 @@ python hydra_engine.py              # engine synthetic walk (stdlib only)
 python hydra_backtest.py            # backtest on a synthetic series
 python hydra_flywheel.py --report   # paper flywheel report
 ```
+
+The installer creates `.venv`, installs Hydra editable with the heartbeat package and the dashboard's npm packages, and runs `hydra doctor`. It never downloads kraken-cli; it says how to get it. The manual route still works: `pip install -r requirements.txt` and `cd dashboard && npm install`.
 
 `--demo` never calls kraken-cli or loads API keys. Paper and live check for kraken-cli at start and exit with the fix when it is missing.
 

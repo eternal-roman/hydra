@@ -33,6 +33,14 @@ Subcommands:
         and hydra_history.sqlite (shared public OHLC) stay where they are,
         and nothing is re-encrypted.
 
+    hydra setup [--no-npm]
+        Idempotent first-run steps: installs the dashboard's npm packages
+        when Node is present and they are missing, creates HYDRA_HOME when
+        it is set, prints how to get kraken-cli when it is missing (it never
+        downloads or runs a binary itself), then runs doctor. The account,
+        the Kraken key and AI keys are set in the dashboard's first-run
+        screen and Settings.
+
 Run it as `python hydra_cli.py doctor`, or `hydra doctor` after
 `pip install -e .`. Stdlib only.
 """
@@ -574,9 +582,55 @@ def migrate(args) -> int:
     return 0
 
 
+KRAKEN_CLI_HINT_POSIX = (
+    "kraken-cli is not installed. Paper and live need v{pin}: see "
+    "https://github.com/krakenfx/kraken-cli/releases (put `kraken` on PATH). "
+    "Demo works without it."
+)
+KRAKEN_CLI_HINT_WSL = (
+    "kraken-cli is not in WSL distro '{distro}'. Install WSL if needed "
+    "(`wsl --install`, admin, then reboot), then install kraken-cli v{pin} inside "
+    "that distro. Demo works without it."
+)
+
+
+def setup(args) -> int:
+    from hydra_kraken_cli import KRAKEN_CLI_PINNED, WSL_DISTRO, KrakenCLI
+
+    repo = hydra_platform.repo_root()
+    dash = repo / "dashboard"
+    npm = shutil.which("npm")
+    if args.no_npm:
+        print("setup: dashboard packages skipped (--no-npm)")
+    elif (dash / "node_modules").is_dir():
+        print("setup: dashboard packages already installed")
+    elif npm is None:
+        print("setup: Node.js/npm not found; install Node 18+ for the dashboard")
+    else:
+        print("setup: installing dashboard packages (npm ci)...")
+        code = subprocess.call([npm, "ci", "--no-audit", "--no-fund"], cwd=str(dash))
+        if code != 0:
+            print(f"setup: npm ci exited {code}", file=sys.stderr)
+            return 1
+    home = hydra_platform.hydra_home()
+    if home is not None:
+        (home / "profiles").mkdir(parents=True, exist_ok=True)
+        print(f"setup: HYDRA_HOME ready at {home}")
+    ran, _out = KrakenCLI._version_output(timeout=15)
+    if not ran:
+        hint = KRAKEN_CLI_HINT_WSL if hydra_platform.uses_wsl() else KRAKEN_CLI_HINT_POSIX
+        print("setup: " + hint.format(pin=KRAKEN_CLI_PINNED, distro=WSL_DISTRO))
+    print()
+    rep = doctor("demo", repo)
+    _print(rep, "demo")
+    print()
+    print("next: start_demo.sh (Windows: start_demo.bat), open http://localhost:3000, and sign in.")
+    return 1 if rep.failed else 0
+
+
 def _print(rep: Report, mode: str) -> None:
     marks = {OK: "  ok ", WARN: " warn", FAIL: " FAIL"}
-    print(f"hydra doctor — readiness for {mode}")
+    print(f"hydra doctor - readiness for {mode}")
     for r in rep.rows:
         print(f"{marks[r['status']]}  {r['area']:<10} {r['text']}")
     print("result: " + ("problems found" if rep.failed else "ready"))
@@ -594,6 +648,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     run_p.add_argument("--resume", action="store_true", help="resume the profile's snapshot")
     run_p.add_argument("--yes", action="store_true", help="skip the live confirmation")
     run_p.add_argument("agent_args", nargs=argparse.REMAINDER, help="-- then hydra_agent.py flags")
+    st = sub.add_parser("setup", help="idempotent first-run steps, then doctor")
+    st.add_argument("--no-npm", action="store_true", help="skip the dashboard npm install")
     mig = sub.add_parser("migrate", help="move repo-layout state into a profile")
     mig.add_argument("--account", required=True, help="the profile account that owns this state")
     mig.add_argument("--home", default=None, help="HYDRA_HOME to move into")
@@ -601,6 +657,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     args = parser.parse_args(argv)
     if args.command == "migrate":
         return migrate(args)
+    if args.command == "setup":
+        return setup(args)
     if args.command == "run":
         if args.agent_args and args.agent_args[0] == "--":
             args.agent_args = args.agent_args[1:]
