@@ -25,7 +25,9 @@ def _f(value: Any, default: float = 0.0) -> float:
     return out
 
 
-def _seat(action: str, confidence: float, reason: str, *, engine: str, rsi: float, regime: str, pair: str) -> dict:
+def _seat(
+    action: str, confidence: float, reason: str, *, engine: str, rsi: float, regime: str, pair: str
+) -> dict:
     if action == "BUY":
         scenario = {"p_up": 0.46, "p_flat": 0.32, "p_down": 0.22, "expected_move_bps_3candle": 25}
     elif action == "SELL":
@@ -109,29 +111,19 @@ def opinion_for_pair(row: dict) -> dict:
             f"daily_long {daily}, RSI {rsi:.1f}."
         )
         return _seat("SELL", max(conf, 0.8), why, engine=engine, rsi=rsi, regime=regime, pair=pair)
-    if (
-        pos <= 0
-        and engine == "BUY"
-        and regime == "TREND_UP"
-        and daily is True
-        and not chase
-    ):
+    if pos <= 0 and engine == "BUY" and regime == "TREND_UP" and daily is True and not chase:
         why = (
             f"Confirm the trend buy. RSI {rsi:.1f}, regime TREND_UP, "
             f"daily ensemble long. {engine_reason}"
         )
         return _seat("BUY", conf, why, engine=engine, rsi=rsi, regime=regime, pair=pair)
     if pos <= 0 and engine == "BUY" and chase:
-        why = (
-            f"Engine BUY not taken. RSI {rsi:.1f}, price {price:.4f}, "
-            f"upper band {upper:.4f}."
-        )
+        why = f"Engine BUY not taken. RSI {rsi:.1f}, price {price:.4f}, upper band {upper:.4f}."
         return _seat("HOLD", conf, why, engine=engine, rsi=rsi, regime=regime, pair=pair)
-    why = (
-        f"Hold. Regime {regime}, engine {engine}, RSI {rsi:.1f}, "
-        f"daily_long {daily}."
+    why = f"Hold. Regime {regime}, engine {engine}, RSI {rsi:.1f}, daily_long {daily}."
+    return _seat(
+        "HOLD", conf if conf else 0.5, why, engine=engine, rsi=rsi, regime=regime, pair=pair
     )
-    return _seat("HOLD", conf if conf else 0.5, why, engine=engine, rsi=rsi, regime=regime, pair=pair)
 
 
 def ledger_opinion(ts: float, view: Dict[str, dict]) -> Dict[str, dict]:

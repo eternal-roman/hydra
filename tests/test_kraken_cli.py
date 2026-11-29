@@ -6,17 +6,17 @@ subprocess calls are made — all tests monkey-patch KrakenCLI._run with an
 in-memory stub.
 """
 
-import sys
 import os
+import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from hydra_agent import HydraAgent
 from hydra_kraken_cli import KrakenCLI
 
-
 # ═══════════════════════════════════════════════════════════════
 # Stub helper — temporarily replaces KrakenCLI._run with a recorder
 # ═══════════════════════════════════════════════════════════════
+
 
 class _StubRun:
     """Records calls to KrakenCLI._run and returns a preset response.
@@ -57,6 +57,7 @@ def _with_stub(response, fn):
 # ═══════════════════════════════════════════════════════════════
 # TEST: KrakenCLI.volume — argument construction & passthrough
 # ═══════════════════════════════════════════════════════════════
+
 
 class TestVolumeArgsAndParsing:
     def test_volume_no_args_calls_bare_command(self):
@@ -100,6 +101,7 @@ class TestVolumeArgsAndParsing:
 # ═══════════════════════════════════════════════════════════════
 # TEST: HF-001 — KrakenCLI._format_price pair-aware precision
 # ═══════════════════════════════════════════════════════════════
+
 
 class TestPriceFormat:
     """Regression tests for HF-001 (pair-aware price precision).
@@ -150,20 +152,21 @@ class TestPriceFormat:
     def test_order_buy_uses_rounded_price(self):
         # Integration: order_buy on SOL/USDC with a 4-decimal price should
         # end up with 2-decimal precision in the --price arg.
-        _, stub = _with_stub({"txid": ["ABC"]},
-                              lambda: KrakenCLI.order_buy("SOL/USDC", 0.02, price=80.4745))
+        _, stub = _with_stub(
+            {"txid": ["ABC"]}, lambda: KrakenCLI.order_buy("SOL/USDC", 0.02, price=80.4745)
+        )
         call = stub.calls[0]
         assert "--price" in call
         price_idx = call.index("--price")
-        assert call[price_idx + 1] == "80.47000000", f"got {call[price_idx+1]!r}"
+        assert call[price_idx + 1] == "80.47000000", f"got {call[price_idx + 1]!r}"
 
     def test_order_sell_uses_rounded_price(self):
-        _, stub = _with_stub({"txid": ["ABC"]},
-                              lambda: KrakenCLI.order_sell("BTC/USDC", 0.00005, price=73031.94))
+        _, stub = _with_stub(
+            {"txid": ["ABC"]}, lambda: KrakenCLI.order_sell("BTC/USDC", 0.00005, price=73031.94)
+        )
         call = stub.calls[0]
         price_idx = call.index("--price")
         assert call[price_idx + 1] == "73031.90000000"
-
 
 
 # ═══════════════════════════════════════════════════════════════
@@ -177,6 +180,7 @@ class TestPriceFormat:
 # ═══════════════════════════════════════════════════════════════
 # TEST: KrakenCLI.query_orders — argument construction & passthrough
 # ═══════════════════════════════════════════════════════════════
+
 
 class TestQueryOrders:
     def test_query_orders_txids(self):
@@ -205,6 +209,7 @@ class TestQueryOrders:
 # TEST: KrakenCLI.cancel_order — argument construction & passthrough
 # ═══════════════════════════════════════════════════════════════
 
+
 class TestCancelOrder:
     def test_cancel_order_single_txid(self):
         _, stub = _with_stub({"count": 1}, lambda: KrakenCLI.cancel_order("TXID1"))
@@ -223,6 +228,7 @@ class TestCancelOrder:
 # ═══════════════════════════════════════════════════════════════
 # TEST: KrakenCLI.trades_history — argument construction
 # ═══════════════════════════════════════════════════════════════
+
 
 class TestTradesHistory:
     def test_trades_history_no_args(self):
@@ -267,10 +273,13 @@ class TestAssetPairs:
 # TEST: KrakenCLI.system_status — argument construction & passthrough
 # ═══════════════════════════════════════════════════════════════
 
+
 class TestSystemStatus:
     def test_system_status_calls_bare_command(self):
-        _, stub = _with_stub({"status": "online", "timestamp": "2026-04-12T20:35:55Z"},
-                              lambda: KrakenCLI.system_status())
+        _, stub = _with_stub(
+            {"status": "online", "timestamp": "2026-04-12T20:35:55Z"},
+            lambda: KrakenCLI.system_status(),
+        )
         assert stub.calls == [["status"]]
 
     def test_system_status_returns_payload(self):
@@ -292,6 +301,7 @@ class TestSystemStatus:
 # ═══════════════════════════════════════════════════════════════
 # TEST: HydraAgent._extract_fee_tier — defensive parsing
 # ═══════════════════════════════════════════════════════════════
+
 
 class TestFeeTierExtraction:
     def _make_agent(self, pairs=None):
@@ -372,10 +382,12 @@ class TestFeeTierExtraction:
     def test_extract_fee_tier_xzeczusd_maps_to_zec_usd(self):
         """kraken volume emits XZECZUSD for ZEC/USD (legacy X+Z prefixes)."""
         agent = self._make_agent()
-        result = agent._extract_fee_tier({
-            "fees": {"XZECZUSD": {"fee": "0.26"}},
-            "fees_maker": {"XZECZUSD": {"fee": "0.16"}},
-        })
+        result = agent._extract_fee_tier(
+            {
+                "fees": {"XZECZUSD": {"fee": "0.26"}},
+                "fees_maker": {"XZECZUSD": {"fee": "0.16"}},
+            }
+        )
         assert "ZEC/USD" in result["pair_fees"]
         assert "XZECZUSD" not in result["pair_fees"]
         assert result["pair_fees"]["ZEC/USD"]["taker_pct"] == 0.26
@@ -401,15 +413,19 @@ class TestFeeTierExtraction:
 # Shell-injection hardening (v2.15.0)
 # ═══════════════════════════════════════════════════════════════
 
+
 class TestShellInjection:
-    """KrakenCLI._run builds a `bash -c` string. v2.15.0 runs every
-    arg through shlex.quote so a crafted string cannot escape into
-    the shell. These tests cover the injection boundary without
-    actually invoking subprocess — they monkey-patch subprocess.run
-    and inspect the cmd vector that would have been executed."""
+    """A crafted argument must not become a shell command.
+
+    Windows still builds a ``bash -c`` string, and every arg goes
+    through ``shlex.quote``. Linux and macOS pass ``kraken`` an argv
+    list, so the payload is one element and no shell parses it.
+    These tests cover that boundary without invoking a real subprocess.
+    """
 
     def _capture_cmd(self, args):
         import subprocess as _sp
+
         captured = {}
 
         class _FakeCompleted:
@@ -428,27 +444,34 @@ class TestShellInjection:
             _sp.run = orig
         return captured["cmd"]
 
+    def _assert_payload_cannot_escape(self, payload):
+        import hydra_platform
+
+        orig = hydra_platform.uses_wsl
+        try:
+            hydra_platform.uses_wsl = lambda host=None: False
+            cmd = self._capture_cmd(["add_order", "--pair", payload])
+            assert cmd[0] == "kraken" and "wsl" not in cmd and "bash" not in cmd
+            assert payload in cmd
+            assert not any(part != payload and payload in part for part in cmd)
+
+            hydra_platform.uses_wsl = lambda host=None: True
+            cmd = self._capture_cmd(["add_order", "--pair", payload])
+            bash_str = cmd[-1]
+            assert cmd[0] == "wsl"
+            assert f"'{payload}'" in bash_str
+            assert " kraken " in bash_str
+        finally:
+            hydra_platform.uses_wsl = orig
+
     def test_metachar_args_are_quoted(self):
-        payload = "SOL/USDC; rm -rf /tmp/pwn"
-        cmd = self._capture_cmd(["add_order", "--pair", payload])
-        bash_str = cmd[-1]
-        # The injected payload must appear wrapped in single quotes
-        # (shlex.quote form) so bash sees it as one literal token.
-        assert f"'{payload}'" in bash_str
-        # And the outer command still routes through `kraken`.
-        assert " kraken " in bash_str
+        self._assert_payload_cannot_escape("SOL/USDC; rm -rf /tmp/pwn")
 
     def test_backtick_command_substitution_quoted(self):
-        cmd = self._capture_cmd(["add_order", "--pair", "`id`"])
-        bash_str = cmd[-1]
-        # shlex.quote wraps backticks in single quotes so the shell
-        # never evaluates them
-        assert "'`id`'" in bash_str
+        self._assert_payload_cannot_escape("`id`")
 
     def test_dollar_paren_quoted(self):
-        cmd = self._capture_cmd(["add_order", "--pair", "$(cat /etc/passwd)"])
-        bash_str = cmd[-1]
-        assert "'$(cat /etc/passwd)'" in bash_str
+        self._assert_payload_cannot_escape("$(cat /etc/passwd)")
 
 
 class TestPaperArgv:
@@ -483,9 +506,9 @@ class TestPaperArgv:
         assert "--price" not in args, args
 
     def test_paper_buy_end_to_end_argv(self):
-        _, stub = _with_stub({"status": "success"},
-                             lambda: KrakenCLI.paper_buy("BTC/USD", 0.01,
-                                                         price=50000.0))
+        _, stub = _with_stub(
+            {"status": "success"}, lambda: KrakenCLI.paper_buy("BTC/USD", 0.01, price=50000.0)
+        )
         sent = stub.calls[0]
         assert "--volume" not in sent, sent
         assert sent[3] == f"{0.01:.8f}", sent
@@ -498,25 +521,30 @@ class TestErrorEnvelope:
 
     def test_upstream_category_marked_retryable(self):
         from hydra_kraken_cli import _normalize_error
+
         out = _normalize_error({"error": "rate_limit", "message": "slow down"})
-        assert out["error"] == "rate_limit"          # unchanged for old callers
+        assert out["error"] == "rate_limit"  # unchanged for old callers
         assert out["error_category"] == "rate_limit"
         assert out["retryable"] is True
 
     def test_validation_is_not_retryable(self):
         from hydra_kraken_cli import _normalize_error
+
         out = _normalize_error({"error": "validation", "message": "bad price"})
         assert out["retryable"] is False
 
     def test_explicit_retryable_wins_over_category_default(self):
         from hydra_kraken_cli import _normalize_error
+
         out = _normalize_error({"error": "network", "retryable": False})
         assert out["retryable"] is False
 
     def test_describe_error_keeps_the_actionable_message(self):
         from hydra_kraken_cli import _normalize_error, describe_error
-        text = describe_error(_normalize_error(
-            {"error": "validation", "message": "price has too many decimals"}))
+
+        text = describe_error(
+            _normalize_error({"error": "validation", "message": "price has too many decimals"})
+        )
         assert "validation" in text and "too many decimals" in text
 
     def test_order_placement_is_never_auto_retried(self):
@@ -581,6 +609,7 @@ class TestFreeBalance:
 # TEST: KrakenCLI.ohlc / ohlc_paged — CLI schema drift
 # ═══════════════════════════════════════════════════════════════
 
+
 class TestOhlcParsing:
     """kraken-cli v0.4.1+ emits object-array candles (`time`/`open`/...).
 
@@ -593,14 +622,24 @@ class TestOhlcParsing:
     _OBJECT_CANDLES = {
         "candles": [
             {
-                "close": 64805.0, "count": 2250, "high": 65086.2,
-                "low": 64787.1, "open": 65009.2, "time": 1784138400,
-                "volume": 107.00569074, "vwap": 64925.8,
+                "close": 64805.0,
+                "count": 2250,
+                "high": 65086.2,
+                "low": 64787.1,
+                "open": 65009.2,
+                "time": 1784138400,
+                "volume": 107.00569074,
+                "vwap": 64925.8,
             },
             {
-                "close": 64926.0, "count": 2029, "high": 64959.3,
-                "low": 64705.9, "open": 64805.6, "time": 1784142000,
-                "volume": 101.88685432, "vwap": 64850.0,
+                "close": 64926.0,
+                "count": 2029,
+                "high": 64959.3,
+                "low": 64705.9,
+                "open": 64805.6,
+                "time": 1784142000,
+                "volume": 101.88685432,
+                "vwap": 64850.0,
             },
         ],
         "last": 1784142000,
@@ -662,6 +701,7 @@ class TestOhlcParsing:
 # RUNNER
 # ═══════════════════════════════════════════════════════════════
 
+
 def run_tests():
     """Simple test runner — no pytest dependency needed."""
     passed = 0
@@ -702,9 +742,9 @@ def run_tests():
                 errors.append((test_name, str(e)))
                 print(f"  FAIL  {test_name} (error): {e}")
 
-    print(f"\n  {'='*60}")
-    print(f"  Kraken CLI Tests: {passed}/{passed+failed} passed, {failed} failed")
-    print(f"  {'='*60}")
+    print(f"\n  {'=' * 60}")
+    print(f"  Kraken CLI Tests: {passed}/{passed + failed} passed, {failed} failed")
+    print(f"  {'=' * 60}")
 
     if errors:
         print("\n  Failures:")
@@ -728,21 +768,36 @@ class TestTickerParsing:
 
     _NAMED = {
         "XXBTZUSD": {
-            "ask_lot_volume": 1.0, "ask_price": 84394.8, "ask_whole_lot_volume": 1.0,
-            "bid_lot_volume": 1.0, "bid_price": 84394.7, "bid_whole_lot_volume": 1.0,
-            "high_24h": 85142.8, "high_today": 85142.8, "last_price": 84395.8,
-            "last_volume": 0.0001, "low_24h": 84230.8, "low_today": 84235.6,
-            "open": 84426.8, "trades_24h": 77901, "trades_today": 72903,
-            "volume_24h": 1289.92777481, "volume_today": 1217.38135966,
-            "vwap_24h": 84603.62524, "vwap_today": 84619.33543,
+            "ask_lot_volume": 1.0,
+            "ask_price": 84394.8,
+            "ask_whole_lot_volume": 1.0,
+            "bid_lot_volume": 1.0,
+            "bid_price": 84394.7,
+            "bid_whole_lot_volume": 1.0,
+            "high_24h": 85142.8,
+            "high_today": 85142.8,
+            "last_price": 84395.8,
+            "last_volume": 0.0001,
+            "low_24h": 84230.8,
+            "low_today": 84235.6,
+            "open": 84426.8,
+            "trades_24h": 77901,
+            "trades_today": 72903,
+            "volume_24h": 1289.92777481,
+            "volume_today": 1217.38135966,
+            "vwap_24h": 84603.62524,
+            "vwap_today": 84619.33543,
         }
     }
 
     _LEGACY = {
         "XXBTZUSD": {
-            "a": ["84394.8", "1", "1.000"], "b": ["84394.7", "1", "1.000"],
-            "c": ["84395.8", "0.0001"], "h": ["85142.8", "85142.8"],
-            "l": ["84235.6", "84230.8"], "v": ["1217.38", "1289.93"],
+            "a": ["84394.8", "1", "1.000"],
+            "b": ["84394.7", "1", "1.000"],
+            "c": ["84395.8", "0.0001"],
+            "h": ["85142.8", "85142.8"],
+            "l": ["84235.6", "84230.8"],
+            "v": ["1217.38", "1289.93"],
             "o": "84426.8",
         }
     }
@@ -776,6 +831,7 @@ def test_order_volume_is_floored_never_rounded_up():
     """A SELL clamped to a 10-decimal free balance used to round UP at 8
     decimals, exceed the holding, and be rejected every tick."""
     from hydra_kraken_cli import KrakenCLI
+
     assert KrakenCLI._format_volume("BTC/USD", 0.0123456789) == "0.01234567"
     assert KrakenCLI._format_volume("BTC/USD", 0.1) == "0.10000000"
     assert float(KrakenCLI._format_volume("BTC/USD", 2.999999999)) <= 2.999999999

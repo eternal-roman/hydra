@@ -36,9 +36,7 @@ def default_config_path() -> Path:
 
 # Backward-compatible module attribute (resolved at import; re-evaluate via
 # default_config_path() if the packaged file appears after import).
-DEFAULT_PATH = (
-    _PACKAGED_DEFAULT if _PACKAGED_DEFAULT.is_file() else _MONOREPO_DEFAULT
-)
+DEFAULT_PATH = _PACKAGED_DEFAULT if _PACKAGED_DEFAULT.is_file() else _MONOREPO_DEFAULT
 
 
 def deep_merge(base: dict, override: dict) -> dict:
@@ -51,8 +49,7 @@ def deep_merge(base: dict, override: dict) -> dict:
     return out
 
 
-def load_config(path: Optional[str] = None,
-                overrides: Optional[dict[str, Any]] = None) -> dict:
+def load_config(path: Optional[str] = None, overrides: Optional[dict[str, Any]] = None) -> dict:
     with open(default_config_path()) as f:
         cfg = yaml.safe_load(f)
     if path:

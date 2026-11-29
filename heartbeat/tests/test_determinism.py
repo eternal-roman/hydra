@@ -3,16 +3,19 @@ including across store round-trips (what `heartbeat replay` relies on)."""
 
 import json
 
+from helpers import base_config
+
 from heartbeat.engine.pipeline import run_tape
 from heartbeat.store import Store
 from heartbeat.synth import SynthSpec, generate_tape
-from helpers import base_config
 
 
 def _digest(rows):
     import hashlib
-    return hashlib.sha256(json.dumps(rows, sort_keys=True,
-                                     separators=(",", ":")).encode()).hexdigest()
+
+    return hashlib.sha256(
+        json.dumps(rows, sort_keys=True, separators=(",", ":")).encode()
+    ).hexdigest()
 
 
 def test_two_replays_bit_identical():

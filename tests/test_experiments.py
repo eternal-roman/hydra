@@ -3,6 +3,7 @@ preset library, ExperimentStore CRUD + find_best + prune, sweep, compare.
 
 Stdlib unittest; matches Phase 1/2 project style.
 """
+
 from __future__ import annotations
 
 import json
@@ -23,6 +24,10 @@ from hydra_experiments import (  # noqa: E402
     ComparisonReport,
     Experiment,
     ExperimentStore,
+    _atomic_write_json,
+    _parse_iso_utc,
+    _read_tuner_params,
+    _safe_pair_filename,
     build_config_from_preset,
     compare,
     load_presets,
@@ -30,10 +35,6 @@ from hydra_experiments import (  # noqa: E402
     resolve_preset,
     run_experiment,
     sweep_experiment,
-    _atomic_write_json,
-    _parse_iso_utc,
-    _read_tuner_params,
-    _safe_pair_filename,
 )
 
 
@@ -49,6 +50,7 @@ class _TempStoreMixin:
 # ═══════════════════════════════════════════════════════════════
 # Preset library
 # ═══════════════════════════════════════════════════════════════
+
 
 class TestPresetLibrary(unittest.TestCase, _TempStoreMixin):
     setUp = _TempStoreMixin.setUp
@@ -96,29 +98,42 @@ class TestPresetLibrary(unittest.TestCase, _TempStoreMixin):
         tuner_dir = self.tmp / "tuner"
         tuner_dir.mkdir(parents=True, exist_ok=True)
         safe = _safe_pair_filename("SOL/USDC")
-        (tuner_dir / f"hydra_params_{safe}.json").write_text(json.dumps({
-            "pair": "SOL/USDC",
-            "params": {"momentum_rsi_upper": 77.5, "min_confidence_threshold": 0.68},
-        }))
-        ov = resolve_preset("ideal", ("SOL/USDC",), store_root=self.tmp,
-                            tuner_search_dir=tuner_dir)
+        (tuner_dir / f"hydra_params_{safe}.json").write_text(
+            json.dumps(
+                {
+                    "pair": "SOL/USDC",
+                    "params": {"momentum_rsi_upper": 77.5, "min_confidence_threshold": 0.68},
+                }
+            )
+        )
+        ov = resolve_preset("ideal", ("SOL/USDC",), store_root=self.tmp, tuner_search_dir=tuner_dir)
         self.assertEqual(ov["SOL/USDC"]["momentum_rsi_upper"], 77.5)
 
     def test_resolve_preset_ideal_missing_file_empty_ok(self):
-        ov = resolve_preset("ideal", ("SOL/USDC",), store_root=self.tmp,
-                            tuner_search_dir=self.tmp)  # no tuner files present
+        ov = resolve_preset(
+            "ideal", ("SOL/USDC",), store_root=self.tmp, tuner_search_dir=self.tmp
+        )  # no tuner files present
         self.assertEqual(ov, {})
 
     def test_in_code_library_is_complete(self):
         # Sanity: the in-code library has every name the spec expects
-        expected = {"default", "ideal", "divergent", "aggressive", "defensive",
-                    "regime_trending", "regime_ranging", "regime_volatile"}
+        expected = {
+            "default",
+            "ideal",
+            "divergent",
+            "aggressive",
+            "defensive",
+            "regime_trending",
+            "regime_ranging",
+            "regime_volatile",
+        }
         self.assertTrue(expected.issubset(PRESET_LIBRARY.keys()))
 
 
 # ═══════════════════════════════════════════════════════════════
 # Tuner file reading
 # ═══════════════════════════════════════════════════════════════
+
 
 class TestReadTunerParams(unittest.TestCase, _TempStoreMixin):
     setUp = _TempStoreMixin.setUp
@@ -129,9 +144,9 @@ class TestReadTunerParams(unittest.TestCase, _TempStoreMixin):
 
     def test_well_formed_file(self):
         safe = _safe_pair_filename("SOL/USDC")
-        (self.tmp / f"hydra_params_{safe}.json").write_text(json.dumps({
-            "pair": "SOL/USDC", "params": {"x": 1.5, "y": 2.0}
-        }))
+        (self.tmp / f"hydra_params_{safe}.json").write_text(
+            json.dumps({"pair": "SOL/USDC", "params": {"x": 1.5, "y": 2.0}})
+        )
         got = _read_tuner_params("SOL/USDC", search_dir=self.tmp)
         self.assertEqual(got, {"x": 1.5, "y": 2.0})
 
@@ -149,6 +164,7 @@ class TestReadTunerParams(unittest.TestCase, _TempStoreMixin):
 # build_config_from_preset
 # ═══════════════════════════════════════════════════════════════
 
+
 class TestBuildConfigFromPreset(unittest.TestCase, _TempStoreMixin):
     setUp = _TempStoreMixin.setUp
     tearDown = _TempStoreMixin.tearDown
@@ -158,21 +174,26 @@ class TestBuildConfigFromPreset(unittest.TestCase, _TempStoreMixin):
             build_config_from_preset("nope", pairs=("SOL/USDC",), store_root=self.tmp)
 
     def test_divergent_produces_overrides(self):
-        cfg, ov = build_config_from_preset("divergent", pairs=("SOL/USDC",),
-                                           n_candles=50, store_root=self.tmp)
+        cfg, ov = build_config_from_preset(
+            "divergent", pairs=("SOL/USDC",), n_candles=50, store_root=self.tmp
+        )
         self.assertIsInstance(cfg, BacktestConfig)
         self.assertIn("min_confidence_threshold", ov["SOL/USDC"])
         # Overrides flow into the frozen config's param_overrides_json
         self.assertEqual(cfg.param_overrides["SOL/USDC"]["min_confidence_threshold"], 0.55)
 
     def test_aggressive_flips_mode_to_competition(self):
-        cfg, _ = build_config_from_preset("aggressive", pairs=("SOL/USDC",),
-                                          n_candles=50, store_root=self.tmp)
+        cfg, _ = build_config_from_preset(
+            "aggressive", pairs=("SOL/USDC",), n_candles=50, store_root=self.tmp
+        )
         self.assertEqual(cfg.mode, "competition")
 
     def test_extra_overrides_win(self):
         cfg, ov = build_config_from_preset(
-            "divergent", pairs=("SOL/USDC",), n_candles=50, store_root=self.tmp,
+            "divergent",
+            pairs=("SOL/USDC",),
+            n_candles=50,
+            store_root=self.tmp,
             extra_overrides={"SOL/USDC": {"min_confidence_threshold": 0.70}},
         )
         self.assertEqual(ov["SOL/USDC"]["min_confidence_threshold"], 0.70)
@@ -181,6 +202,7 @@ class TestBuildConfigFromPreset(unittest.TestCase, _TempStoreMixin):
 # ═══════════════════════════════════════════════════════════════
 # Experiment construction + round-trip
 # ═══════════════════════════════════════════════════════════════
+
 
 class TestExperiment(unittest.TestCase):
     def test_new_experiment_stamps_config(self):
@@ -206,6 +228,7 @@ class TestExperiment(unittest.TestCase):
 # ═══════════════════════════════════════════════════════════════
 # run_experiment
 # ═══════════════════════════════════════════════════════════════
+
 
 class TestRunExperiment(unittest.TestCase, _TempStoreMixin):
     setUp = _TempStoreMixin.setUp
@@ -262,6 +285,7 @@ class TestRunExperiment(unittest.TestCase, _TempStoreMixin):
 # ExperimentStore CRUD + query
 # ═══════════════════════════════════════════════════════════════
 
+
 class TestExperimentStore(unittest.TestCase, _TempStoreMixin):
     setUp = _TempStoreMixin.setUp
     tearDown = _TempStoreMixin.tearDown
@@ -305,7 +329,7 @@ class TestExperimentStore(unittest.TestCase, _TempStoreMixin):
         self.assertEqual([e.id for e in listed], [a.id])
 
     def test_find_best_respects_min_trades(self):
-        e = self._make_and_run("few", n_candles=60)
+        _e = self._make_and_run("few", n_candles=60)
         # trades likely < 50 → find_best with default threshold returns None
         self.assertIsNone(self.store.find_best(metric="sharpe", min_trades=50))
         # with min_trades=0 it returns a finite result
@@ -315,7 +339,9 @@ class TestExperimentStore(unittest.TestCase, _TempStoreMixin):
     def test_prune_by_age(self):
         # Pre-seed a file with a fake old created_at
         old = Experiment(
-            id="old-1", created_at="2001-01-01T00:00:00Z", name="ancient",
+            id="old-1",
+            created_at="2001-01-01T00:00:00Z",
+            name="ancient",
         )
         self.store.save(old)
         fresh = self._make_and_run("fresh")
@@ -326,12 +352,16 @@ class TestExperimentStore(unittest.TestCase, _TempStoreMixin):
 
     def test_prune_keep_tags(self):
         old_keep = Experiment(
-            id="old-keep", created_at="2001-01-01T00:00:00Z",
-            name="old", tags=["prod"],
+            id="old-keep",
+            created_at="2001-01-01T00:00:00Z",
+            name="old",
+            tags=["prod"],
         )
         old_drop = Experiment(
-            id="old-drop", created_at="2001-01-01T00:00:00Z",
-            name="old", tags=[],
+            id="old-drop",
+            created_at="2001-01-01T00:00:00Z",
+            name="old",
+            tags=[],
         )
         self.store.save(old_keep)
         self.store.save(old_drop)
@@ -368,6 +398,7 @@ class TestExperimentStore(unittest.TestCase, _TempStoreMixin):
 # sweep_experiment + compare
 # ═══════════════════════════════════════════════════════════════
 
+
 class TestSweep(unittest.TestCase, _TempStoreMixin):
     setUp = _TempStoreMixin.setUp
     tearDown = _TempStoreMixin.tearDown
@@ -381,8 +412,10 @@ class TestSweep(unittest.TestCase, _TempStoreMixin):
         cfg = make_quick_config(name="sw", n_candles=100, seed=2)
         cfg = replace(cfg, coordinator_enabled=False)
         results = sweep_experiment(
-            cfg, param="momentum_rsi_upper",
-            values=[70.0, 75.0, 80.0], store=self.store,
+            cfg,
+            param="momentum_rsi_upper",
+            values=[70.0, 75.0, 80.0],
+            store=self.store,
         )
         self.assertEqual(len(results), 3)
         for r in results:
@@ -392,10 +425,8 @@ class TestSweep(unittest.TestCase, _TempStoreMixin):
 
     def test_sweep_changes_param_hash(self):
         cfg = make_quick_config(name="sw-hash", n_candles=50, seed=1)
-        results = sweep_experiment(cfg, param="momentum_rsi_upper",
-                                   values=[70.0, 80.0])
-        self.assertNotEqual(results[0].config.param_hash,
-                            results[1].config.param_hash)
+        results = sweep_experiment(cfg, param="momentum_rsi_upper", values=[70.0, 80.0])
+        self.assertNotEqual(results[0].config.param_hash, results[1].config.param_hash)
 
 
 class TestCompare(unittest.TestCase, _TempStoreMixin):
@@ -440,6 +471,7 @@ class TestCompare(unittest.TestCase, _TempStoreMixin):
 # Utilities
 # ═══════════════════════════════════════════════════════════════
 
+
 class TestUtilities(unittest.TestCase):
     def test_atomic_write_json_overwrites(self):
         with tempfile.TemporaryDirectory() as d:
@@ -451,6 +483,7 @@ class TestUtilities(unittest.TestCase):
     def test_atomic_write_strips_non_finite(self):
         # math.inf would crash json.dump by default — we serialize as null
         import math as _math
+
         with tempfile.TemporaryDirectory() as d:
             p = Path(d) / "x.json"
             _atomic_write_json(p, {"a": _math.inf, "b": 1.0})

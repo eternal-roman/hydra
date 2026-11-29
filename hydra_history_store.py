@@ -3,6 +3,7 @@
 Stdlib-only. Single source of truth for backtest / research candle history
 (`meta` + `ohlc`). Not a store for trading decisions or release snapshots.
 """
+
 from __future__ import annotations
 
 import sqlite3
@@ -103,9 +104,7 @@ class HistoryStore:
             # Detect existing DB before applying schema script.
             existing = None
             try:
-                cur = conn.execute(
-                    "SELECT value FROM meta WHERE key='schema_version'"
-                )
+                cur = conn.execute("SELECT value FROM meta WHERE key='schema_version'")
                 row = cur.fetchone()
                 if row is not None:
                     existing = int(row[0])
@@ -162,15 +161,24 @@ class HistoryStore:
                        (pair, grain_sec, ts, open, high, low, close, volume,
                         source, ingested_at)
                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                    (r.pair, r.grain_sec, r.ts, r.open, r.high, r.low,
-                     r.close, r.volume, r.source, now),
+                    (
+                        r.pair,
+                        r.grain_sec,
+                        r.ts,
+                        r.open,
+                        r.high,
+                        r.low,
+                        r.close,
+                        r.volume,
+                        r.source,
+                        now,
+                    ),
                 )
                 n += 1
             conn.commit()
         return n
 
-    def fetch(self, pair: str, grain_sec: int,
-              start_ts: int, end_ts: int) -> Iterator[CandleOut]:
+    def fetch(self, pair: str, grain_sec: int, start_ts: int, end_ts: int) -> Iterator[CandleOut]:
         with self._conn() as conn:
             rows = conn.execute(
                 """SELECT pair, grain_sec, ts, open, high, low, close, volume, source
@@ -211,7 +219,5 @@ class HistoryStore:
 
     def list_pairs(self) -> List[Tuple[str, int]]:
         with self._conn() as conn:
-            cur = conn.execute(
-                "SELECT DISTINCT pair, grain_sec FROM ohlc ORDER BY pair, grain_sec"
-            )
+            cur = conn.execute("SELECT DISTINCT pair, grain_sec FROM ohlc ORDER BY pair, grain_sec")
             return [(r[0], r[1]) for r in cur]

@@ -1,9 +1,10 @@
 """Hydra Kraken CLI Wrapper."""
-import subprocess
+
 import json
 import math
 import os
 import shlex
+import subprocess
 import threading
 import time
 from typing import Optional
@@ -56,24 +57,42 @@ _TRANSPORT_RETRYABLE = {
 # placement, cancellation and paper trades are deliberately EXCLUDED: a retry
 # after an ambiguous timeout can double-place, and no idempotency key on the
 # spot order path protects against it.
-_RETRY_SAFE_HEADS = frozenset({
-    "status", "ticker", "ohlc", "orderbook", "trades", "spreads", "assets",
-    "pairs", "balance", "extended-balance", "open-orders", "closed-orders",
-    "trades-history", "query-orders", "volume", "ledgers", "server-time",
-    "futures",
-})
+_RETRY_SAFE_HEADS = frozenset(
+    {
+        "status",
+        "ticker",
+        "ohlc",
+        "orderbook",
+        "trades",
+        "spreads",
+        "assets",
+        "pairs",
+        "balance",
+        "extended-balance",
+        "open-orders",
+        "closed-orders",
+        "trades-history",
+        "query-orders",
+        "volume",
+        "ledgers",
+        "server-time",
+        "futures",
+    }
+)
 
+import hydra_platform
 from hydra_pair_registry import (
+    ASSET_ALIASES as _REGISTRY_ASSET_ALIASES,
+    STAKED_SUFFIXES as _REGISTRY_STAKED_SUFFIXES,
     PairRegistry,
     default_registry,
     normalize_asset as _registry_normalize_asset,
-    STAKED_SUFFIXES as _REGISTRY_STAKED_SUFFIXES,
-    ASSET_ALIASES as _REGISTRY_ASSET_ALIASES,
 )
 
 # ═══════════════════════════════════════════════════════════════
 # KRAKEN CLI WRAPPER (via WSL)
 # ═══════════════════════════════════════════════════════════════
+
 
 def _normalize_error(payload: dict) -> dict:
     """Annotate a kraken-cli error envelope with unambiguous fields.
@@ -215,12 +234,25 @@ class KrakenCLI:
 
     @staticmethod
     def version() -> str:
-        """Return the installed kraken-cli version from WSL, or 'unknown' on failure."""
+        """Return the installed kraken-cli version, or 'unknown' on failure."""
         try:
+            if hydra_platform.uses_wsl():
+                cmd = [
+                    "wsl",
+                    "-d",
+                    WSL_DISTRO,
+                    "--",
+                    "bash",
+                    "-c",
+                    "source ~/.cargo/env && kraken --version 2>/dev/null",
+                ]
+            else:
+                cmd = ["kraken", "--version"]
             result = subprocess.run(
-                ["wsl", "-d", WSL_DISTRO, "--", "bash", "-c",
-                 "source ~/.cargo/env && kraken --version 2>/dev/null"],
-                capture_output=True, text=True, timeout=5,
+                cmd,
+                capture_output=True,
+                text=True,
+                timeout=5,
             )
             parts = result.stdout.strip().split()
             if len(parts) >= 2:
@@ -282,17 +314,54 @@ class KrakenCLI:
         return cmd_str, env
 
     @classmethod
+    def _native_argv(cls, shell_body: str) -> tuple:
+        """(argv, env) for a kraken shell body on Linux or macOS.
+
+        ``kraken`` is taken from PATH. ``source ~/.cargo/env`` is a WSL
+        install detail and is not required. Credentials stay in the
+        child environment and are never placed on argv.
+        """
+        body = shell_body.strip()
+        prefix = "source ~/.cargo/env && "
+        if body.startswith(prefix):
+            body = body[len(prefix) :].strip()
+        if body.startswith("exec "):
+            body = body[5:].strip()
+        body = body.replace("2>/dev/null", "").strip()
+        env = os.environ.copy()
+        if any(tok in body for tok in ("&&", ";", "|", ">", "<")):
+            return ["bash", "-c", body], env
+        return shlex.split(body), env
+
+    @classmethod
+    def wrap_shell(cls, shell_body: str) -> tuple:
+        """(argv, env) for a long-lived or one-shot kraken shell body.
+
+        Windows: ``wsl -d $HYDRA_WSL_DISTRO -- bash -c ...`` with
+        credentials forwarded via ``WSLENV`` (see ``forward_credentials``).
+        Linux and macOS: ``kraken`` on PATH, no WSL.
+        """
+        if hydra_platform.uses_wsl():
+            cmd_str, env = cls.forward_credentials(shell_body)
+            return ["wsl", "-d", WSL_DISTRO, "--", "bash", "-c", cmd_str], env
+        return cls._native_argv(shell_body)
+
+    @classmethod
     def _build_invocation(cls, args: list) -> tuple:
         """Return (argv, env) for a kraken CLI call.
 
         Every arg is passed through `shlex.quote` before being joined
-        into the bash -c string — internal callers use typed numerics
-        and known-good pair names today, but the companion/dashboard
+        into the bash -c string on Windows — internal callers use typed
+        numerics and known-good pair names today, but the companion/dashboard
         surface is growing and a single unescaped caller would grant
         RCE in the WSL environment. v2.15.0 hardens the boundary.
+        Linux and macOS pass the same args as a direct ``kraken`` argv.
 
-        Credential handling lives in `forward_credentials`.
+        Credential handling on Windows lives in `forward_credentials`.
+        Native calls never put secrets on argv.
         """
+        if not hydra_platform.uses_wsl():
+            return ["kraken", *[str(a) for a in args], "-o", "json"], os.environ.copy()
         quoted = " ".join(shlex.quote(str(a)) for a in args)
         cmd_str, env = cls.forward_credentials("source ~/.cargo/env")
         cmd_str += f" && kraken {quoted} -o json 2>/dev/null"
@@ -310,53 +379,67 @@ class KrakenCLI:
         stdout = ""
         try:
             result = subprocess.run(
-                cmd, capture_output=True, text=True, timeout=timeout, env=env,
+                cmd,
+                capture_output=True,
+                text=True,
+                timeout=timeout,
+                env=env,
             )
             stdout = result.stdout.strip()
             rc = result.returncode
             if not stdout:
-                return _normalize_error({
-                    "error": f"Empty response (exit code {rc})",
-                    "error_category": "transport_empty",
-                    "error_message": f"kraken CLI produced no stdout (exit code {rc})",
-                    "retryable": _TRANSPORT_RETRYABLE["transport_empty"],
-                })
+                return _normalize_error(
+                    {
+                        "error": f"Empty response (exit code {rc})",
+                        "error_category": "transport_empty",
+                        "error_message": f"kraken CLI produced no stdout (exit code {rc})",
+                        "retryable": _TRANSPORT_RETRYABLE["transport_empty"],
+                    }
+                )
             data = json.loads(stdout)
             if isinstance(data, dict) and "error" in data:
                 return _normalize_error(data)
             if rc != 0:
                 # Non-zero exit with parseable stdout: surface the failure so
                 # callers don't treat partial output as success.
-                return _normalize_error({
-                    "error": f"Non-zero exit code {rc}",
-                    "error_category": "transport_exit",
-                    "error_message": f"kraken CLI exited {rc} with parseable output",
-                    "retryable": _TRANSPORT_RETRYABLE["transport_exit"],
-                    "partial": data,
-                })
+                return _normalize_error(
+                    {
+                        "error": f"Non-zero exit code {rc}",
+                        "error_category": "transport_exit",
+                        "error_message": f"kraken CLI exited {rc} with parseable output",
+                        "retryable": _TRANSPORT_RETRYABLE["transport_exit"],
+                        "partial": data,
+                    }
+                )
             return data
         except subprocess.TimeoutExpired:
-            return _normalize_error({
-                "error": "Command timed out",
-                "error_category": "transport_timeout",
-                "error_message": f"kraken CLI exceeded {timeout}s",
-                "retryable": _TRANSPORT_RETRYABLE["transport_timeout"],
-            })
+            return _normalize_error(
+                {
+                    "error": "Command timed out",
+                    "error_category": "transport_timeout",
+                    "error_message": f"kraken CLI exceeded {timeout}s",
+                    "retryable": _TRANSPORT_RETRYABLE["transport_timeout"],
+                }
+            )
         except json.JSONDecodeError as e:
-            return _normalize_error({
-                "error": f"JSON parse error: {e}",
-                "error_category": "transport_parse",
-                "error_message": f"unparseable CLI stdout: {e}",
-                "retryable": _TRANSPORT_RETRYABLE["transport_parse"],
-                "raw": stdout[:200] if stdout else "",
-            })
+            return _normalize_error(
+                {
+                    "error": f"JSON parse error: {e}",
+                    "error_category": "transport_parse",
+                    "error_message": f"unparseable CLI stdout: {e}",
+                    "retryable": _TRANSPORT_RETRYABLE["transport_parse"],
+                    "raw": stdout[:200] if stdout else "",
+                }
+            )
         except Exception as e:
-            return _normalize_error({
-                "error": str(e),
-                "error_category": "transport_spawn",
-                "error_message": f"{type(e).__name__}: {e}",
-                "retryable": _TRANSPORT_RETRYABLE["transport_spawn"],
-            })
+            return _normalize_error(
+                {
+                    "error": str(e),
+                    "error_category": "transport_spawn",
+                    "error_message": f"{type(e).__name__}: {e}",
+                    "retryable": _TRANSPORT_RETRYABLE["transport_spawn"],
+                }
+            )
 
     @classmethod
     def _is_retry_safe(cls, args: list) -> bool:
@@ -375,8 +458,15 @@ class KrakenCLI:
         # `futures` is retry-safe only for its public read subcommands.
         if head == "futures":
             sub = str(args[1]) if len(args) > 1 else ""
-            return sub in ("instruments", "tickers", "ticker", "orderbook",
-                           "history", "feeschedules", "historical-funding-rates")
+            return sub in (
+                "instruments",
+                "tickers",
+                "ticker",
+                "orderbook",
+                "history",
+                "feeschedules",
+                "historical-funding-rates",
+            )
         return True
 
     @classmethod
@@ -401,7 +491,7 @@ class KrakenCLI:
             attempt += 1
             # _throttle_rest already spaces attempts by KRAKEN_REST_FLOOR_S;
             # add escalating backoff on top for rate_limit/network.
-            time.sleep(min(2.0 ** attempt, 8.0))
+            time.sleep(min(2.0**attempt, 8.0))
 
     @classmethod
     def _resolve_pair(cls, pair: str) -> str:
@@ -440,7 +530,7 @@ class KrakenCLI:
                 decimals = max(0, min(12, int(p.lot_decimals)))
             except (TypeError, ValueError):
                 decimals = 8
-        scale = 10 ** decimals
+        scale = 10**decimals
         # round() first strips float representation noise (0.1 * 1e8 is
         # 9999999.999999998), then floor drops any real excess precision.
         floored = math.floor(round(float(volume) * scale, 6)) / scale
@@ -508,8 +598,10 @@ class KrakenCLI:
                     recovered.update(cls.load_pair_constants([p]))
                 if recovered:
                     err = data.get("error") if isinstance(data, dict) else data
-                    print(f"  [WARN] pairs batch failed ({err}); "
-                          f"recovered {len(recovered)}/{len(pairs)} individually")
+                    print(
+                        f"  [WARN] pairs batch failed ({err}); "
+                        f"recovered {len(recovered)}/{len(pairs)} individually"
+                    )
                     return recovered
             return {}
 
@@ -551,22 +643,23 @@ class KrakenCLI:
             # _format_price emit a precision Kraken rejects. Skipping the pair
             # keeps the registry's authoritative values (the documented
             # "caller should use registry fallback" path) and says so loudly.
-            missing = [
-                k for k in ("pair_decimals", "ordermin", "costmin")
-                if info.get(k) is None
-            ]
+            missing = [k for k in ("pair_decimals", "ordermin", "costmin") if info.get(k) is None]
             if missing:
-                print(f"  [WARN] kraken pairs schema drift for {friendly}: "
-                      f"missing {', '.join(missing)} — keeping registry values. "
-                      f"Check `kraken pairs` output against this CLI version.")
+                print(
+                    f"  [WARN] kraken pairs schema drift for {friendly}: "
+                    f"missing {', '.join(missing)} — keeping registry values. "
+                    f"Check `kraken pairs` output against this CLI version."
+                )
                 continue
             try:
                 price_decimals = int(info["pair_decimals"])
                 ordermin = float(info["ordermin"])
                 costmin = float(info["costmin"])
             except (TypeError, ValueError) as e:
-                print(f"  [WARN] kraken pairs unparseable constants for "
-                      f"{friendly}: {e} — keeping registry values.")
+                print(
+                    f"  [WARN] kraken pairs unparseable constants for "
+                    f"{friendly}: {e} — keeping registry values."
+                )
                 continue
 
             result[friendly] = {
@@ -714,8 +807,7 @@ class KrakenCLI:
             # Legacy pair-key missing AND no `candles` array: schema we do
             # not know. Loud so the next drift does not silently starve
             # warmup / dashboard charts again.
-            print(f"  [WARN] OHLC unrecognized shape for {pair}: "
-                  f"keys={sorted(data.keys())}")
+            print(f"  [WARN] OHLC unrecognized shape for {pair}: keys={sorted(data.keys())}")
         return candles, last_cursor
 
     # ─── Private Account ───
@@ -757,8 +849,10 @@ class KrakenCLI:
             if amount > 0:
                 out[k] = amount
         if skipped:
-            print(f"  [WARN] kraken balance: skipped {len(skipped)} unparseable "
-                  f"entries ({', '.join(skipped[:5])}) — possible CLI schema drift.")
+            print(
+                f"  [WARN] kraken balance: skipped {len(skipped)} unparseable "
+                f"entries ({', '.join(skipped[:5])}) — possible CLI schema drift."
+            )
         return out
 
     # Field spellings Kraken/kraken-cli have used for "amount locked in open
@@ -912,8 +1006,7 @@ class KrakenCLI:
         if ot != "limit":
             return {
                 "error": (
-                    f"Hydra refuses order_type={order_type!r}; "
-                    "only limit post-only is allowed"
+                    f"Hydra refuses order_type={order_type!r}; only limit post-only is allowed"
                 ),
             }
         if not post_only:
@@ -923,9 +1016,16 @@ class KrakenCLI:
         return None
 
     @classmethod
-    def order_buy(cls, pair: str, volume: float, price: float = None,
-                  order_type: str = "limit", post_only: bool = True,
-                  validate: bool = False, userref: int = None) -> dict:
+    def order_buy(
+        cls,
+        pair: str,
+        volume: float,
+        price: float = None,
+        order_type: str = "limit",
+        post_only: bool = True,
+        validate: bool = False,
+        userref: int = None,
+    ) -> dict:
         """Place a buy order. Defaults to limit post-only (maker).
 
         `userref` is the numeric client tag that flows back to us via
@@ -949,9 +1049,16 @@ class KrakenCLI:
         return cls._run(args)
 
     @classmethod
-    def order_sell(cls, pair: str, volume: float, price: float = None,
-                   order_type: str = "limit", post_only: bool = True,
-                   validate: bool = False, userref: int = None) -> dict:
+    def order_sell(
+        cls,
+        pair: str,
+        volume: float,
+        price: float = None,
+        order_type: str = "limit",
+        post_only: bool = True,
+        validate: bool = False,
+        userref: int = None,
+    ) -> dict:
         """Place a sell order. Defaults to limit post-only (maker).
 
         `userref` is the numeric client tag that flows back to us via
@@ -1014,8 +1121,9 @@ class KrakenCLI:
     # ─── Paper Trading ───
 
     @classmethod
-    def _paper_args(cls, side: str, pair: str, volume: float,
-                    order_type: str = "limit", price: float = None) -> list:
+    def _paper_args(
+        cls, side: str, pair: str, volume: float, order_type: str = "limit", price: float = None
+    ) -> list:
         """Build argv for `kraken paper buy|sell`.
 
         Upstream contract (agents/tool-catalog.json, AGENTS.md, CONTEXT.md all
@@ -1042,14 +1150,16 @@ class KrakenCLI:
         return args
 
     @classmethod
-    def paper_buy(cls, pair: str, volume: float, order_type: str = "limit",
-                  price: float = None) -> dict:
+    def paper_buy(
+        cls, pair: str, volume: float, order_type: str = "limit", price: float = None
+    ) -> dict:
         """Paper trade buy — no API keys needed."""
         return cls._run(cls._paper_args("buy", pair, volume, order_type, price))
 
     @classmethod
-    def paper_sell(cls, pair: str, volume: float, order_type: str = "limit",
-                   price: float = None) -> dict:
+    def paper_sell(
+        cls, pair: str, volume: float, order_type: str = "limit", price: float = None
+    ) -> dict:
         """Paper trade sell — no API keys needed."""
         return cls._run(cls._paper_args("sell", pair, volume, order_type, price))
 

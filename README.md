@@ -30,6 +30,8 @@
 | Companion live | `HYDRA_COMPANION_LIVE_EXECUTION` default **off** |
 | Hold-through | `HYDRA_HOLD_THROUGH` default **on** |
 
+Binding text, including the failure behind each rule: [`CLAUDE.md`](CLAUDE.md).
+
 ## Quick start
 
 ```bash
@@ -45,7 +47,9 @@ python hydra_flywheel.py --report   # paper flywheel report
 
 `--demo` never calls kraken-cli or loads API keys.
 
-**Paper and live** need WSL Ubuntu with [kraken-cli](https://github.com/krakenfx/kraken-cli) 0.4.1+ (paper uses public OHLC and `kraken paper`, no keys). Live also needs Kraken API keys with spot trade and **no withdraw**. The dashboard needs Node.js 18+.
+**Paper and live** need [kraken-cli](https://github.com/krakenfx/kraken-cli) 0.4.1+. Windows calls it through WSL Ubuntu. Linux and macOS call `kraken` on PATH. Paper uses public OHLC and `kraken paper`, no keys. Live also needs Kraken API keys with spot trade and **no withdraw**. A Coinbase Advanced Trade view key can be saved on the same machine; Hydra does not place Coinbase orders. The dashboard needs Node.js 18+.
+
+A new install keeps `hydra_users.db` and `hydra_auth_state.json` outside the repo: Windows `%APPDATA%\Hydra`, Linux and macOS `$XDG_CONFIG_HOME/hydra` or `~/.config/hydra`. A file that is already in the repo stays there. The first sign-in sets the local username and password. Kraken and Coinbase keys saved from Settings are encrypted in that database and loaded into the process on start. They are not written to a file.
 
 ```bash
 cp .env.example .env                    # keys for live only; never commit .env
@@ -57,7 +61,9 @@ python hydra_agent.py --pairs SOL/USD,SOL/BTC,BTC/USD         # live: legacy SOL
 cd dashboard && npm run dev             # http://localhost:3000 → ws://127.0.0.1:8765
 
 start_all.bat                           # Windows: agent + dashboard
-start_hydra.bat                         # production: --pairs auto --mode competition --resume
+start_hydra.bat                         # Windows production: --pairs auto --mode competition --resume
+bash start_all.sh                       # Linux and macOS: agent + dashboard
+bash start_hydra.sh                     # Linux and macOS production, same flags
 ```
 
 ### What Hydra trades, and how to prove it
@@ -121,21 +127,11 @@ Harness modes are `smoke`, `mock`, `validate` and `live` (explicit flag); see [`
 - Report vulnerabilities privately via [Security Advisories](https://github.com/eternal-roman/hydra/security/advisories/new); see [`SECURITY.md`](SECURITY.md).
 - Secrets stay local and gitignored: `.env`, `hydra_*_token.json`, `hydra_auth_state.json`, `*.db`.
 - The dashboard WS binds loopback and authenticates **both directions**: a socket gets no account state until it presents the per-process token (or a JWT in production mode).
-- Kraken credentials reach WSL through `WSLENV`, never through `wsl` argv.
+- Kraken credentials stay in the environment. On Windows they reach WSL through `WSLENV`, never through `wsl` argv. Linux and macOS pass `kraken` on PATH with the same rule.
 
 ## Docs
 
-| Doc | Contents |
-|-----|----------|
-| [`CLAUDE.md`](CLAUDE.md) | Agent rules and cross-cutting invariants |
-| [`SKILL.md`](SKILL.md) | Trading formulas and risk rules |
-| [`docs/REFERENCE.md`](docs/REFERENCE.md) | Modules, env flags, state-file owners |
-| [`docs/TRADE_PLAN.md`](docs/TRADE_PLAN.md) | The plan each pair trades (trend sleeve or hold-through rails), the evidence behind each rule, the per-session routine |
-| [`docs/BACKTEST.md`](docs/BACKTEST.md) | Backtest runbook and design archive (code wins on defaults) |
-| [`docs/COMPANION_SPEC.md`](docs/COMPANION_SPEC.md) | Companion system |
-| [`heartbeat/README.md`](heartbeat/README.md) · [`HONEST_FINDINGS.md`](heartbeat/HONEST_FINDINGS.md) | Order-flow posterior and the evidence ledger |
-| [`research/`](research/) | Papers and promoted study data |
-| [`CHANGELOG.md`](CHANGELOG.md) | Version history |
+One map: [`docs/INDEX.md`](docs/INDEX.md). Agent rules are [`CLAUDE.md`](CLAUDE.md). Formulas and risk rules are [`SKILL.md`](SKILL.md).
 
 ## Troubleshooting
 
@@ -143,7 +139,7 @@ Harness modes are `smoke`, `mock`, `validate` and `live` (explicit flag); see [`
 |-------|-----|
 | A pair never trades | It is on the 1h rails engine; the `[STRATEGY]` boot line and the pair card say why. Run `run_strategy_gate.bat` |
 | No trades on the rails engine | Hold-through blocks non-TREND_UP BUYs; min confidence is 0.65; friction may skip thin entries. `HYDRA_HOLD_THROUGH=0` gives the raw engine |
-| `kraken: command not found` | Install kraken-cli in WSL and `source ~/.cargo/env`, or use `--demo` |
+| `kraken: command not found` | Windows: install kraken-cli in WSL and `source ~/.cargo/env`. Linux and macOS: install it on PATH. Or use `--demo` |
 | Wrong WSL distro | `wsl -l -v`, then set `HYDRA_WSL_DISTRO` |
 | Paper mode idle, 0 ticks | Needs working kraken-cli OHLC; use `--demo` without WSL |
 | Port 3000 taken | Vite uses `strictPort`: free the port |

@@ -14,6 +14,7 @@ Regressions:
     marker the ride-trend rail needs, so a confirmed exit became a HOLD.
   * An LLM call on a SELL with no inventory could only cost money (or flip).
 """
+
 import os
 import sys
 
@@ -25,28 +26,36 @@ from hydra_engine import HydraEngine
 
 PAIR = "BTC/USD"
 FRESH_QI = {
-    "funding_bps_8h": 5.0, "oi_price_regime": "neutral",
-    "cvd_divergence_sigma": 0.1, "basis_apr_pct": 5.0,
-    "oi_delta_1h_pct": 0.0, "staleness_s": 10.0,
+    "funding_bps_8h": 5.0,
+    "oi_price_regime": "neutral",
+    "cvd_divergence_sigma": 0.1,
+    "basis_apr_pct": 5.0,
+    "oi_delta_1h_pct": 0.0,
+    "staleness_s": 10.0,
 }
 
 
 def test_merge_rule_table():
-    assert merge_llm_verdict("SELL", "BUY") == "HOLD"     # no unsignalled entry
-    assert merge_llm_verdict("BUY", "HOLD") == "HOLD"     # veto
-    assert merge_llm_verdict("SELL", "HOLD") == "HOLD"    # veto an exit
-    assert merge_llm_verdict("BUY", "SELL") == "SELL"     # entry -> exit
+    assert merge_llm_verdict("SELL", "BUY") == "HOLD"  # no unsignalled entry
+    assert merge_llm_verdict("BUY", "HOLD") == "HOLD"  # veto
+    assert merge_llm_verdict("SELL", "HOLD") == "HOLD"  # veto an exit
+    assert merge_llm_verdict("BUY", "SELL") == "SELL"  # entry -> exit
     assert merge_llm_verdict("BUY", "BUY") == "BUY"
-    assert merge_llm_verdict("HOLD", "BUY") == "HOLD"     # never from HOLD
-    assert merge_llm_verdict("BUY", "maybe") == "BUY"     # unparseable: no change
+    assert merge_llm_verdict("HOLD", "BUY") == "HOLD"  # never from HOLD
+    assert merge_llm_verdict("BUY", "maybe") == "BUY"  # unparseable: no change
     assert merge_llm_verdict("BUY", None) == "BUY"
 
 
 def _decision(action, final, size=1.0, summary="llm"):
     return BrainDecision(
-        action=action, final_signal=final, confidence_adj=0.5,
-        size_multiplier=size, analyst_reasoning="", risk_reasoning="",
-        combined_summary=summary, fallback=False,
+        action=action,
+        final_signal=final,
+        confidence_adj=0.5,
+        size_multiplier=size,
+        analyst_reasoning="",
+        risk_reasoning="",
+        combined_summary=summary,
+        fallback=False,
     )
 
 
@@ -172,15 +181,29 @@ def test_sell_with_no_inventory_skips_the_llm(monkeypatch):
 
 def test_coordinator_does_not_relabel_a_protected_flatten():
     states = {
-        "SOL/USD": {"signal": {"action": "SELL", "confidence": 0.7,
-                               "reason": "HOLD_THROUGH:force_flatten|Defensive"}},
+        "SOL/USD": {
+            "signal": {
+                "action": "SELL",
+                "confidence": 0.7,
+                "reason": "HOLD_THROUGH:force_flatten|Defensive",
+            }
+        },
         "BTC/USD": {"signal": {"action": "BUY", "confidence": 0.7, "reason": "entry"}},
     }
     overrides = {
-        "SOL/USD": {"action": "ADJUST", "signal": "BUY", "confidence_adj": 0.8,
-                    "reason": "Cross-pair: BTC recovering"},
-        "BTC/USD": {"action": "ADJUST", "signal": "BUY", "confidence_adj": 0.9,
-                    "reason": "Cross-pair: confluence", "swap": None},
+        "SOL/USD": {
+            "action": "ADJUST",
+            "signal": "BUY",
+            "confidence_adj": 0.8,
+            "reason": "Cross-pair: BTC recovering",
+        },
+        "BTC/USD": {
+            "action": "ADJUST",
+            "signal": "BUY",
+            "confidence_adj": 0.9,
+            "reason": "Cross-pair: confluence",
+            "swap": None,
+        },
     }
     swaps = HydraAgent._apply_cross_pair_overrides(states, overrides)
     assert states["SOL/USD"]["signal"]["reason"].startswith("HOLD_THROUGH:force_flatten")

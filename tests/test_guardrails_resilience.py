@@ -7,11 +7,11 @@ fail (assertions under an `if` that never ran, or asserting on a literal the
 test itself had just written). A test that passes when the production code is
 deleted is worse than no test.
 """
+
 from __future__ import annotations
 
-import os
-import sys
 import pathlib
+import sys
 
 import pytest
 
@@ -22,10 +22,10 @@ from hydra_agent import HydraAgent
 from hydra_engine import HydraEngine
 from hydra_streams import ExecutionStream
 
-
 # ═══════════════════════════════════════════════════════════════
 # 1. Tick-loop wedge — _build_portfolio_review_state on a None state
 # ═══════════════════════════════════════════════════════════════
+
 
 class TestPortfolioReviewNoneState:
     """`_fetch_and_tick` returns None when the live CandleStream is unhealthy,
@@ -84,6 +84,7 @@ class TestPortfolioReviewNoneState:
 # 2. Circuit-breaker ratchet across --resume
 # ═══════════════════════════════════════════════════════════════
 
+
 class TestCircuitBreakerResumeReset:
     """`halted` is restored from the snapshot and nothing outside __init__ ever
     cleared it. Production runs `--mode competition --resume`, so one 15%
@@ -131,8 +132,15 @@ class TestCircuitBreakerResumeReset:
         """Negative control: only the operator reset moves the peak."""
         monkeypatch.delenv("HYDRA_RESET_CIRCUIT_BREAKER", raising=False)
         eng = HydraEngine(initial_balance=1000, asset="BTC/USD")
-        eng.restore_runtime({"halted": True, "halt_reason": "x", "balance": 1272.0,
-                             "peak_equity": 1500.0, "max_drawdown": 15.2})
+        eng.restore_runtime(
+            {
+                "halted": True,
+                "halt_reason": "x",
+                "balance": 1272.0,
+                "peak_equity": 1500.0,
+                "max_drawdown": 15.2,
+            }
+        )
         assert eng.halted is True
         assert eng.peak_equity == 1500.0
 
@@ -141,8 +149,9 @@ class TestCircuitBreakerResumeReset:
         never reached the breaker."""
         monkeypatch.setenv("HYDRA_RESET_CIRCUIT_BREAKER", "1")
         eng = HydraEngine(initial_balance=1000, asset="BTC/USD")
-        eng.restore_runtime({"halted": False, "balance": 1350.0,
-                             "peak_equity": 1500.0, "max_drawdown": 10.0})
+        eng.restore_runtime(
+            {"halted": False, "balance": 1350.0, "peak_equity": 1500.0, "max_drawdown": 10.0}
+        )
         assert eng.peak_equity == 1500.0
 
     def test_env_set_to_other_value_does_not_clear(self, monkeypatch):
@@ -157,6 +166,7 @@ class TestCircuitBreakerResumeReset:
 # 3. ExecutionStream double-fold on snapshot replay after restart
 # ═══════════════════════════════════════════════════════════════
 
+
 class TestExecutionReplayDedup:
     """The stream runs with `--snap-trades true` and deliberately preserves
     `_known_orders` across restarts. Together those replay already-folded
@@ -167,6 +177,7 @@ class TestExecutionReplayDedup:
 
     def _stream_with_order(self):
         import threading
+
         stream = ExecutionStream.__new__(ExecutionStream)
         stream._lock = threading.RLock()
         stream._userref_to_order_id = {}
@@ -231,6 +242,7 @@ class TestExecutionReplayDedup:
 # ═══════════════════════════════════════════════════════════════
 # 4. Brain-independent deterministic guardrails
 # ═══════════════════════════════════════════════════════════════
+
 
 class TestGuardrailsWithoutBrain:
     """`apply_rules` / `evaluate_qfe` were only ever called inside
@@ -363,12 +375,15 @@ class TestGuardrailsWithoutBrain:
         """Conviction sizing places this buy. The brain-path token skip
         must not be the thing that skips R1."""
         from hydra_engine import SIZING_COMPETITION
+
         monkeypatch.delenv("HYDRA_QUANT_INDICATORS_DISABLED", raising=False)
         agent = self._agent()
         agent.brain = object()
         agent._last_ai_decision = {}
         eng = HydraEngine(
-            initial_balance=180.0, asset="BTC/USD", sizing=dict(SIZING_COMPETITION),
+            initial_balance=180.0,
+            asset="BTC/USD",
+            sizing=dict(SIZING_COMPETITION),
         )
         agent.engines = {"BTC/USD": eng}
         assert eng.sizer.calculate(0.65, 180.0, 200_000.0, "BTC/USD") == 0.0
@@ -390,6 +405,7 @@ class TestGuardrailsWithoutBrain:
 
     def test_brain_override_cannot_drop_halt_flatten(self, monkeypatch):
         from hydra_brain import BrainDecision
+
         monkeypatch.delenv("HYDRA_QUANT_INDICATORS_DISABLED", raising=False)
         agent = self._agent()
         decision = BrainDecision(
@@ -443,6 +459,7 @@ def test_never_updated_derivatives_feed_is_stale(monkeypatch):
     """staleness inf used to become None, so R10 did not see a dead feed
     whose last regime was still filled in."""
     from hydra_derivatives_stream import DerivativesSnapshot
+
     monkeypatch.setenv("HYDRA_RM_FEATURES_DISABLED", "1")
     agent = HydraAgent.__new__(HydraAgent)
     snap = DerivativesSnapshot(
@@ -468,6 +485,7 @@ def test_never_updated_derivatives_feed_is_stale(monkeypatch):
     age = state["quant_indicators"]["staleness_s"]
     assert age is not None and age > 300
     from hydra_quant_rules import apply_rules
+
     result = apply_rules("BUY", {}, state["quant_indicators"])
     assert result.force_hold is True
 
@@ -476,13 +494,25 @@ def test_older_candle_does_not_become_the_mark():
     eng = HydraEngine(initial_balance=1000.0, asset="BTC/USD")
     base = 1_700_000_000.0
     for i, close in enumerate((100.0, 101.0, 102.0, 110.0)):
-        eng.ingest_candle({
-            "open": close, "high": close, "low": close, "close": close,
-            "volume": 1.0, "timestamp": base + i * 3600,
-        })
-    eng.ingest_candle({
-        "open": 50, "high": 50, "low": 50, "close": 50,
-        "volume": 1.0, "timestamp": base,
-    })
+        eng.ingest_candle(
+            {
+                "open": close,
+                "high": close,
+                "low": close,
+                "close": close,
+                "volume": 1.0,
+                "timestamp": base + i * 3600,
+            }
+        )
+    eng.ingest_candle(
+        {
+            "open": 50,
+            "high": 50,
+            "low": 50,
+            "close": 50,
+            "volume": 1.0,
+            "timestamp": base,
+        }
+    )
     assert eng.prices[-1] == 110.0
     assert len(eng.prices) == 4

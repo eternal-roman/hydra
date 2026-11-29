@@ -25,32 +25,36 @@ import pyarrow.parquet as pq
 
 from .feed.tape import Side, Trade
 
-TAPE_SCHEMA = pa.schema([
-    ("ts", pa.float64()),
-    ("price", pa.float64()),
-    ("qty", pa.float64()),
-    ("side", pa.string()),
-    ("ord_type", pa.string()),
-    ("trade_id", pa.int64()),
-])
+TAPE_SCHEMA = pa.schema(
+    [
+        ("ts", pa.float64()),
+        ("price", pa.float64()),
+        ("qty", pa.float64()),
+        ("side", pa.string()),
+        ("ord_type", pa.string()),
+        ("trade_id", pa.int64()),
+    ]
+)
 
-POSTERIOR_SCHEMA = pa.schema([
-    ("ts", pa.float64()),          # candle close time (exchange)
-    ("candle_open_ts", pa.float64()),
-    ("open", pa.float64()),
-    ("high", pa.float64()),
-    ("low", pa.float64()),
-    ("close", pa.float64()),
-    ("volume", pa.float64()),
-    ("buy_vol", pa.float64()),
-    ("sell_vol", pa.float64()),
-    ("trade_count", pa.int64()),
-    ("vwap", pa.float64()),
-    ("L", pa.float64()),
-    ("p_up", pa.float64()),
-    ("tainted", pa.bool_()),
-    ("features_json", pa.string()),  # {name: {raw, z, S}} at candle close
-])
+POSTERIOR_SCHEMA = pa.schema(
+    [
+        ("ts", pa.float64()),  # candle close time (exchange)
+        ("candle_open_ts", pa.float64()),
+        ("open", pa.float64()),
+        ("high", pa.float64()),
+        ("low", pa.float64()),
+        ("close", pa.float64()),
+        ("volume", pa.float64()),
+        ("buy_vol", pa.float64()),
+        ("sell_vol", pa.float64()),
+        ("trade_count", pa.int64()),
+        ("vwap", pa.float64()),
+        ("L", pa.float64()),
+        ("p_up", pa.float64()),
+        ("tainted", pa.bool_()),
+        ("features_json", pa.string()),  # {name: {raw, z, S}} at candle close
+    ]
+)
 
 
 def _safe_pair(pair: str) -> str:
@@ -87,20 +91,23 @@ class Store:
             return None
         d = self.dir_for(pair, tf, "tape")
         path = self._part_path(d, trades[0].ts)
-        table = pa.Table.from_pydict({
-            "ts": [t.ts for t in trades],
-            "price": [t.price for t in trades],
-            "qty": [t.qty for t in trades],
-            "side": [t.side.value for t in trades],
-            "ord_type": [t.ord_type for t in trades],
-            "trade_id": [t.trade_id for t in trades],
-        }, schema=TAPE_SCHEMA)
+        table = pa.Table.from_pydict(
+            {
+                "ts": [t.ts for t in trades],
+                "price": [t.price for t in trades],
+                "qty": [t.qty for t in trades],
+                "side": [t.side.value for t in trades],
+                "ord_type": [t.ord_type for t in trades],
+                "trade_id": [t.trade_id for t in trades],
+            },
+            schema=TAPE_SCHEMA,
+        )
         pq.write_table(table, path)
         return path
 
-    def read_tape(self, pair: str, tf: str,
-                  ts_start: float = float("-inf"),
-                  ts_end: float = float("inf")) -> list[Trade]:
+    def read_tape(
+        self, pair: str, tf: str, ts_start: float = float("-inf"), ts_end: float = float("inf")
+    ) -> list[Trade]:
         d = self.dir_for(pair, tf, "tape")
         rows: list[Trade] = []
         for part in sorted(d.glob("part-*.parquet")):
@@ -109,10 +116,16 @@ class Store:
             for j in range(t.num_rows):
                 ts = cols["ts"][j]
                 if ts_start <= ts <= ts_end:
-                    rows.append(Trade(
-                        ts=ts, price=cols["price"][j], qty=cols["qty"][j],
-                        side=Side(cols["side"][j]), ord_type=cols["ord_type"][j],
-                        trade_id=cols["trade_id"][j]))
+                    rows.append(
+                        Trade(
+                            ts=ts,
+                            price=cols["price"][j],
+                            qty=cols["qty"][j],
+                            side=Side(cols["side"][j]),
+                            ord_type=cols["ord_type"][j],
+                            trade_id=cols["trade_id"][j],
+                        )
+                    )
         rows.sort(key=Trade.sort_key)
         # de-dup exact records (overlapping backfill parts)
         out: list[Trade] = []
@@ -146,10 +159,17 @@ class Store:
     def read_tape_file(self, path: str | Path) -> list[Trade]:
         t = pq.read_table(path)
         cols = {name: t.column(name).to_pylist() for name in t.schema.names}
-        rows = [Trade(ts=cols["ts"][j], price=cols["price"][j], qty=cols["qty"][j],
-                      side=Side(cols["side"][j]), ord_type=cols["ord_type"][j],
-                      trade_id=cols["trade_id"][j])
-                for j in range(t.num_rows)]
+        rows = [
+            Trade(
+                ts=cols["ts"][j],
+                price=cols["price"][j],
+                qty=cols["qty"][j],
+                side=Side(cols["side"][j]),
+                ord_type=cols["ord_type"][j],
+                trade_id=cols["trade_id"][j],
+            )
+            for j in range(t.num_rows)
+        ]
         rows.sort(key=Trade.sort_key)
         return rows
 
@@ -161,8 +181,8 @@ class Store:
         d = self.dir_for(pair, tf, "posterior")
         path = self._part_path(d, rows[0]["ts"])
         table = pa.Table.from_pydict(
-            {f.name: [r[f.name] for r in rows] for f in POSTERIOR_SCHEMA},
-            schema=POSTERIOR_SCHEMA)
+            {f.name: [r[f.name] for r in rows] for f in POSTERIOR_SCHEMA}, schema=POSTERIOR_SCHEMA
+        )
         pq.write_table(table, path)
         return path
 

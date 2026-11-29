@@ -3,6 +3,7 @@ Carlo block bootstrap, and walk-forward.
 
 Stdlib-only (unittest) to match Phase 1 + project convention.
 """
+
 from __future__ import annotations
 
 import math
@@ -30,10 +31,10 @@ from hydra_backtest_metrics import (  # noqa: E402
     walk_forward,
 )
 
-
 # ═══════════════════════════════════════════════════════════════
 # Annualization / helper math
 # ═══════════════════════════════════════════════════════════════
+
 
 class TestAnnualizationFactor(unittest.TestCase):
     def test_15min_matches_engine_formula(self):
@@ -73,6 +74,7 @@ class TestPercentile(unittest.TestCase):
 # ═══════════════════════════════════════════════════════════════
 # Bootstrap CI
 # ═══════════════════════════════════════════════════════════════
+
 
 class TestBootstrapCI(unittest.TestCase):
     def test_empty_returns_zero_tuple(self):
@@ -114,6 +116,7 @@ class TestBootstrapCI(unittest.TestCase):
 # Block bootstrap + MC resample internals
 # ═══════════════════════════════════════════════════════════════
 
+
 class TestBlockBootstrap(unittest.TestCase):
     def test_empty_input(self):
         self.assertEqual(_block_bootstrap_sample([], 20, random.Random(1)), [])
@@ -146,10 +149,13 @@ class TestBlockBootstrap(unittest.TestCase):
         cap = round(n ** (1 / 3))  # 5
         sample = _block_bootstrap_sample(profits, 15, random.Random(42))
         for block_start in range(0, len(sample) - cap + 1, cap):
-            block = sample[block_start:block_start + cap]
+            block = sample[block_start : block_start + cap]
             for offset, value in enumerate(block):
-                self.assertEqual(value, (block[0] + offset) % n,
-                                 f"block at {block_start} not consecutive: {block!r}")
+                self.assertEqual(
+                    value,
+                    (block[0] + offset) % n,
+                    f"block at {block_start} not consecutive: {block!r}",
+                )
 
     def test_every_trade_is_equally_likely(self):
         """Non-circular starts drew middle trades up to 16x as often as the
@@ -220,6 +226,7 @@ class TestReturnsHelpers(unittest.TestCase):
 # Monte Carlo resample
 # ═══════════════════════════════════════════════════════════════
 
+
 class TestMonteCarloResample(unittest.TestCase):
     def test_empty_input(self):
         r = monte_carlo_resample([])
@@ -255,9 +262,11 @@ class TestMonteCarloResample(unittest.TestCase):
 # ListCandleSource + walk_forward
 # ═══════════════════════════════════════════════════════════════
 
+
 class TestListCandleSource(unittest.TestCase):
     def test_describe_has_counts(self):
         from hydra_engine import Candle
+
         c = [Candle(1, 2, 0.5, 1.5, 10.0, 0.0)]
         src = ListCandleSource({"X": c}, label="unit")
         d = src.describe()
@@ -267,6 +276,7 @@ class TestListCandleSource(unittest.TestCase):
 
     def test_iter_yields_in_order(self):
         from hydra_engine import Candle
+
         a = Candle(1, 2, 0.5, 1.5, 10.0, 0.0)
         b = Candle(1.5, 3, 1.0, 2.0, 11.0, 60.0)
         src = ListCandleSource({"X": [a, b]})
@@ -278,6 +288,7 @@ class TestWalkForward(unittest.TestCase):
     def test_basic_run(self):
         cfg = make_quick_config(name="wf-basic", n_candles=400, seed=11)
         from dataclasses import replace
+
         cfg = replace(cfg, coordinator_enabled=False)
         report = walk_forward(cfg, train_pct=0.6, test_pct=0.4, n_windows=3)
         self.assertEqual(report.n_windows, 3)
@@ -299,6 +310,7 @@ class TestWalkForward(unittest.TestCase):
     def test_stability_is_nonneg(self):
         cfg = make_quick_config(name="wf-stab", n_candles=300, seed=2)
         from dataclasses import replace
+
         cfg = replace(cfg, coordinator_enabled=False)
         rep = walk_forward(cfg, n_windows=2, train_pct=0.5, test_pct=0.5)
         self.assertGreaterEqual(rep.sharpe_stability, 0.0)
@@ -310,6 +322,7 @@ class TestWalkForward(unittest.TestCase):
         stability. Test segments must be distinct and non-overlapping."""
         cfg = make_quick_config(name="wf-distinct", n_candles=400, seed=7)
         from dataclasses import replace
+
         cfg = replace(cfg, coordinator_enabled=False)
         rep = walk_forward(cfg, train_pct=0.6, test_pct=0.4, n_windows=4)
         spans = [(s.candles_start, s.candles_end) for s in rep.slices]

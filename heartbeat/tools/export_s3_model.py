@@ -31,12 +31,18 @@ HYDRA_ROOT = HEARTBEAT_ROOT.parent
 sys.path.insert(0, str(HEARTBEAT_ROOT / "src"))
 sys.path.insert(0, str(HEARTBEAT_ROOT / "tools"))
 
-from heartbeat.engine.posterior import sigmoid          # noqa: E402
+import paper_bounce_sim as sim  # noqa: E402
+from bakeoff_s3_daily_classifier import (  # noqa: E402
+    ASSETS,
+    DB,
+    FEATURES,
+    build_features,
+    fresh_low_days,
+    shock_flags,
+)
+from bounce_geometry_study import candles_from_sqlite  # noqa: E402
 
-import paper_bounce_sim as sim                          # noqa: E402
-from bounce_geometry_study import candles_from_sqlite   # noqa: E402
-from bakeoff_s3_daily_classifier import (               # noqa: E402
-    DB, ASSETS, FEATURES, shock_flags, fresh_low_days, build_features)
+from heartbeat.engine.posterior import sigmoid  # noqa: E402
 
 WINDOW = 400
 HOURLY_DAYS = 30
@@ -47,8 +53,14 @@ TRAIL_EVIDENCE = HEARTBEAT_ROOT / "evidence" / "bakeoffs" / "s3_trail_exit.json"
 
 
 def bar_dict(c) -> dict:
-    return {"ts": int(c.open_ts), "open": c.open, "high": c.high,
-            "low": c.low, "close": c.close, "volume": c.volume}
+    return {
+        "ts": int(c.open_ts),
+        "open": c.open,
+        "high": c.high,
+        "low": c.low,
+        "close": c.close,
+        "volume": c.volume,
+    }
 
 
 def hourly_rows(pair: str, lo_ts: int) -> list[dict]:
@@ -56,10 +68,13 @@ def hourly_rows(pair: str, lo_ts: int) -> list[dict]:
     rows = con.execute(
         "SELECT ts, open, high, low, close, volume FROM ohlc "
         "WHERE pair=? AND grain_sec=3600 AND ts>=? ORDER BY ts",
-        (pair, lo_ts)).fetchall()
+        (pair, lo_ts),
+    ).fetchall()
     con.close()
-    return [{"ts": int(t), "open": o, "high": h, "low": l, "close": c,
-             "volume": v} for t, o, h, l, c, v in rows]
+    return [
+        {"ts": int(t), "open": o, "high": h, "low": l, "close": c, "volume": v}
+        for t, o, h, l, c, v in rows
+    ]
 
 
 def verify_artifact() -> dict:
@@ -68,17 +83,19 @@ def verify_artifact() -> dict:
     errors = []
     for asset, m in art["models"].items():
         ffm = ev["assets"][asset]["final_fold_model"]
-        thr = [f for f in ev["assets"][asset]["folds"]
-               if f.get("year") == ffm["year"]][0]["thr_p75"]
-        checks = [("intercept", m["intercept"], ffm["intercept"]),
-                  ("threshold", m["threshold"], thr)]
+        thr = [f for f in ev["assets"][asset]["folds"] if f.get("year") == ffm["year"]][0][
+            "thr_p75"
+        ]
+        checks = [
+            ("intercept", m["intercept"], ffm["intercept"]),
+            ("threshold", m["threshold"], thr),
+        ]
         for feat in FEATURES:
-            checks += [(f"w.{feat}", m["weights_std_space"][feat],
-                        ffm["weights_std_space"][feat]),
-                       (f"mu.{feat}", m["feature_means"][feat],
-                        ffm["feature_means"][feat]),
-                       (f"sd.{feat}", m["feature_stds"][feat],
-                        ffm["feature_stds"][feat])]
+            checks += [
+                (f"w.{feat}", m["weights_std_space"][feat], ffm["weights_std_space"][feat]),
+                (f"mu.{feat}", m["feature_means"][feat], ffm["feature_means"][feat]),
+                (f"sd.{feat}", m["feature_stds"][feat], ffm["feature_stds"][feat]),
+            ]
         for name, a, b in checks:
             if abs(a - b) > 1e-9:
                 errors.append(f"{asset} {name}: artifact {a} != evidence {b}")
@@ -86,24 +103,23 @@ def verify_artifact() -> dict:
     trail = json.loads(TRAIL_EVIDENCE.read_text(encoding="utf-8"))
     for arm, want in trail["verdict"]["decision"].items():
         if want == "ADOPT_BASIS":
-            continue                      # a future passing gate re-freezes
-        pkg_arm = {"X4a_trail": "x4a_trail_ma9",
-                   "X5_routed": "x5_vigor_routed"}[arm]
+            continue  # a future passing gate re-freezes
+        pkg_arm = {"X4a_trail": "x4a_trail_ma9", "X5_routed": "x5_vigor_routed"}[arm]
         for asset, m in art["models"].items():
             if want == "SHADOW_ARM_ONLY" and pkg_arm not in m["shadow_arms"]:
-                errors.append(f"{asset}: {pkg_arm} missing from shadow_arms "
-                              f"(trail gate decision {want})")
+                errors.append(
+                    f"{asset}: {pkg_arm} missing from shadow_arms (trail gate decision {want})"
+                )
             if want == "SHADOW_ARM_ONLY" and m["exit_policy"] == pkg_arm:
-                errors.append(f"{asset}: {pkg_arm} is exit_policy but the "
-                              f"trail gate decided {want}")
+                errors.append(
+                    f"{asset}: {pkg_arm} is exit_policy but the trail gate decided {want}"
+                )
             if want == "DROP" and pkg_arm in m["shadow_arms"]:
-                errors.append(f"{asset}: {pkg_arm} present but trail gate "
-                              f"decided DROP")
+                errors.append(f"{asset}: {pkg_arm} present but trail gate decided DROP")
     for asset, m in art["models"].items():
         cut = trail["assets"][asset]["folds_run"][-1]["prem_cut"]
         if abs(m.get("premium_cut", -1) - cut) > 1e-9:
-            errors.append(f"{asset} premium_cut: artifact "
-                          f"{m.get('premium_cut')} != evidence {cut}")
+            errors.append(f"{asset} premium_cut: artifact {m.get('premium_cut')} != evidence {cut}")
     if errors:
         raise SystemExit("ARTIFACT MISMATCH:\n  " + "\n  ".join(errors))
     return art
@@ -129,24 +145,37 @@ def main() -> int:
             for s in setups:
                 z = m["intercept"]
                 for f in FEATURES:
-                    z += m["weights_std_space"][f] * \
-                        (s["x"][f] - m["feature_means"][f]) / m["feature_stds"][f]
+                    z += (
+                        m["weights_std_space"][f]
+                        * (s["x"][f] - m["feature_means"][f])
+                        / m["feature_stds"][f]
+                    )
                 scores[f"{s['low_idx']}@{s['low_px']:.10g}"] = sigmoid(z)
         fixture = {
             "generated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-            "pair": pair, "window": WINDOW,
+            "pair": pair,
+            "window": WINDOW,
             "bars": [bar_dict(c) for c in candles],
-            "hourly_sample": hourly_rows(
-                pair, int(candles[-HOURLY_DAYS].open_ts)),
-            "setups": [{"low_idx": s["low_idx"], "low_px": s["low_px"],
-                        "atr": s["atr"], "bounce_idx": s["bounce_idx"],
-                        "label": s["label"], "x": s["x"],
-                        "resolve_ts": s["resolve_ts"]} for s in setups],
-            "scores": scores}
+            "hourly_sample": hourly_rows(pair, int(candles[-HOURLY_DAYS].open_ts)),
+            "setups": [
+                {
+                    "low_idx": s["low_idx"],
+                    "low_px": s["low_px"],
+                    "atr": s["atr"],
+                    "bounce_idx": s["bounce_idx"],
+                    "label": s["label"],
+                    "x": s["x"],
+                    "resolve_ts": s["resolve_ts"],
+                }
+                for s in setups
+            ],
+            "scores": scores,
+        }
         out = FIXTURE_DIR / f"parity_{pair.replace('/', '_')}.json"
         out.write_text(json.dumps(fixture, indent=1))
-        print(f"{pair}: {len(candles)} bars, {len(setups)} setups, "
-              f"{len(scores)} scored -> {out.name}")
+        print(
+            f"{pair}: {len(candles)} bars, {len(setups)} setups, {len(scores)} scored -> {out.name}"
+        )
     return 0
 
 

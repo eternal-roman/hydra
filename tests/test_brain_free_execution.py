@@ -14,10 +14,11 @@ entries and not exits, so a losing position rode through every flatten.
 
 These tests drive the real `run()` loop in offline demo mode.
 """
+
 from __future__ import annotations
 
-import sys
 import pathlib
+import sys
 from unittest import mock
 
 import pytest
@@ -136,8 +137,10 @@ def test_rules_only_payload_includes_final_signal(monkeypatch):
         "price": 100.0,
         "position": {"size": 0.0, "avg_entry": 0.0},
         "quant_indicators": {
-            "funding_bps_8h": 5.0, "oi_price_regime": "neutral",
-            "cvd_divergence_sigma": 0.1, "basis_apr_pct": 5.0,
+            "funding_bps_8h": 5.0,
+            "oi_price_regime": "neutral",
+            "cvd_divergence_sigma": 0.1,
+            "basis_apr_pct": 5.0,
             "staleness_s": 10.0,
         },
     }
@@ -152,22 +155,32 @@ def test_print_tick_status_rules_only_does_not_raise(capsys):
     """RULES_ONLY (and legacy missing keys) must not KeyError in tick print."""
     agent = HydraAgent.__new__(HydraAgent)
 
-    agent._print_tick_status("BTC/USD", _print_state({
-        "action": "RULES_ONLY",
-        "final_signal": "HOLD",
-        "combined_summary": "Deterministic guardrails only — no LLM configured.",
-        "brain_available": False,
-    }))
+    agent._print_tick_status(
+        "BTC/USD",
+        _print_state(
+            {
+                "action": "RULES_ONLY",
+                "final_signal": "HOLD",
+                "combined_summary": "Deterministic guardrails only — no LLM configured.",
+                "brain_available": False,
+            }
+        ),
+    )
     out = capsys.readouterr().out
     assert "RULES_ONLY" in out
     assert "HOLD" in out
     assert "Deterministic guardrails" in out
 
     # Pre-fix payload: no final_signal / summary / fallback.
-    agent._print_tick_status("BTC/USD", _print_state({
-        "action": "RULES_ONLY",
-        "combined_summary": "legacy rules-only payload",
-    }))
+    agent._print_tick_status(
+        "BTC/USD",
+        _print_state(
+            {
+                "action": "RULES_ONLY",
+                "combined_summary": "legacy rules-only payload",
+            }
+        ),
+    )
     out2 = capsys.readouterr().out
     assert "RULES_ONLY" in out2
     assert "legacy rules-only" in out2

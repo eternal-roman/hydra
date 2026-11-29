@@ -1,4 +1,5 @@
 """Flywheel tests — allocator, sleeves, ledger, evidence gate (v2.27)."""
+
 import json
 import pathlib
 import sys
@@ -8,10 +9,21 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from hydra_flywheel import (
-    trend_votes, trend_exposure, realized_vol_annualized,
-    funding_apr_pct, carry_expected_apy_pct, carry_budget,
-    allocate, engine_sleeve_allowed, Targets, Ledger, mark_and_rebalance,
-    FlywheelEngine, MIN_CASH, CARRY_BUDGET_RICH, CARRY_BUDGET_POOR,
+    CARRY_BUDGET_POOR,
+    CARRY_BUDGET_RICH,
+    MIN_CASH,
+    FlywheelEngine,
+    Ledger,
+    Targets,
+    allocate,
+    carry_budget,
+    carry_expected_apy_pct,
+    engine_sleeve_allowed,
+    funding_apr_pct,
+    mark_and_rebalance,
+    realized_vol_annualized,
+    trend_exposure,
+    trend_votes,
 )
 
 
@@ -24,6 +36,7 @@ def _falling(n=400, start=220.0, step=0.3):
 
 
 # ── trend signal ─────────────────────────────────────────────────────────
+
 
 def test_trend_exposure_zero_on_short_series():
     assert trend_exposure([100.0] * 50) == 0.0
@@ -50,6 +63,7 @@ def test_realized_vol_none_on_short_series():
 
 # ── carry math ───────────────────────────────────────────────────────────
 
+
 def test_funding_apr_annualization():
     # 1e-5 per hour -> 1e-5 * 24 * 365 * 100 = 8.76% APR
     apr = funding_apr_pct([1e-5] * 24)
@@ -72,10 +86,10 @@ def test_carry_budget_tiers():
 
 # ── allocator ────────────────────────────────────────────────────────────
 
+
 def test_allocate_respects_min_cash():
     with tempfile.TemporaryDirectory() as td:
-        t = allocate({"BTC/USD": 1.0, "SOL/USD": 1.0}, funding_apr=40.0,
-                     flywheel_dir=td)
+        t = allocate({"BTC/USD": 1.0, "SOL/USD": 1.0}, funding_apr=40.0, flywheel_dir=td)
         deployed = sum(t.trend.values()) + t.carry + t.engine
         assert deployed <= 1.0 - MIN_CASH + 1e-9
         assert abs(deployed + t.cash - 1.0) < 1e-6
@@ -83,8 +97,7 @@ def test_allocate_respects_min_cash():
 
 def test_allocate_zero_exposure_goes_to_cash():
     with tempfile.TemporaryDirectory() as td:
-        t = allocate({"BTC/USD": 0.0, "SOL/USD": 0.0}, funding_apr=-20.0,
-                     flywheel_dir=td)
+        t = allocate({"BTC/USD": 0.0, "SOL/USD": 0.0}, funding_apr=-20.0, flywheel_dir=td)
         assert sum(t.trend.values()) == 0.0
         assert t.carry == 0.0
         assert t.cash > 0.9
@@ -99,10 +112,13 @@ def test_engine_sleeve_gated_without_evidence():
 
 def test_engine_sleeve_gated_on_failing_evidence():
     with tempfile.TemporaryDirectory() as td:
-        runs = [{"name": "bad", "strategy": {"sharpe": -1.1,
-                                             "max_drawdown_pct": 67.0,
-                                             "total_return_pct": -54.6},
-                 "buy_and_hold": {"SOL/USD": {"total_pct": -44.5}}}]
+        runs = [
+            {
+                "name": "bad",
+                "strategy": {"sharpe": -1.1, "max_drawdown_pct": 67.0, "total_return_pct": -54.6},
+                "buy_and_hold": {"SOL/USD": {"total_pct": -44.5}},
+            }
+        ]
         (pathlib.Path(td) / "validation_results.json").write_text(json.dumps(runs))
         allowed, why = engine_sleeve_allowed(td)
         assert not allowed
@@ -111,10 +127,13 @@ def test_engine_sleeve_gated_on_failing_evidence():
 
 def test_engine_sleeve_unlocks_only_on_passing_evidence():
     with tempfile.TemporaryDirectory() as td:
-        runs = [{"name": "good", "strategy": {"sharpe": 1.2,
-                                              "max_drawdown_pct": 20.0,
-                                              "total_return_pct": 80.0},
-                 "buy_and_hold": {"SOL/USD": {"total_pct": 30.0}}}]
+        runs = [
+            {
+                "name": "good",
+                "strategy": {"sharpe": 1.2, "max_drawdown_pct": 20.0, "total_return_pct": 80.0},
+                "buy_and_hold": {"SOL/USD": {"total_pct": 30.0}},
+            }
+        ]
         (pathlib.Path(td) / "validation_results.json").write_text(json.dumps(runs))
         allowed, why = engine_sleeve_allowed(td)
         assert allowed and "good" in why
@@ -125,22 +144,24 @@ def test_engine_sleeve_unlocks_only_on_passing_evidence():
 
 # ── ledger ───────────────────────────────────────────────────────────────
 
+
 def test_rebalance_charges_fee_on_turnover():
     led = Ledger(equity=10_000.0, peak_equity=10_000.0)
     t = Targets(trend={"BTC/USD": 0.5}, carry=0.0, cash=0.5)
-    mark_and_rebalance(led, t, {"BTC/USD": 100.0}, {"BTC/USD": 100.0},
-                       funding_day_relative=0.0, cash_apy_pct=0.0)
+    mark_and_rebalance(
+        led, t, {"BTC/USD": 100.0}, {"BTC/USD": 100.0}, funding_day_relative=0.0, cash_apy_pct=0.0
+    )
     assert abs(led.fees_paid - 5_000.0 * 0.0016) < 1e-6
     assert abs(led.trend_units["BTC/USD"] - 50.0) < 1e-9
     assert led.equity < 10_000.0  # fee actually debited
 
 
 def test_rebalance_band_prevents_fee_churn():
-    led = Ledger(equity=10_000.0, peak_equity=10_000.0,
-                 trend_units={"BTC/USD": 50.0})
+    led = Ledger(equity=10_000.0, peak_equity=10_000.0, trend_units={"BTC/USD": 50.0})
     t = Targets(trend={"BTC/USD": 0.51}, carry=0.0, cash=0.49)  # 1% off target
-    mark_and_rebalance(led, t, {"BTC/USD": 100.0}, {"BTC/USD": 100.0},
-                       funding_day_relative=0.0, cash_apy_pct=0.0)
+    mark_and_rebalance(
+        led, t, {"BTC/USD": 100.0}, {"BTC/USD": 100.0}, funding_day_relative=0.0, cash_apy_pct=0.0
+    )
     assert led.fees_paid == 0.0
     assert led.trend_units["BTC/USD"] == 50.0
 
@@ -148,31 +169,33 @@ def test_rebalance_band_prevents_fee_churn():
 def test_carry_accrues_staking_and_funding():
     led = Ledger(equity=10_000.0, peak_equity=10_000.0, carry_notional=1_000.0)
     t = Targets(trend={}, carry=0.1, cash=0.9)
-    mark_and_rebalance(led, t, {}, {}, funding_day_relative=0.001,
-                       cash_apy_pct=0.0, staking_apy_pct=6.5)
+    mark_and_rebalance(
+        led, t, {}, {}, funding_day_relative=0.001, cash_apy_pct=0.0, staking_apy_pct=6.5
+    )
     assert abs(led.funding_collected - 1.0) < 1e-9
     assert abs(led.staking_collected - 1_000.0 * 0.065 / 365.0) < 1e-9
 
 
 def test_price_move_marks_trend_position():
-    led = Ledger(equity=10_000.0, peak_equity=10_000.0,
-                 trend_units={"BTC/USD": 10.0})
+    led = Ledger(equity=10_000.0, peak_equity=10_000.0, trend_units={"BTC/USD": 10.0})
     t = Targets(trend={"BTC/USD": 0.1}, carry=0.0, cash=0.9)
-    mark_and_rebalance(led, t, {"BTC/USD": 110.0}, {"BTC/USD": 100.0},
-                       funding_day_relative=0.0, cash_apy_pct=0.0)
+    mark_and_rebalance(
+        led, t, {"BTC/USD": 110.0}, {"BTC/USD": 100.0}, funding_day_relative=0.0, cash_apy_pct=0.0
+    )
     assert led.equity > 10_000.0 + 90.0  # +$100 mark minus small rebalance fee
 
 
 def test_drawdown_tracked():
-    led = Ledger(equity=10_000.0, peak_equity=10_000.0,
-                 trend_units={"BTC/USD": 10.0})
+    led = Ledger(equity=10_000.0, peak_equity=10_000.0, trend_units={"BTC/USD": 10.0})
     t = Targets(trend={"BTC/USD": 0.1}, carry=0.0, cash=0.9)
-    mark_and_rebalance(led, t, {"BTC/USD": 90.0}, {"BTC/USD": 100.0},
-                       funding_day_relative=0.0, cash_apy_pct=0.0)
+    mark_and_rebalance(
+        led, t, {"BTC/USD": 90.0}, {"BTC/USD": 100.0}, funding_day_relative=0.0, cash_apy_pct=0.0
+    )
     assert led.max_drawdown_pct > 0.9
 
 
 # ── state persistence ────────────────────────────────────────────────────
+
 
 def test_state_round_trip():
     with tempfile.TemporaryDirectory() as td:
@@ -198,7 +221,8 @@ def test_double_tick_same_day_does_not_double_accrue():
         # Force a synthetic tick day without needing sqlite history.
         day = 20_000
         e.ledger.last_tick_day = None
-        from hydra_flywheel import mark_and_rebalance, Targets
+        from hydra_flywheel import Targets, mark_and_rebalance
+
         t = Targets(trend={}, carry=0.1, cash=0.9)
         mark_and_rebalance(e.ledger, t, {}, {}, 0.001, 0.0, 6.5)
         e.ledger.last_tick_day = day
@@ -226,6 +250,7 @@ def test_apply_targets_records_without_orders():
 def test_don55_exits_on_20d_low():
     """Stateful don55: breakout then 20d low exit → flat."""
     from hydra_flywheel import _don55_stateful
+
     # Build: flat, spike breakout, then deep drop below 20d low
     closes = [100.0] * 60
     closes.append(120.0)  # breakout above prior 55d high

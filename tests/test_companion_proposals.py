@@ -1,14 +1,20 @@
 """Validator + token + executor contract tests (Phase 2)."""
-import sys
+
 import pathlib
+import sys
 import time
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from hydra_companions.executor import (
-    TradeProposal, LadderProposal, LadderRung, ProposalValidator,
-    MockExecutor, new_proposal_id, new_ladder_id,
+    LadderProposal,
+    LadderRung,
+    MockExecutor,
+    ProposalValidator,
+    TradeProposal,
+    new_ladder_id,
+    new_proposal_id,
 )
 from hydra_companions.router import Router
 from hydra_companions.tokens import TokenBroker
@@ -34,9 +40,15 @@ class FakeAgent:
 
 def _valid_trade():
     return TradeProposal(
-        proposal_id=new_proposal_id(), companion_id="apex", user_id="local",
-        pair="SOL/USDC", side="buy", size=0.1, limit_price=141.0,
-        stop_loss=139.0, rationale="test",
+        proposal_id=new_proposal_id(),
+        companion_id="apex",
+        user_id="local",
+        pair="SOL/USDC",
+        side="buy",
+        size=0.1,
+        limit_price=141.0,
+        stop_loss=139.0,
+        rationale="test",
     )
 
 
@@ -136,8 +148,7 @@ def test_portfolio_drawdown_halt_still_allows_companion_sell():
     agent._portfolio_max_drawdown_pct = 17.3
     v = ProposalValidator(agent=agent, router=Router())
     # Sell stop sits above entry.
-    p = TradeProposal(**{**_valid_trade().to_dict(),
-                         "side": "sell", "stop_loss": 148.0})
+    p = TradeProposal(**{**_valid_trade().to_dict(), "side": "sell", "stop_loss": 148.0})
     assert v.validate_trade(p).ok, v.validate_trade(p).reason
 
 
@@ -151,8 +162,7 @@ def test_notional_cap_rejects_tight_stop_oversize():
     """
     agent = FakeAgent()
     v = ProposalValidator(agent=agent, router=Router())
-    p = TradeProposal(**{**_valid_trade().to_dict(),
-                         "size": 0.7, "companion_id": "broski"})
+    p = TradeProposal(**{**_valid_trade().to_dict(), "size": 0.7, "companion_id": "broski"})
     result = v.validate_trade(p)
     assert not result.ok
     assert "notional" in result.reason.lower(), result.reason
@@ -179,10 +189,16 @@ def test_ladder_rung_sum():
     r = Router()
     v = ProposalValidator(agent=agent, router=r)
     bad = LadderProposal(
-        proposal_id=new_ladder_id(), companion_id="apex", user_id="local",
-        pair="SOL/USDC", side="buy", total_size=0.2,
+        proposal_id=new_ladder_id(),
+        companion_id="apex",
+        user_id="local",
+        pair="SOL/USDC",
+        side="buy",
+        total_size=0.2,
         rungs=(LadderRung(0.5, 141.0), LadderRung(0.3, 140.0)),  # sums to 0.8
-        stop_loss=138.0, invalidation_price=138.0, rationale="",
+        stop_loss=138.0,
+        invalidation_price=138.0,
+        rationale="",
     )
     assert not v.validate_ladder(bad).ok
 
@@ -190,22 +206,26 @@ def test_ladder_rung_sum():
 def test_token_mint_verify():
     broker = TokenBroker(ttl_seconds=30.0)
     b = broker.mint("prop-abc")
-    assert broker.verify(proposal_id="prop-abc", token=b.token, nonce=b.nonce, expires_at=b.expires_at)
+    assert broker.verify(
+        proposal_id="prop-abc", token=b.token, nonce=b.nonce, expires_at=b.expires_at
+    )
 
 
 def test_token_rejects_bad_signature():
     broker = TokenBroker(ttl_seconds=30.0)
     b = broker.mint("prop-abc")
-    assert not broker.verify(proposal_id="prop-abc", token="0" * 64,
-                             nonce=b.nonce, expires_at=b.expires_at)
+    assert not broker.verify(
+        proposal_id="prop-abc", token="0" * 64, nonce=b.nonce, expires_at=b.expires_at
+    )
 
 
 def test_token_rejects_expired():
     broker = TokenBroker(ttl_seconds=0.001)
     b = broker.mint("prop-abc")
     time.sleep(0.05)
-    assert not broker.verify(proposal_id="prop-abc", token=b.token,
-                             nonce=b.nonce, expires_at=b.expires_at)
+    assert not broker.verify(
+        proposal_id="prop-abc", token=b.token, nonce=b.nonce, expires_at=b.expires_at
+    )
 
 
 def test_mock_executor_broadcasts_executed():
@@ -218,6 +238,7 @@ def test_mock_executor_broadcasts_executed():
 
 def test_no_write_tools_in_tools_readonly_registry():
     from hydra_companions import tools_readonly
+
     for name in tools_readonly.TOOL_REGISTRY:
         assert "place" not in name
         assert "cancel" not in name

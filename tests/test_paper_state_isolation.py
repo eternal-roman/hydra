@@ -6,6 +6,7 @@ and hydra_params_<pair>.json beside the live ones, so the next live
 ``--resume`` restored the paper books over real positions and counted paper
 fills in live realized P&L.
 """
+
 import io
 import json
 import os
@@ -16,9 +17,12 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import hydra_agent
 from hydra_agent import (
-    HydraAgent, PAPER_STATE_DIR, journal_row_matches_mode, state_dir_for_mode,
+    PAPER_STATE_DIR,
+    HydraAgent,
+    journal_row_matches_mode,
+    state_dir_for_mode,
 )
-from hydra_engine import HydraEngine, CrossPairCoordinator
+from hydra_engine import CrossPairCoordinator, HydraEngine
 
 AGENT_DIR = os.path.dirname(os.path.abspath(hydra_agent.__file__))
 
@@ -104,12 +108,22 @@ def test_live_journal_merge_drops_paper_rows(tmp_path):
     agent = _shell(tmp_path, paper=False)
     agent.ORDER_JOURNAL_CAP = 2000
     rows = [
-        {"placed_at": "2026-10-01T00:00:01", "pair": "BTC/USD", "side": "BUY",
-         "intent": {"amount": 0.01, "paper": False},
-         "order_ref": {"order_id": "OLIVE"}, "lifecycle": {"state": "FILLED"}},
-        {"placed_at": "2026-10-01T00:00:02", "pair": "BTC/USD", "side": "BUY",
-         "intent": {"amount": 0.002, "paper": True},
-         "order_ref": {"order_id": None}, "lifecycle": {"state": "FILLED"}},
+        {
+            "placed_at": "2026-10-01T00:00:01",
+            "pair": "BTC/USD",
+            "side": "BUY",
+            "intent": {"amount": 0.01, "paper": False},
+            "order_ref": {"order_id": "OLIVE"},
+            "lifecycle": {"state": "FILLED"},
+        },
+        {
+            "placed_at": "2026-10-01T00:00:02",
+            "pair": "BTC/USD",
+            "side": "BUY",
+            "intent": {"amount": 0.002, "paper": True},
+            "order_ref": {"order_id": None},
+            "lifecycle": {"state": "FILLED"},
+        },
     ]
     with open(os.path.join(str(tmp_path), "hydra_order_journal.json"), "w") as f:
         json.dump(rows, f)
@@ -122,5 +136,6 @@ def test_live_journal_merge_drops_paper_rows(tmp_path):
 
 def test_paper_trackers_write_under_paper_dir():
     from hydra_tuner import ParameterTracker
+
     tracker = ParameterTracker(pair="BTC/USD", save_dir=state_dir_for_mode(True))
     assert os.path.dirname(tracker.save_path) == os.path.join(AGENT_DIR, PAPER_STATE_DIR)

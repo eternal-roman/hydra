@@ -1,10 +1,11 @@
 """--pairs auto portfolio discovery, per-quote balance pools, and the
 derivatives-coverage contract that keeps R10 from strangling satellites.
 """
+
 from __future__ import annotations
 
-import sys
 import pathlib
+import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
@@ -16,7 +17,6 @@ from hydra_engine import HydraEngine
 from hydra_kraken_cli import KrakenCLI
 from hydra_quant_rules import apply_rules
 
-
 # v2.29: three independent stable-quoted cores — the SOL triangle is no
 # longer the default universe (90d real-tape studies found no SOL edge).
 CORES = ["BTC/USD", "ETH/USD", "ZEC/USD"]
@@ -25,19 +25,36 @@ CORES = ["BTC/USD", "ETH/USD", "ZEC/USD"]
 def _stub_kraken(monkeypatch, balance, constants):
     monkeypatch.setattr(KrakenCLI, "balance", staticmethod(lambda: balance))
     monkeypatch.setattr(
-        KrakenCLI, "load_pair_constants",
-        classmethod(lambda cls, pairs: {
-            p: constants[p] for p in pairs if p in constants
-        }),
+        KrakenCLI,
+        "load_pair_constants",
+        classmethod(lambda cls, pairs: {p: constants[p] for p in pairs if p in constants}),
     )
 
 
-NIGHT_USD = {"price_decimals": 6, "ordermin": 25.0, "costmin": 0.5,
-             "base": "NIGHT", "quote": "USD", "lot_decimals": 8}
-NIGHT_USDC = {"price_decimals": 6, "ordermin": 25.0, "costmin": 0.5,
-              "base": "NIGHT", "quote": "USDC", "lot_decimals": 8}
-SOL_USDC = {"price_decimals": 2, "ordermin": 0.02, "costmin": 0.5,
-            "base": "SOL", "quote": "USDC", "lot_decimals": 8}
+NIGHT_USD = {
+    "price_decimals": 6,
+    "ordermin": 25.0,
+    "costmin": 0.5,
+    "base": "NIGHT",
+    "quote": "USD",
+    "lot_decimals": 8,
+}
+NIGHT_USDC = {
+    "price_decimals": 6,
+    "ordermin": 25.0,
+    "costmin": 0.5,
+    "base": "NIGHT",
+    "quote": "USDC",
+    "lot_decimals": 8,
+}
+SOL_USDC = {
+    "price_decimals": 2,
+    "ordermin": 0.02,
+    "costmin": 0.5,
+    "base": "SOL",
+    "quote": "USDC",
+    "lot_decimals": 8,
+}
 
 
 def test_cores_only_when_nothing_extra_held(monkeypatch):
@@ -75,13 +92,26 @@ def test_non_usd_quote_core_falls_back_when_unlisted(monkeypatch):
     _stub_kraken(
         monkeypatch,
         {"USDC": 500.0},
-        {"BTC/USDC": {"price_decimals": 1, "ordermin": 0.0001, "costmin": 0.5,
-                      "base": "BTC", "quote": "USDC", "lot_decimals": 8},
-         "ETH/USDC": {"price_decimals": 2, "ordermin": 0.001, "costmin": 0.5,
-                      "base": "ETH", "quote": "USDC", "lot_decimals": 8}},
+        {
+            "BTC/USDC": {
+                "price_decimals": 1,
+                "ordermin": 0.0001,
+                "costmin": 0.5,
+                "base": "BTC",
+                "quote": "USDC",
+                "lot_decimals": 8,
+            },
+            "ETH/USDC": {
+                "price_decimals": 2,
+                "ordermin": 0.001,
+                "costmin": 0.5,
+                "base": "ETH",
+                "quote": "USDC",
+                "lot_decimals": 8,
+            },
+        },
     )
-    assert discover_portfolio_pairs("USDC") == [
-        "BTC/USDC", "ETH/USDC", "ZEC/USD"]
+    assert discover_portfolio_pairs("USDC") == ["BTC/USDC", "ETH/USDC", "ZEC/USD"]
 
 
 def test_balance_error_falls_back_to_cores(monkeypatch):
@@ -101,10 +131,22 @@ def test_usd_only_listing_resolves_to_usd(monkeypatch):
     assert discover_portfolio_pairs("USD") == CORES + ["NIGHT/USD"]
 
 
-BTC_USDC = {"price_decimals": 1, "ordermin": 0.0001, "costmin": 0.5,
-            "base": "BTC", "quote": "USDC", "lot_decimals": 8}
-ETH_USDC = {"price_decimals": 2, "ordermin": 0.001, "costmin": 0.5,
-            "base": "ETH", "quote": "USDC", "lot_decimals": 8}
+BTC_USDC = {
+    "price_decimals": 1,
+    "ordermin": 0.0001,
+    "costmin": 0.5,
+    "base": "BTC",
+    "quote": "USDC",
+    "lot_decimals": 8,
+}
+ETH_USDC = {
+    "price_decimals": 2,
+    "ordermin": 0.001,
+    "costmin": 0.5,
+    "base": "ETH",
+    "quote": "USDC",
+    "lot_decimals": 8,
+}
 USDC_CORES = ["BTC/USDC", "ETH/USDC", "ZEC/USD"]
 
 
@@ -114,9 +156,12 @@ def test_usdc_preferred_when_funded(monkeypatch):
     _stub_kraken(
         monkeypatch,
         {"USDC": 100.0, "SOL": 1.0},
-        {"SOL/USDC": SOL_USDC,
-         "SOL/USD": {**SOL_USDC, "quote": "USD"},
-         "BTC/USDC": BTC_USDC, "ETH/USDC": ETH_USDC},
+        {
+            "SOL/USDC": SOL_USDC,
+            "SOL/USD": {**SOL_USDC, "quote": "USD"},
+            "BTC/USDC": BTC_USDC,
+            "ETH/USDC": ETH_USDC,
+        },
     )
     assert discover_portfolio_pairs("USD") == USDC_CORES + ["SOL/USDC"]
 
@@ -153,8 +198,7 @@ def test_usd_preferred_when_usdc_unfunded(monkeypatch):
     _stub_kraken(
         monkeypatch,
         {"ZUSD": 100.0, "SOL": 1.0},
-        {"SOL/USDC": SOL_USDC,
-         "SOL/USD": {**SOL_USDC, "quote": "USD"}},
+        {"SOL/USDC": SOL_USDC, "SOL/USD": {**SOL_USDC, "quote": "USD"}},
     )
     assert discover_portfolio_pairs("USD") == CORES + ["SOL/USD"]
 
@@ -164,9 +208,12 @@ def test_auto_quote_env_forces(monkeypatch):
     _stub_kraken(
         monkeypatch,
         {"USDC": 100.0, "SOL": 1.0},
-        {"SOL/USDC": SOL_USDC,
-         "SOL/USD": {**SOL_USDC, "quote": "USD"},
-         "BTC/USDC": BTC_USDC, "ETH/USDC": ETH_USDC},
+        {
+            "SOL/USDC": SOL_USDC,
+            "SOL/USD": {**SOL_USDC, "quote": "USD"},
+            "BTC/USDC": BTC_USDC,
+            "ETH/USDC": ETH_USDC,
+        },
     )
     # Satellite quote is forced to USD; cores still follow the funded stable.
     assert discover_portfolio_pairs("USD") == USDC_CORES + ["SOL/USD"]
@@ -192,14 +239,14 @@ def test_unlisted_asset_skipped(monkeypatch):
 
 # ─── R10 derivatives-coverage contract ─────────────────────────
 
+
 def test_uncovered_pair_not_force_held_by_r10():
     """A satellite with no Kraken Futures mapping must not be structurally
     force-held just because funding/OI fields don't exist."""
     result = apply_rules(
         engine_action="BUY",
         quant_output={"positioning_bias": "", "force_hold": False},
-        quant_indicators={"derivatives_covered": False,
-                          "cvd_divergence_sigma": 0.4},
+        quant_indicators={"derivatives_covered": False, "cvd_divergence_sigma": 0.4},
     )
     assert result.force_hold is False
     assert not any(f.rule_id == "R10" for f in result.triggered)
@@ -211,15 +258,20 @@ def test_covered_pair_with_null_fields_still_blacked_out():
     result = apply_rules(
         engine_action="BUY",
         quant_output={"positioning_bias": "", "force_hold": False},
-        quant_indicators={"funding_bps_8h": None, "oi_delta_1h_pct": None,
-                          "oi_price_regime": None, "basis_apr_pct": None,
-                          "cvd_divergence_sigma": None},
+        quant_indicators={
+            "funding_bps_8h": None,
+            "oi_delta_1h_pct": None,
+            "oi_price_regime": None,
+            "basis_apr_pct": None,
+            "cvd_divergence_sigma": None,
+        },
     )
     assert result.force_hold is True
     assert any(f.rule_id == "R10" for f in result.triggered)
 
 
 # ─── per-quote balance pools ───────────────────────────────────
+
 
 class _NullBalanceStream:
     healthy = False
@@ -235,8 +287,7 @@ def _mixed_quote_agent(cached_balance):
     agent._cached_balance = cached_balance
     agent.pairs = ["SOL/USD", "BTC/USD", "ETH/USDC"]
     agent.engines = {}
-    for pair, price in (("SOL/USD", 150.0), ("BTC/USD", 80000.0),
-                        ("ETH/USDC", 3000.0)):
+    for pair, price in (("SOL/USD", 150.0), ("BTC/USD", 80000.0), ("ETH/USDC", 3000.0)):
         eng = HydraEngine(initial_balance=0.0, asset=pair)
         eng.prices = [price]
         agent.engines[pair] = eng
@@ -248,9 +299,9 @@ def test_per_quote_pools_fund_from_own_quote():
     No engine is funded with money it cannot spend."""
     agent = _mixed_quote_agent({"ZUSD": 200.0, "USDC": 50.0})
     agent._set_engine_balances(per_pair_usd=999.0)  # legacy arg must be ignored live
-    assert agent.engines["SOL/USD"].balance == 100.0   # 200 / 2 USD pairs
+    assert agent.engines["SOL/USD"].balance == 100.0  # 200 / 2 USD pairs
     assert agent.engines["BTC/USD"].balance == 100.0
-    assert agent.engines["ETH/USDC"].balance == 50.0   # own pool
+    assert agent.engines["ETH/USDC"].balance == 50.0  # own pool
     for pair in agent.pairs:
         assert agent.engines[pair].tradable is True
 
@@ -315,9 +366,16 @@ def test_emptied_usd_pool_is_not_a_drawdown():
     agent.pairs = ["BTC/USD"]
     eng = HydraEngine(initial_balance=100.0, asset="BTC/USD")
     for i in range(60):
-        eng.ingest_candle({"open": 63000.0, "high": 63000.0, "low": 63000.0,
-                           "close": 63000.0, "volume": 1.0,
-                           "timestamp": 1_700_000_000 + i * 3600})
+        eng.ingest_candle(
+            {
+                "open": 63000.0,
+                "high": 63000.0,
+                "low": 63000.0,
+                "close": 63000.0,
+                "volume": 1.0,
+                "timestamp": 1_700_000_000 + i * 3600,
+            }
+        )
     eng.balance = 5000.0
     eng.peak_equity = 5000.0
     eng.initial_balance = 5000.0
@@ -347,7 +405,7 @@ def test_restart_with_unchanged_cash_keeps_a_real_drawdown():
     agent.pairs = ["BTC/USD"]
     eng = HydraEngine(initial_balance=100.0, asset="BTC/USD")
     eng.prices = [63000.0]
-    eng.balance = 4400.0          # lost 12% trading; flat
+    eng.balance = 4400.0  # lost 12% trading; flat
     eng.peak_equity = 5000.0
     agent.engines = {"BTC/USD": eng}
     agent._set_engine_balances(per_pair_usd=4400.0)
@@ -397,16 +455,20 @@ def test_fully_locked_free_balance_spends_zero_equity_stays_gross():
     from hydra_streams import BalanceStream
 
     bs = BalanceStream()
-    bs._on_message({
-        "channel": "balances",
-        "type": "snapshot",
-        "data": [{
-            "asset": "USD",
-            "balance": 100.0,
-            "hold_trade": 100.0,
-            "asset_class": "currency",
-        }],
-    })
+    bs._on_message(
+        {
+            "channel": "balances",
+            "type": "snapshot",
+            "data": [
+                {
+                    "asset": "USD",
+                    "balance": 100.0,
+                    "hold_trade": 100.0,
+                    "asset_class": "currency",
+                }
+            ],
+        }
+    )
     bs.health_status = lambda: (True, "")
     agent = _spend_agent(bs)
     agent._cached_balance = {"ZUSD": 100.0}
@@ -418,9 +480,15 @@ def test_fully_locked_free_balance_spends_zero_equity_stays_gross():
     assert equity["total_usd"] == 100.0
     assert equity["tradable_usd"] == 100.0
     eng = HydraEngine(initial_balance=100.0, asset="BTC/USD")
-    assert eng.sizer.calculate(
-        0.9, agent._get_real_quote_balance("USD"), 60000.0, "BTC/USD",
-    ) == 0.0
+    assert (
+        eng.sizer.calculate(
+            0.9,
+            agent._get_real_quote_balance("USD"),
+            60000.0,
+            "BTC/USD",
+        )
+        == 0.0
+    )
 
 
 def test_cached_explicit_zero_free_does_not_fall_open():
@@ -434,6 +502,7 @@ def test_cached_explicit_zero_free_does_not_fall_open():
 
 def test_empty_free_map_after_successful_read_is_not_gross():
     """Empty free map because everything is on hold must not size against gross."""
+
     class _Stream:
         healthy = True
 
@@ -453,6 +522,7 @@ def test_empty_free_map_after_successful_read_is_not_gross():
 
 def test_partial_free_update_does_not_zero_other_assets():
     """USD fully locked must not hide BTC the free update never mentioned."""
+
     class _Stream:
         healthy = True
 
@@ -474,6 +544,7 @@ def test_partial_free_update_does_not_zero_other_assets():
 
 def test_unknown_free_balance_falls_open_to_gross():
     """No free payload yet: spend the gross view (pre-v2.32 fail-open)."""
+
     class _Stream:
         healthy = True
 
@@ -520,11 +591,13 @@ def test_resume_keeps_cash_for_placed_order_without_position():
     btc.balance = 10.0
     btc.position.size = 0.0
     agent.engines["SOL/USD"].balance = 999.0
-    agent.order_journal = [{
-        "pair": "btc/usd",
-        "side": "BUY",
-        "lifecycle": {"state": "PLACED"},
-    }]
+    agent.order_journal = [
+        {
+            "pair": "btc/usd",
+            "side": "BUY",
+            "lifecycle": {"state": "PLACED"},
+        }
+    ]
     agent._set_engine_balances(9999.0)
     assert btc.balance == 10.0
     assert agent.engines["SOL/USD"].balance == pytest.approx(80.0)
@@ -535,10 +608,12 @@ def test_filled_journal_row_does_not_lock_resume_cash():
     agent = _mixed_quote_agent({"ZUSD": 90.0})
     agent.engines["SOL/USD"].balance = 999.0
     agent.engines["BTC/USD"].balance = 999.0
-    agent.order_journal = [{
-        "pair": "SOL/USD",
-        "lifecycle": {"state": "FILLED"},
-    }]
+    agent.order_journal = [
+        {
+            "pair": "SOL/USD",
+            "lifecycle": {"state": "FILLED"},
+        }
+    ]
     agent._set_engine_balances(9999.0)
     assert agent.engines["SOL/USD"].balance == pytest.approx(45.0)
     assert agent.engines["BTC/USD"].balance == pytest.approx(45.0)
@@ -579,22 +654,22 @@ def test_a_restart_keeps_each_restored_flat_books_cash():
     assert _cash(agent) == {"BTC/USD": 1300.0, "ETH/USD": 1000.0, "ZEC/USD": 1000.0}
     btc = agent.engines["BTC/USD"]
     assert btc.peak_equity == pytest.approx(1300.0)
-    assert btc.balance == pytest.approx(btc.peak_equity)   # no fake drawdown
+    assert btc.balance == pytest.approx(btc.peak_equity)  # no fake drawdown
 
 
 def test_the_real_pool_still_sets_the_total():
     books = {"BTC/USD": 1300.0, "ETH/USD": 1000.0, "ZEC/USD": 1000.0}
-    deposit = _usd_agent(books, 3600.0)      # +300 is shared equally
+    deposit = _usd_agent(books, 3600.0)  # +300 is shared equally
     deposit._set_engine_balances(per_pair_usd=1200.0)
     assert _cash(deposit) == {"BTC/USD": 1400.0, "ETH/USD": 1100.0, "ZEC/USD": 1100.0}
-    shortfall = _usd_agent(books, 2970.0)    # 10% less shrinks every book by 10%
+    shortfall = _usd_agent(books, 2970.0)  # 10% less shrinks every book by 10%
     shortfall._set_engine_balances(per_pair_usd=990.0)
     assert _cash(shortfall) == {"BTC/USD": 1170.0, "ETH/USD": 900.0, "ZEC/USD": 900.0}
 
 
 def test_a_pair_new_this_session_shares_only_the_surplus():
     books = {"BTC/USD": 1300.0, "ETH/USD": 1000.0, "ZEC/USD": 1000.0}
-    restored = ["BTC/USD", "ETH/USD"]        # ZEC holds the constructor placeholder
+    restored = ["BTC/USD", "ETH/USD"]  # ZEC holds the constructor placeholder
     agent = _usd_agent(books, 2300.0, restored=restored)
     agent._set_engine_balances(per_pair_usd=766.0)
     assert _cash(agent) == {"BTC/USD": 1300.0, "ETH/USD": 1000.0, "ZEC/USD": 0.0}
@@ -604,8 +679,9 @@ def test_a_pair_new_this_session_shares_only_the_surplus():
 
 
 def test_a_fresh_start_still_splits_the_pool_equally():
-    agent = _usd_agent({"BTC/USD": 1000.0, "ETH/USD": 1000.0, "ZEC/USD": 1000.0},
-                       3300.0, restored=[])
+    agent = _usd_agent(
+        {"BTC/USD": 1000.0, "ETH/USD": 1000.0, "ZEC/USD": 1000.0}, 3300.0, restored=[]
+    )
     agent._set_engine_balances(per_pair_usd=1100.0)
     assert _cash(agent) == {"BTC/USD": 1100.0, "ETH/USD": 1100.0, "ZEC/USD": 1100.0}
 

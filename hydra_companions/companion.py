@@ -4,21 +4,22 @@ Holds soul, transcript tail, mood state. Orchestrates a single turn:
 classify intent -> pick model -> compose context -> call provider ->
 journal -> return response. Non-streaming in Phase 1.
 """
+
 from __future__ import annotations
+
 import json
 import re
 import time
 from dataclasses import dataclass
 from typing import Optional
 
+from hydra_companions import tools_readonly
 from hydra_companions.compiler import CompiledSoul
+from hydra_companions.config import COSTS_LOG, ROUTING_LOG, TRANSCRIPTS_DIR
 from hydra_companions.intent_classifier import IntentClassifier, IntentResult
 from hydra_companions.memory import DistilledMemory
 from hydra_companions.providers import ProviderClient, ProviderResponse
-from hydra_companions.router import Router, RouteDecision
-from hydra_companions import tools_readonly
-from hydra_companions.config import TRANSCRIPTS_DIR, ROUTING_LOG, COSTS_LOG
-
+from hydra_companions.router import RouteDecision, Router
 
 TRANSCRIPT_TAIL_TURNS = 20
 
@@ -70,43 +71,53 @@ def _build_mode_scrub_patterns(mode_ids: tuple[str, ...]) -> list[re.Pattern]:
     ids_group = "(?:" + "|".join(id_alternatives) + ")"
     patterns: list[re.Pattern] = []
     # 1. Bracketed / parenthesized tag with optional mode: / voice: prefix.
-    patterns.append(re.compile(
-        rf"\s*[\[\(]\s*(?:mode\s*[:=]\s*|voice\s*[:=]\s*|register\s*[:=]\s*)?"
-        rf"{ids_group}(?:\s*(?:mode|register|voice))?\s*[\]\)]",
-        re.IGNORECASE,
-    ))
+    patterns.append(
+        re.compile(
+            rf"\s*[\[\(]\s*(?:mode\s*[:=]\s*|voice\s*[:=]\s*|register\s*[:=]\s*)?"
+            rf"{ids_group}(?:\s*(?:mode|register|voice))?\s*[\]\)]",
+            re.IGNORECASE,
+        )
+    )
     # 2. Line-leading label — `mentor:`, `Mentor Mode —`, etc.
-    patterns.append(re.compile(
-        rf"(?m)^\s*{ids_group}(?:\s+(?:mode|register|voice))?\s*[:\u2014\u2013\-]\s+",
-        re.IGNORECASE,
-    ))
+    patterns.append(
+        re.compile(
+            rf"(?m)^\s*{ids_group}(?:\s+(?:mode|register|voice))?\s*[:\u2014\u2013\-]\s+",
+            re.IGNORECASE,
+        )
+    )
     # 3. Inline meta phrase with explicit marker — `in <mode> mode`,
     #    `using <mode> register`, `my <mode> voice`. The trailing marker
     #    word anchors this against false positives on natural English.
-    patterns.append(re.compile(
-        rf"\b(?:in|using|my|your|in\s+my)\s+"
-        rf"{ids_group}\s+(?:mode|register|voice|cadence)\b",
-        re.IGNORECASE,
-    ))
+    patterns.append(
+        re.compile(
+            rf"\b(?:in|using|my|your|in\s+my)\s+"
+            rf"{ids_group}\s+(?:mode|register|voice|cadence)\b",
+            re.IGNORECASE,
+        )
+    )
     # 4. Action-verb + mode_id — `switching to mentor`, `entering
     #    reflective`, `going into serious_mode`. Strong action verbs are
     #    themselves the meta-signal; the trailing marker is optional so
     #    this catches mode IDs that already contain "mode" (Broski's
     #    serious_mode), plus it also optionally eats the trailing
     #    marker if the model emits one.
-    patterns.append(re.compile(
-        rf"\b(?:switching\s+(?:to|into)|switch\s+to|going\s+into|going\s+to|"
-        rf"entering|leaving|exiting|now\s+in)\s+"
-        rf"{ids_group}(?:\s+(?:mode|register|voice|cadence))?\b",
-        re.IGNORECASE,
-    ))
+    patterns.append(
+        re.compile(
+            rf"\b(?:switching\s+(?:to|into)|switch\s+to|going\s+into|going\s+to|"
+            rf"entering|leaving|exiting|now\s+in)\s+"
+            rf"{ids_group}(?:\s+(?:mode|register|voice|cadence))?\b",
+            re.IGNORECASE,
+        )
+    )
     # 5. Bare "<mode> mode" / "<mode> register" anywhere — catches "I'll
     #    use mentor mode now." The mode marker word is required so
     #    `Denny was my mentor` survives.
-    patterns.append(re.compile(
-        rf"\b{ids_group}\s+(?:mode|register)\b",
-        re.IGNORECASE,
-    ))
+    patterns.append(
+        re.compile(
+            rf"\b{ids_group}\s+(?:mode|register)\b",
+            re.IGNORECASE,
+        )
+    )
     return patterns
 
 
@@ -136,9 +147,16 @@ class TurnResult:
 
 
 class Companion:
-    def __init__(self, soul: CompiledSoul, *, agent, router: Router,
-                 classifier: IntentClassifier, provider: ProviderClient,
-                 user_id: str = "local"):
+    def __init__(
+        self,
+        soul: CompiledSoul,
+        *,
+        agent,
+        router: Router,
+        classifier: IntentClassifier,
+        provider: ProviderClient,
+        user_id: str = "local",
+    ):
         self.soul = soul
         self.agent = agent
         self.router = router
@@ -177,14 +195,16 @@ class Companion:
             return
         try:
             lines = self._transcript_path.read_text(encoding="utf-8").splitlines()
-            tail = lines[-TRANSCRIPT_TAIL_TURNS * 2:]
+            tail = lines[-TRANSCRIPT_TAIL_TURNS * 2 :]
             for ln in tail:
                 try:
                     self.transcript.append(json.loads(ln))
                 except json.JSONDecodeError:
                     continue
         except Exception as e:
-            import logging; logging.warning(f"Ignored exception: {e}")
+            import logging
+
+            logging.warning(f"Ignored exception: {e}")
 
     def _journal(self, role: str, content: str) -> None:
         entry = {"ts": time.time(), "role": role, "content": content}
@@ -193,10 +213,12 @@ class Companion:
             with self._transcript_path.open("a", encoding="utf-8") as f:
                 f.write(json.dumps(entry) + "\n")
         except Exception as e:
-            import logging; logging.warning(f"Ignored exception: {e}")
+            import logging
+
+            logging.warning(f"Ignored exception: {e}")
         # Keep in-memory transcript bounded
         if len(self.transcript) > TRANSCRIPT_TAIL_TURNS * 3:
-            self.transcript = self.transcript[-TRANSCRIPT_TAIL_TURNS * 2:]
+            self.transcript = self.transcript[-TRANSCRIPT_TAIL_TURNS * 2 :]
 
     def clear_transcript(self) -> int:
         """Clear this companion's conversation. Returns # messages removed.
@@ -209,7 +231,9 @@ class Companion:
             if self._transcript_path.exists():
                 self._transcript_path.unlink()
         except Exception as e:
-            import logging; logging.warning(f"Ignored exception: {e}")
+            import logging
+
+            logging.warning(f"Ignored exception: {e}")
         return count
 
     # ----- turn execution -----
@@ -217,26 +241,35 @@ class Companion:
     def respond(self, user_text: str) -> TurnResult:
         intent_result = self.classifier.classify(user_text)
         decision = self.router.pick(
-            self.soul.id, intent_result.intent,
+            self.soul.id,
+            intent_result.intent,
             serious_mode=self.serious_mode,
         )
 
         # Build the context-augmented user message. Cheap replacement
         # for tool use in Phase 1.
         needs_market = intent_result.intent in {
-            "market_state_query", "trade_proposal", "ladder_proposal",
-            "teaching_explanation", "idle_proactive_nudge",
+            "market_state_query",
+            "trade_proposal",
+            "ladder_proposal",
+            "teaching_explanation",
+            "idle_proactive_nudge",
             "chart_analysis",
         }
         # v1.1: chart + journal inclusion is gated on the soul's allowlist.
         # We pass a minimal soul dict to compose_context_blob so it can
         # check capabilities.tool_access without needing the full soul JSON.
         include_chart = intent_result.intent in {
-            "chart_analysis", "trade_proposal", "ladder_proposal",
+            "chart_analysis",
+            "trade_proposal",
+            "ladder_proposal",
         }
         include_journal = intent_result.intent in {
-            "chart_analysis", "trade_proposal", "ladder_proposal",
-            "market_state_query", "idle_proactive_nudge",
+            "chart_analysis",
+            "trade_proposal",
+            "ladder_proposal",
+            "market_state_query",
+            "idle_proactive_nudge",
         }
         soul_for_gate = {
             "id": self.soul.id,
@@ -256,7 +289,7 @@ class Companion:
 
         # Build messages from transcript tail + new user message.
         messages = []
-        for turn in self.transcript[-TRANSCRIPT_TAIL_TURNS * 2:]:
+        for turn in self.transcript[-TRANSCRIPT_TAIL_TURNS * 2 :]:
             if turn["role"] in ("user", "assistant"):
                 messages.append({"role": turn["role"], "content": turn["content"]})
         messages.append({"role": "user", "content": augmented})
@@ -285,9 +318,12 @@ class Companion:
                     break
                 tried.append(f"{fb.provider}:{fb.model_id}")
                 resp2 = self.provider.call(
-                    provider=fb.provider, model_id=fb.model_id,
-                    system=system, messages=messages,
-                    max_tokens=fb.max_tokens, temperature=fb.temperature,
+                    provider=fb.provider,
+                    model_id=fb.model_id,
+                    system=system,
+                    messages=messages,
+                    max_tokens=fb.max_tokens,
+                    temperature=fb.temperature,
                 )
                 if not resp2.error:
                     resp = resp2
@@ -303,12 +339,18 @@ class Companion:
             bumped = min(1500, max(decision.max_tokens * 2, decision.max_tokens + 400))
             continuation_messages = list(messages) + [
                 {"role": "assistant", "content": resp.text},
-                {"role": "user", "content": "continue from where you stopped — same voice, same mode, no recap"},
+                {
+                    "role": "user",
+                    "content": "continue from where you stopped — same voice, same mode, no recap",
+                },
             ]
             resp_cont = self.provider.call(
-                provider=decision.provider, model_id=decision.model_id,
-                system=system, messages=continuation_messages,
-                max_tokens=bumped, temperature=decision.temperature,
+                provider=decision.provider,
+                model_id=decision.model_id,
+                system=system,
+                messages=continuation_messages,
+                max_tokens=bumped,
+                temperature=decision.temperature,
             )
             if (not resp_cont.error) and resp_cont.text:
                 resp = ProviderResponse(
@@ -316,7 +358,8 @@ class Companion:
                     tokens_in=resp.tokens_in + resp_cont.tokens_in,
                     tokens_out=resp.tokens_out + resp_cont.tokens_out,
                     cost_usd=resp.cost_usd + resp_cont.cost_usd,
-                    model_id=resp.model_id, provider=resp.provider,
+                    model_id=resp.model_id,
+                    provider=resp.provider,
                     stop_reason=resp_cont.stop_reason or resp.stop_reason,
                 )
 
@@ -329,7 +372,10 @@ class Companion:
                 message=f"(unable to reach {decision.provider}: {err_text})",
                 intent=intent_result.intent,
                 model_used=f"{decision.provider}:{decision.model_id}",
-                tokens_in=0, tokens_out=0, cost_usd=0.0, error=err_text,
+                tokens_in=0,
+                tokens_out=0,
+                cost_usd=0.0,
+                error=err_text,
             )
 
         # v2.14.2: scrub any internal voice-mode labels the model may
@@ -365,43 +411,58 @@ class Companion:
 
     # ----- logging -----
 
-    def _log_routing(self, intent: IntentResult, decision: RouteDecision,
-                     resp: ProviderResponse) -> None:
+    def _log_routing(
+        self, intent: IntentResult, decision: RouteDecision, resp: ProviderResponse
+    ) -> None:
         try:
             with ROUTING_LOG.open("a", encoding="utf-8") as f:
-                f.write(json.dumps({
-                    "ts": time.time(),
-                    "user_id": self.user_id,
-                    "companion_id": self.soul.id,
-                    "intent": intent.intent,
-                    "intent_confidence": intent.confidence,
-                    "classifier_method": intent.method,
-                    "model_selected": f"{decision.provider}:{decision.model_id}",
-                    "tokens_in": resp.tokens_in,
-                    "tokens_out": resp.tokens_out,
-                    "cost_usd": resp.cost_usd,
-                    "error": resp.error,
-                    "serious_mode": self.serious_mode,
-                }) + "\n")
+                f.write(
+                    json.dumps(
+                        {
+                            "ts": time.time(),
+                            "user_id": self.user_id,
+                            "companion_id": self.soul.id,
+                            "intent": intent.intent,
+                            "intent_confidence": intent.confidence,
+                            "classifier_method": intent.method,
+                            "model_selected": f"{decision.provider}:{decision.model_id}",
+                            "tokens_in": resp.tokens_in,
+                            "tokens_out": resp.tokens_out,
+                            "cost_usd": resp.cost_usd,
+                            "error": resp.error,
+                            "serious_mode": self.serious_mode,
+                        }
+                    )
+                    + "\n"
+                )
         except Exception as e:
-            import logging; logging.warning(f"Ignored exception: {e}")
+            import logging
+
+            logging.warning(f"Ignored exception: {e}")
 
     def _log_cost(self, resp: ProviderResponse) -> None:
         if resp.cost_usd <= 0:
             return
         try:
             with COSTS_LOG.open("a", encoding="utf-8") as f:
-                f.write(json.dumps({
-                    "ts": time.time(),
-                    "user_id": self.user_id,
-                    "companion_id": self.soul.id,
-                    "cost_usd": resp.cost_usd,
-                    "tokens_in": resp.tokens_in,
-                    "tokens_out": resp.tokens_out,
-                    "model": f"{resp.provider}:{resp.model_id}",
-                }) + "\n")
+                f.write(
+                    json.dumps(
+                        {
+                            "ts": time.time(),
+                            "user_id": self.user_id,
+                            "companion_id": self.soul.id,
+                            "cost_usd": resp.cost_usd,
+                            "tokens_in": resp.tokens_in,
+                            "tokens_out": resp.tokens_out,
+                            "model": f"{resp.provider}:{resp.model_id}",
+                        }
+                    )
+                    + "\n"
+                )
         except Exception as e:
-            import logging; logging.warning(f"Ignored exception: {e}")
+            import logging
+
+            logging.warning(f"Ignored exception: {e}")
 
     # ----- UI-surface metadata -----
 

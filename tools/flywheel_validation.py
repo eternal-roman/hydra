@@ -12,6 +12,7 @@ Usage:
 
 Output: human table on stdout + .hydra-flywheel/validation_results.json
 """
+
 import argparse
 import json
 import pathlib
@@ -35,15 +36,18 @@ def _window(pair: str, start_ts: int, end_ts: int):
     db = sqlite3.connect(DB)
     try:
         row = db.execute(
-            "select min(ts), max(ts) from ohlc where pair=? and grain_sec=? "
-            "and ts between ? and ?", (pair, GRAIN, start_ts, end_ts)).fetchone()
+            "select min(ts), max(ts) from ohlc where pair=? and grain_sec=? and ts between ? and ?",
+            (pair, GRAIN, start_ts, end_ts),
+        ).fetchone()
         lo, hi = row
         if lo is None:
             raise SystemExit(f"no candles for {pair} in window")
-        first = db.execute("select close from ohlc where pair=? and grain_sec=? and ts=?",
-                           (pair, GRAIN, lo)).fetchone()[0]
-        last = db.execute("select close from ohlc where pair=? and grain_sec=? and ts=?",
-                          (pair, GRAIN, hi)).fetchone()[0]
+        first = db.execute(
+            "select close from ohlc where pair=? and grain_sec=? and ts=?", (pair, GRAIN, lo)
+        ).fetchone()[0]
+        last = db.execute(
+            "select close from ohlc where pair=? and grain_sec=? and ts=?", (pair, GRAIN, hi)
+        ).fetchone()[0]
         return lo, hi, first, last
     finally:
         db.close()
@@ -54,8 +58,14 @@ def buy_and_hold(pair: str, start_ts: int, end_ts: int):
     years = max((hi - lo) / SECONDS_PER_YEAR, 1e-9)
     total = (last / first - 1.0) * 100.0
     annual = ((last / first) ** (1.0 / years) - 1.0) * 100.0
-    return {"pair": pair, "total_pct": total, "annualized_pct": annual,
-            "years": years, "first_close": first, "last_close": last}
+    return {
+        "pair": pair,
+        "total_pct": total,
+        "annualized_pct": annual,
+        "years": years,
+        "first_close": first,
+        "last_close": last,
+    }
 
 
 def run_case(name, pairs, mode, start_ts, end_ts, coordinator):
@@ -68,10 +78,14 @@ def run_case(name, pairs, mode, start_ts, end_ts, coordinator):
         mode=mode,
         coordinator_enabled=coordinator,
         data_source="sqlite",
-        data_source_params_json=json.dumps({
-            "db_path": DB, "grain_sec": GRAIN,
-            "start_ts": start_ts, "end_ts": end_ts,
-        }),
+        data_source_params_json=json.dumps(
+            {
+                "db_path": DB,
+                "grain_sec": GRAIN,
+                "start_ts": start_ts,
+                "end_ts": end_ts,
+            }
+        ),
         fill_model="realistic",
         maker_fee_bps=16.0,
     )
@@ -83,7 +97,9 @@ def run_case(name, pairs, mode, start_ts, end_ts, coordinator):
     final_equity = sum(curve[-1] for curve in result.equity_curve.values() if curve)
     initial = 10_000.0 * len(pairs)
     summary = {
-        "name": name, "pairs": list(pairs), "mode": mode,
+        "name": name,
+        "pairs": list(pairs),
+        "mode": mode,
         "status": result.status,
         "errors": result.errors[:2],
         "candles": result.candles_processed,
@@ -95,8 +111,10 @@ def run_case(name, pairs, mode, start_ts, end_ts, coordinator):
             "max_drawdown_pct": m.max_drawdown_pct,
             "trades": m.total_trades,
             "win_rate_pct": m.win_rate_pct,
-            "fills": m.fills, "rejects": m.rejects,
-            "final_equity": final_equity, "initial_equity": initial,
+            "fills": m.fills,
+            "rejects": m.rejects,
+            "final_equity": final_equity,
+            "initial_equity": initial,
         },
         "buy_and_hold": bh,
     }
@@ -108,10 +126,10 @@ def main():
     ap.add_argument("--quick", action="store_true")
     args = ap.parse_args()
 
-    TS_2021 = 1623942000   # 2021-06-17 (SOL listing in store)
+    TS_2021 = 1623942000  # 2021-06-17 (SOL listing in store)
     TS_2025_JUN = 1749024000  # 2025-06-04 (funding-history overlap start)
-    TS_END = 1777248000    # 2026-04-27 (store end)
-    TS_2018 = 1514764800   # 2018-01-01
+    TS_END = 1777248000  # 2026-04-27 (store end)
+    TS_2018 = 1514764800  # 2018-01-01
 
     cases = [
         ("SOLUSD_1y_competition", ["SOL/USD"], "competition", TS_2025_JUN, TS_END, False),
@@ -122,8 +140,14 @@ def main():
             ("SOLUSD_full_conservative", ["SOL/USD"], "conservative", TS_2021, TS_END, False),
             ("SOLUSD_full_competition", ["SOL/USD"], "competition", TS_2021, TS_END, False),
             ("BTCUSD_2018on_conservative", ["BTC/USD"], "conservative", TS_2018, TS_END, False),
-            ("TRIANGLE_full_competition", ["SOL/USD", "SOL/BTC", "BTC/USD"],
-             "competition", TS_2021, TS_END, True),
+            (
+                "TRIANGLE_full_competition",
+                ["SOL/USD", "SOL/BTC", "BTC/USD"],
+                "competition",
+                TS_2021,
+                TS_END,
+                True,
+            ),
         ]
 
     OUT_DIR.mkdir(exist_ok=True)
@@ -136,14 +160,16 @@ def main():
         st, bh = s["strategy"], s["buy_and_hold"]
         bh_line = " | ".join(
             f"{p} B&H {v['total_pct']:+.1f}% ({v['annualized_pct']:+.1f}%/yr)"
-            for p, v in bh.items())
-        print(f"  status={s['status']} candles={s['candles']} "
-              f"wall={s['wall_clock_s']}s")
-        print(f"  STRAT  total {st['total_return_pct']:+.1f}%  "
-              f"annual {st['annualized_return_pct']:+.1f}%/yr  "
-              f"sharpe {st['sharpe']:.2f}  maxDD {st['max_drawdown_pct']:.1f}%  "
-              f"trades {st['trades']}  win {st['win_rate_pct']:.0f}%  "
-              f"fills/rejects {st['fills']}/{st['rejects']}")
+            for p, v in bh.items()
+        )
+        print(f"  status={s['status']} candles={s['candles']} wall={s['wall_clock_s']}s")
+        print(
+            f"  STRAT  total {st['total_return_pct']:+.1f}%  "
+            f"annual {st['annualized_return_pct']:+.1f}%/yr  "
+            f"sharpe {st['sharpe']:.2f}  maxDD {st['max_drawdown_pct']:.1f}%  "
+            f"trades {st['trades']}  win {st['win_rate_pct']:.0f}%  "
+            f"fills/rejects {st['fills']}/{st['rejects']}"
+        )
         print(f"  BENCH  {bh_line}", flush=True)
 
     out = OUT_DIR / "validation_results.json"

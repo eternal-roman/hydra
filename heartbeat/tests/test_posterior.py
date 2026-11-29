@@ -1,14 +1,16 @@
 """Posterior recursion invariants (Phase 2 gate)."""
 
+from helpers import base_config, mk_candle
+
 from heartbeat.engine.candle import ClosedCandle
 from heartbeat.engine.posterior import PosteriorEngine, RobustScaler, sigmoid
 from heartbeat.features.registry import Feature, FeatureContext
-from helpers import base_config, mk_candle
 
 
 def _const_feature(name: str, value: float) -> Feature:
-    return Feature(name=name, tier=0, inputs="test", lookback=0,
-                   hypothesis="test", fn=lambda ctx: value)
+    return Feature(
+        name=name, tier=0, inputs="test", lookback=0, hypothesis="test", fn=lambda ctx: value
+    )
 
 
 class _IdScaler(RobustScaler):
@@ -34,6 +36,7 @@ def _identity_engine(cfg=None, value=1.0, weight=1.0):
 
 def _ctx(cfg, forming_trades=1):
     from heartbeat.engine.candle import FormingCandle
+
     f = FormingCandle(open_ts=0.0, tf_s=3600)
     f.trade_count = forming_trades
     f.open = f.high = f.low = f.close = 100.0
@@ -55,7 +58,7 @@ def test_robust_scaler_hand():
     # median 3, MAD 1 -> z(3) = 0, z(3 + 3*1.4826) = 1 (clip boundary)
     assert s.scale(3.0) == 0.0
     assert abs(s.scale(3.0 + 3 * 1.4826) - 1.0) < 1e-12
-    assert s.scale(100.0) == 1.0    # clipped
+    assert s.scale(100.0) == 1.0  # clipped
     assert s.scale(-100.0) == -1.0
     s2 = RobustScaler(min_history=5)
     s2.push(1.0)
@@ -86,7 +89,8 @@ def test_scaler_serialization_roundtrip():
     for v in [1, 2, 3, 4, 5, 6]:
         s.push(v)
     s2 = RobustScaler.from_dict(s.to_dict())
-    s.freeze(); s2.freeze()
+    s.freeze()
+    s2.freeze()
     assert s.scale(4.2) == s2.scale(4.2)
 
 
@@ -106,7 +110,7 @@ def test_candle_unit_memory():
         for candle_i in range(candles_run):
             eng.on_candle_open()
             for _ in range(h):
-                out = eng.heartbeat(_ctx(cfg), ts=candle_i * 3600.0)
+                _out = eng.heartbeat(_ctx(cfg), ts=candle_i * 3600.0)
             eng.on_candle_close(mk_candle(open_ts=candle_i * 3600))
             L_ref = lam * L_ref + 1.0
             # geometric-vs-discrete decay differs slightly WITHIN a candle;
@@ -114,7 +118,7 @@ def test_candle_unit_memory():
             assert abs(eng.L - L_ref) / max(L_ref, 1e-9) < 0.05
         # after 200 candles the finite-horizon reference n*(1-lam^t) is
         # within 0.2% of the fixed point N = memory_candles
-        assert abs(eng.L - n * (1 - lam ** candles_run)) / n < 0.05
+        assert abs(eng.L - n * (1 - lam**candles_run)) / n < 0.05
 
 
 def test_L_equals_weighted_S():
@@ -147,10 +151,7 @@ def test_ohlc_bootstrap_still_scores_live_ofi():
 
     cfg = base_config()
     eng = PosteriorEngine(cfg)
-    candles = [
-        mk_candle(open_ts=i * 3600.0, buy=0.0, sell=0.0, vol=10.0, n=8)
-        for i in range(40)
-    ]
+    candles = [mk_candle(open_ts=i * 3600.0, buy=0.0, sell=0.0, vol=10.0, n=8) for i in range(40)]
     eng.warm_scalers_from_candles(candles)
     eng.on_candle_open()
     forming = FormingCandle(open_ts=40 * 3600.0, tf_s=3600)
@@ -160,8 +161,7 @@ def test_ohlc_bootstrap_still_scores_live_ofi():
     forming.volume = 10.0
     forming.trade_count = 10
     forming._last_ts = 40 * 3600.0 + 100.0
-    ctx = FeatureContext(forming=forming, closed=tuple(candles), atr=1.0,
-                         config=cfg)
+    ctx = FeatureContext(forming=forming, closed=tuple(candles), atr=1.0, config=cfg)
     out = eng.heartbeat(ctx, ts=forming._last_ts)
     assert out.raw["ofi"] == -0.6
     assert out.z["ofi"] == -0.6

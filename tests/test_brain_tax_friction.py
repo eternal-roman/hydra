@@ -1,13 +1,14 @@
 """Tax/fee friction nudge: the analyst gets a soft advisory line when a SELL
 would realize a sub-floor gain. It is advisory only — never a gate — and must
 fail silent on malformed state. Does not call the LLM."""
+
 import pytest
-from hydra_brain import HydraBrain, TAX_FRICTION_FLOOR_USD
+
+from hydra_brain import TAX_FRICTION_FLOOR_USD, HydraBrain
 
 
 def _state(action="SELL", size=1.0, pnl=10.0):
-    return {"signal": {"action": action},
-            "position": {"size": size, "unrealized_pnl": pnl}}
+    return {"signal": {"action": action}, "position": {"size": size, "unrealized_pnl": pnl}}
 
 
 def test_fires_on_small_sell_gain():
@@ -37,8 +38,12 @@ def test_silent_without_position():
 
 def test_silent_on_malformed_state():
     assert HydraBrain._format_tax_friction({}) == ""
-    assert HydraBrain._format_tax_friction({"signal": {"action": "SELL"},
-                                            "position": {"unrealized_pnl": "n/a"}}) == ""
+    assert (
+        HydraBrain._format_tax_friction(
+            {"signal": {"action": "SELL"}, "position": {"unrealized_pnl": "n/a"}}
+        )
+        == ""
+    )
 
 
 def test_env_override_raises_floor(monkeypatch):
@@ -61,4 +66,5 @@ def test_env_garbage_falls_back_to_default(monkeypatch):
 
 if __name__ == "__main__":
     import sys
+
     sys.exit(pytest.main([__file__, "-v"]))
