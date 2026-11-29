@@ -182,11 +182,10 @@ These are not heartbeat or S3 results. The write-up is
   vol-targeted buy-and-hold has 0.979 and 50.1%. Buy-and-hold has
   0.822 and 79.2%
   (`research/data/abi/trend_voltarget_monthly_killtest.json`). That
-  comparison meets the pre-registered sleeve checks and is not
-  significant (bootstrap range [−0.13, +0.37]). The engine gate
-  `tools/trend_sleeve_gate.py` is what decides whether a pair trades
-  the sleeve. Registration:
-  `research/data/trend_sleeve_REGISTRATION.md`.
+  comparison meets the pre-registered checks and is not
+  significant (bootstrap range [−0.13, +0.37]). That comparison was
+  research. The daily trend sleeve engine was removed; every pair
+  stays on the 1h rails.
 - Killed in that cycle: a quantum-kernel next-bar classifier, treating
   1h post-only fills as a winner's curse (a SELL filled inside one bar
   0.94 of the time), and trend timing as a Sharpe improvement.

@@ -890,7 +890,7 @@ def test_realistic_fill_rejects_a_wick_only_doji_and_a_no_trade_bar():
 def test_coordinator_override_skips_a_protected_flatten_like_live():
     """Live (_apply_cross_pair_overrides) keeps every protected flatten; the
     backtest skipped only HALT FLATTEN, so a coordinator BUY relabelled a
-    hold-through or sleeve exit and the replay diverged from production."""
+    hold-through flatten and the replay diverged from production."""
     cfg = make_quick_config(name="coord-parity", n_candles=40)
     runner = BacktestRunner(cfg)
     engine = runner.engines["BTC/USD"]

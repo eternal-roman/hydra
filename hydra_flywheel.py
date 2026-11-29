@@ -9,8 +9,7 @@ Sleeves
 trend   Vol-targeted, long-or-flat, daily trend ensemble on BTC/USD
         (SMA200 + EMA20x100 majority, Donchian-55 minority — stateful
         turtle channel, same logic as tools/trend_backtest.py).
-        SOL is not a trend asset: a weight, a saved unit balance, or a
-        replay cannot open one. There is no carry sleeve.
+        There is no carry sleeve.
         Signal-driven: allocation follows live votes × vol target.
         Offline research evidence: tools/trend_backtest.py →
         .hydra-flywheel/trend_results.json (not read by allocate()).
@@ -52,8 +51,6 @@ import sys
 import time
 from dataclasses import asdict, dataclass, field
 from typing import Dict, List, Optional, Tuple
-
-from hydra_engine import trend_sleeve_retired
 
 # ── constants ────────────────────────────────────────────────────────────
 
@@ -214,12 +211,8 @@ def allocate(
     flywheel_dir: str = FLYWHEEL_DIR,
 ) -> Targets:
     t = Targets()
-    dropped = [asset for asset in trend_exp if trend_sleeve_retired(asset)]
-    if dropped:
-        t.notes.append("SOL trend sleeve is withdrawn; dropped " + ", ".join(sorted(dropped)))
-    eligible = {asset: exp for asset, exp in trend_exp.items() if asset not in dropped}
-    per_asset_budget = TREND_BUDGET / max(1, len(eligible))
-    for asset, exp in eligible.items():
+    per_asset_budget = TREND_BUDGET / max(1, len(trend_exp))
+    for asset, exp in trend_exp.items():
         t.trend[asset] = round(per_asset_budget * max(0.0, min(1.0, exp)), 4)
 
     t.carry = 0.0
@@ -270,12 +263,8 @@ def mark_and_rebalance(
 ) -> Ledger:
     """One daily paper tick: mark positions, accrue cash yield, rebalance
     toward targets with fees charged on turnover. Mutates and returns `ledger`."""
-    # A saved SOL trend balance is not a position. Drop it before the mark
-    # so this tick cannot price it or rebalance back into it. A saved carry
-    # notional is the same: it becomes cash and does not accrue.
-    for asset in list(ledger.trend_units):
-        if trend_sleeve_retired(asset):
-            ledger.trend_units.pop(asset, None)
+    # A saved carry notional is not a position. It becomes cash and does
+    # not accrue.
     ledger.carry_notional = 0.0
 
     # 1) mark trend positions at today's closes
@@ -293,8 +282,6 @@ def mark_and_rebalance(
 
     # 4) rebalance toward targets (band to avoid fee churn)
     for asset, weight in targets.trend.items():
-        if trend_sleeve_retired(asset):
-            continue
         px = closes.get(asset)
         if not px:
             continue
@@ -359,19 +346,10 @@ class FlywheelEngine:
             raw = json.loads(open(self._state_path(), encoding="utf-8").read())
             led = raw["ledger"]
             removed = False
-            units = led.get("trend_units") if isinstance(led, dict) else None
-            if isinstance(units, dict):
-                for asset in [a for a in units if trend_sleeve_retired(a)]:
-                    units.pop(asset, None)
-                    removed = True
             targets = raw.get("targets")
             if isinstance(led, dict) and led.get("carry_notional"):
                 led["carry_notional"] = 0.0
                 removed = True
-            if isinstance(targets, dict) and isinstance(targets.get("trend"), dict):
-                for asset in [a for a in targets["trend"] if trend_sleeve_retired(a)]:
-                    targets["trend"].pop(asset, None)
-                    removed = True
             if isinstance(targets, dict) and targets.get("carry"):
                 targets["carry"] = 0.0
                 removed = True
@@ -476,7 +454,7 @@ class FlywheelEngine:
         led = self.ledger
         lines = [
             "HYDRA Flywheel - paper ledger",
-            f"  universe          {', '.join(ASSETS)} (research only; SOL is not a trend asset)",
+            f"  universe          {', '.join(ASSETS)} (research only)",
             f"  equity            ${led.equity:,.2f}",
             f"  max drawdown      {led.max_drawdown_pct:.2f}%",
             f"  fees paid         ${led.fees_paid:,.2f}",
@@ -534,7 +512,7 @@ def main() -> None:
     ap = argparse.ArgumentParser(
         description=(
             "HYDRA Flywheel (paper-first). A research allocator over its own "
-            f"universe ({', '.join(ASSETS)} trend; SOL is not a trend asset), independent of "
+            f"universe ({', '.join(ASSETS)} trend), independent of "
             "the agent's --pairs. It places no orders."
         )
     )

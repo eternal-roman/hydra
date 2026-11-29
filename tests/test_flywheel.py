@@ -61,26 +61,24 @@ def test_realized_vol_none_on_short_series():
 
 def test_allocate_never_opens_carry():
     with tempfile.TemporaryDirectory() as td:
-        t = allocate({"BTC/USD": 1.0, "SOL/USD": 1.0}, flywheel_dir=td)
+        t = allocate({"BTC/USD": 1.0}, flywheel_dir=td)
         assert t.carry == 0.0
         assert "carry" not in " ".join(t.notes)
 
 
 def test_allocate_respects_min_cash():
     with tempfile.TemporaryDirectory() as td:
-        t = allocate({"BTC/USD": 1.0, "SOL/USD": 1.0}, flywheel_dir=td)
+        t = allocate({"BTC/USD": 1.0}, flywheel_dir=td)
         deployed = sum(t.trend.values()) + t.carry + t.engine
         assert deployed <= 1.0 - MIN_CASH + 1e-9
         assert abs(deployed + t.cash - 1.0) < 1e-6
-        assert "SOL/USD" not in t.trend
-        assert any("withdrawn" in note for note in t.notes)
+        assert "BTC/USD" in t.trend
 
 
 def test_allocate_zero_exposure_goes_to_cash():
     with tempfile.TemporaryDirectory() as td:
-        t = allocate({"BTC/USD": 0.0, "SOL/USD": 0.0}, flywheel_dir=td)
+        t = allocate({"BTC/USD": 0.0}, flywheel_dir=td)
         assert sum(t.trend.values()) == 0.0
-        assert "SOL/USD" not in t.trend
         assert t.carry == 0.0
         assert t.cash > 0.9
 
@@ -125,33 +123,6 @@ def test_engine_sleeve_unlocks_only_on_passing_evidence():
 
 
 # ── ledger ───────────────────────────────────────────────────────────────
-
-
-def test_rebalance_does_not_open_a_sol_trend_position():
-    led = Ledger(equity=10_000.0, peak_equity=10_000.0, trend_units={"SOL/USD": 3.0})
-    t = Targets(trend={"SOL/USD": 0.5}, carry=0.0, cash=0.5)
-    mark_and_rebalance(
-        led,
-        t,
-        {"SOL/USD": 100.0},
-        {"SOL/USD": 100.0},
-        cash_apy_pct=0.0,
-    )
-    assert "SOL/USD" not in led.trend_units
-    assert led.fees_paid == 0.0
-
-
-def test_saved_sol_trend_units_are_dropped_on_load():
-    with tempfile.TemporaryDirectory() as td:
-        e1 = FlywheelEngine(root=td, initial_equity=10_000.0)
-        e1.ledger.trend_units = {"SOL/USD": 12.0, "BTC/USD": 0.1}
-        e1.save_state(Targets(trend={"SOL/USD": 0.2, "BTC/USD": 0.1}, cash=0.7))
-        e2 = FlywheelEngine(root=td)
-        assert "SOL/USD" not in e2.ledger.trend_units
-        assert e2.ledger.trend_units["BTC/USD"] == 0.1
-        raw = json.loads(pathlib.Path(e2._state_path()).read_text(encoding="utf-8"))
-        assert "SOL/USD" not in raw["ledger"]["trend_units"]
-        assert raw["targets"]["trend"] == {"BTC/USD": 0.1}
 
 
 def test_saved_carry_notional_is_cleared_on_load():

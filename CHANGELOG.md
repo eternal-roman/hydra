@@ -15,7 +15,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Removed
 
-- **SOL does not run the daily trend sleeve or the daily trend overlay.** The base is withdrawn: `HYDRA_TREND_SLEEVE=1`, a PASS in the gate report, and `HydraEngine(..., trend_sleeve=True)` all leave a SOL pair on the 1h engine. `HYDRA_TREND_OVERLAY` stays off for SOL, so the daily score does not block, flatten, or resize it. The gate skips SOL and does not write a report when SOL is the only pair. The paper flywheel is a BTC/USD trend book only: no carry sleeve, and `tools/carry_backtest.py` is gone. A saved SOL trend balance is dropped on load and a saved carry notional is cleared to cash. `tools/flywheel_validation.py` replays BTC only. The SOL rows are gone from `research/data/trend_results.json`.
+- **The paper flywheel trend book is BTC/USD.** There is no carry book, and `tools/carry_backtest.py` is gone. A saved carry notional is cleared to cash. `tools/flywheel_validation.py` replays BTC only.
+- **The daily trend sleeve engine is gone.** There is no `Strategy.TREND`, no `HYDRA_TREND_SLEEVE`, no gate, and no `run_strategy_gate.bat`. Every pair stays on the 1h rails engine. The daily ensemble remains only as the trend overlay on that engine.
 
 ## [2.36.0] — 2026-11-29
 

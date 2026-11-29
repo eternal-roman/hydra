@@ -109,8 +109,6 @@ jobs:
         run: python -m pytest tests/test_covariance.py -q --tb=line
       - name: Run portfolio-edge tests (bridge drain, auto pairs, relay, trend overlay)
         run: python -m pytest tests/test_bridge_policy.py tests/test_portfolio_auto.py tests/test_candle_relay.py tests/test_trend_overlay.py -q --tb=line
-      - name: Run trend sleeve and strategy gate tests
-        run: python -m pytest tests/test_trend_sleeve.py tests/test_trend_sleeve_gate.py tests/test_strategy_gate.py -q --tb=line
       - name: Run pair constants and registry tests
         run: python -m pytest tests/test_pair_constants.py tests/test_pair_registry.py -q --tb=line
       - name: Run companion mode-label scrub tests

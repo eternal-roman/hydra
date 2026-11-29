@@ -34,7 +34,6 @@ import traceback
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
-from types import SimpleNamespace
 from typing import Any, Dict, List, Optional
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -622,27 +621,6 @@ class HydraAgent:
                 print(f"  [TUNER] Reset learned params for {pair}")
             self.trackers[pair] = tracker
 
-        # Which pairs trade the daily trend sleeve: only those whose base
-        # asset passed the pre-registered gate on this operator's own data,
-        # unless HYDRA_TREND_SLEEVE forces it on or off. Any failure here
-        # keeps every pair on the current engine.
-        try:
-            from hydra_strategy_gate import resolve_trend_sleeve
-
-            self.sleeve_decisions = resolve_trend_sleeve(pairs)
-        except Exception as e:
-            # No re-import here: if the module itself failed to import, a
-            # second import would raise out of __init__ and stop the boot.
-            reason = f"gate check failed ({type(e).__name__}: {e})"
-            self.sleeve_decisions = {
-                p: SimpleNamespace(enabled=False, reason=reason, gate_generated_at=None)
-                for p in pairs
-            }
-        for pair in pairs:
-            decision = self.sleeve_decisions[pair]
-            label = "daily trend sleeve" if decision.enabled else "1h rails engine"
-            print(f"  [STRATEGY] {pair}: {label} — {decision.reason}")
-
         # One engine per pair — apply tuned params if available.
         # Trading limits default off: a missing preferences file does not
         # sell the book on a dip and does not cancel orders on exit.
@@ -659,7 +637,6 @@ class HydraAgent:
                 asset=pair,
                 sizing=sizing,
                 candle_interval=candle_interval,
-                trend_sleeve=self.sleeve_decisions[pair].enabled,
             )
             self.engines[pair].circuit_breaker_pct = self.drawdown_limit_pct
             # Apply any previously learned tuned params
@@ -2975,16 +2952,7 @@ class HydraAgent:
         for pair in self.pairs:
             state = engine_states.get(pair)
             if state:
-                if getattr(self.engines.get(pair), "trend_sleeve", False):
-                    # The gated sleeve trades exactly what its gate
-                    # tested: no LLM and no R1-R11 vetoes on its
-                    # entries and top-ups (its exits and trims were
-                    # already protected). A veto layer that was not
-                    # in the test would make live trading differ from
-                    # the evidence that enabled it. The breakers,
-                    # caps and post-only execution still apply.
-                    state["decision_layer"] = "trend_sleeve"
-                elif state["signal"]["action"] != "HOLD" and self.brain:
+                if state["signal"]["action"] != "HOLD" and self.brain:
                     brain_pairs.append((pair, state))
                 elif state["signal"]["action"] != "HOLD":
                     # Actionable signal but NO brain configured. The
@@ -5987,7 +5955,7 @@ class HydraAgent:
         # Flat books restored from the snapshot keep their own cash. An
         # equal split moved a banked gain from one flat engine to its
         # siblings at every restart and left the winner under its own peak:
-        # a trend sleeve that banked ~29% over two flat siblings came back
+        # an engine that banked ~29% over two flat siblings came back
         # 15% "down" and its breaker halted it, again after every reset.
         # Live, the real pool still sets the total: a surplus (a deposit,
         # or every book on a fresh start) is shared equally, a shortfall
@@ -6760,13 +6728,6 @@ class HydraAgent:
             if state is not None:
                 state["tradable"] = bool(getattr(engine, "tradable", True)) if engine else True
                 state["exit_only"] = bool(getattr(engine, "exit_only", False)) if engine else False
-                decision = (getattr(self, "sleeve_decisions", None) or {}).get(pair)
-                if decision is not None:
-                    state["strategy_gate"] = {
-                        "sleeve": bool(decision.enabled),
-                        "reason": decision.reason,
-                        "gate_generated_at": decision.gate_generated_at,
-                    }
 
         # Journal-derived stats — wrapped in try/except so a malformed journal
         # entry can never crash the broadcast and blank the dashboard.

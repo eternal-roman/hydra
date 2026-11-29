@@ -312,3 +312,45 @@ export function fmtInd(v) {
   if (Math.abs(n) >= 1) return n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   return n.toFixed(4);
 }
+
+// ─── Settings surface helpers ─────────────────────────────────────
+
+export const SETTINGS_SECTIONS = ["trading", "exchanges", "ai", "account"];
+
+/** Which Settings section opens first. Explicit request wins, then missing keys. */
+export function defaultSettingsSection(keysStatus, requested = "") {
+  if (SETTINGS_SECTIONS.includes(requested)) return requested;
+  if (keysStatus && keysStatus !== "ready") return "exchanges";
+  return "trading";
+}
+
+/**
+ * Status pill for the Kraken card in Settings:
+ *   tone: "accent" | "warn" | "danger" | "blue" | "muted"
+ */
+export function krakenKeyBadge(keysStatus, balanceStatus, engineMode) {
+  if (engineMode === "demo") return { label: "Not used in demo", tone: "muted" };
+  if (keysStatus === "unreadable") return { label: "Unreadable", tone: "danger" };
+  if (keysStatus === "missing") return { label: "Not set", tone: "warn" };
+  if (balanceStatus && balanceStatus.ok) return { label: "Connected", tone: "accent" };
+  if (balanceStatus && balanceStatus.message) return { label: "Check key", tone: "warn" };
+  return { label: "Saved", tone: "blue" };
+}
+
+/** Read the `sub` username from a JWT payload without validating the signature. */
+export function jwtSubject(token) {
+  if (typeof token !== "string") return "";
+  const parts = token.split(".");
+  if (parts.length < 2 || !parts[1]) return "";
+  try {
+    const b64 = parts[1].replace(/-/g, "+").replace(/_/g, "/");
+    const pad = b64.length % 4 === 0 ? "" : "=".repeat(4 - (b64.length % 4));
+    const bin = atob(b64 + pad);
+    const bytes = Uint8Array.from(bin, (ch) => ch.charCodeAt(0));
+    const json = new TextDecoder("utf-8").decode(bytes);
+    const parsed = JSON.parse(json);
+    return typeof parsed?.sub === "string" ? parsed.sub : "";
+  } catch {
+    return "";
+  }
+}

@@ -78,15 +78,8 @@ BTC closes. For example: 13,808 (Dec 2017), 3,751 (Dec 2018), 46,649
   vol-targeted B&H, the control the original study skipped. Its drawdown
   is ≤ 0.75 × that control's. The inverse arm loses.
 
-What exists:
-
-- **Implementation:** `HydraEngine` `trend_sleeve`, behind
-  `HYDRA_TREND_SLEEVE`, default **OFF**. Tests: `tests/test_trend_sleeve.py`.
-- **Registration:** `research/data/trend_sleeve_REGISTRATION.md`, frozen
-  before any real-data run.
-- **Gate:** `tools/trend_sleeve_gate.py`. Its machinery tests are
-  `tests/test_trend_sleeve_gate.py`.
-- **Null calibration:** `research/data/trend_sleeve_gate_calibration.json`.
+The sleeve engine, its gate, and its registration were later removed.
+The synthetic calibration below is historical. It does not trade.
 
 | synthetic family (40 runs each) | per-asset pass rate | global rate (2 of 3) |
 |---|---|---|
@@ -94,13 +87,8 @@ What exists:
 | random walk, zero drift (null) | 1/40 | ~0.2% |
 | 180-day trend regimes (alternative) | 26/40 | ~72% |
 
-**Status: UNTESTED on real data.** The audit container cannot reach any
-exchange. The 11-year store (`hydra_history.sqlite`) is on the operator's
-machine. Run:
-
-```
-python tools/trend_sleeve_gate.py --engine
-```
+**Status: removed from the engine.** The numbers below are the historical
+smoke readout. They are not a live strategy.
 
 A smoke run on the only real daily bars in the repo (400 bars per asset,
 `s3bounce/tests/fixtures/parity_*`) is **not evidence**. It covers 0.52
@@ -167,4 +155,4 @@ sweep.
 | "the LLM layer costs ~$125–1,200/yr" | **retracted** | no derivation exists. Since the no-inventory fix, trade deliberations in the September ledger fall from 187 to 5 in 20 days. The recurring cost is a Grok portfolio review every 3 hourly candles. The brain reports real spend as `cost_today_usd` |
 | "the engine is cash" | **consistent across three records, older code** | 11 round trips in 3y; 0 BUY fills in 365d; 0 trades in the 20-day September 2026 ledger. Not re-run on the current code here |
 | "funding settles hourly" | **unverified here** | consistent with the repo's carry tooling and its hourly funding history; confirm on the first live run |
-| "the trend sleeve makes ~20%/yr" | **not claimed** | that is a monthly BTC 2013–2024 analogue at the 0.40 cap. The sleeve has no real-data result yet |
+| "the trend sleeve makes ~20%/yr" | **not claimed** | that is a monthly BTC 2013–2024 analogue at the 0.40 cap. The sleeve engine was removed |

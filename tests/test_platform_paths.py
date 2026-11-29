@@ -379,7 +379,6 @@ def test_launchers_prefer_the_installed_venv():
         "start_demo.bat",
         "start_hydra_companion.bat",
         "start_heartbeat.bat",
-        "run_strategy_gate.bat",
     )
     for name in windows:
         text = (root / name).read_text(encoding="utf-8")

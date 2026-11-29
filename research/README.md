@@ -11,7 +11,7 @@ Dated heartbeat runs stay in `heartbeat/evidence/`.
 | `TOPIC_YEAR.md` | A paper | `S3_BOUNCE_EDGE_2026.md` |
 | `TOPIC_FUNNEL_YYYY-MM-DD.md` | One decision cycle | `ABI_FUNNEL_2026-10-01.md` |
 | `TOPIC_RESULTS.md` | The current result for a study | `ORDER_FLOW_S3_RESULTS.md` |
-| `data/**/*_REGISTRATION.md` | A gate written down before the runner | `data/trend_sleeve_REGISTRATION.md` |
+| `data/**/*_REGISTRATION.md` | A gate written down before the runner | `data/abi/trend_voltarget_monthly_REGISTRATION.md` |
 
 The name says the subject and the kind of document. It does not editorialize.
 

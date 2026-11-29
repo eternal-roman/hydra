@@ -76,7 +76,6 @@ WINDOWS_LAUNCHERS = (
     "start_hydra_companion.bat",
     "start_dashboard.bat",
     "start_heartbeat.bat",
-    "run_strategy_gate.bat",
 )
 POSIX_LAUNCHERS = (
     "start_all.sh",

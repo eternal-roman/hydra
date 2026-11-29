@@ -1,7 +1,5 @@
 """Flywheel Phase 0 — validate slow trend-following on REAL BTC daily data.
 
-SOL is not part of this study.
-
 Candidate directional sleeve: long-or-flat time-series momentum on a daily
 timeframe (resampled from the canonical 60m store), volatility-targeted
 sizing, friction-aware (16 bps per side). While in cash, capital earns a
@@ -166,7 +164,6 @@ def bench(closes):
 
 def main():
     results = {}
-    # SOL is not a trend-sleeve asset. This study is BTC only.
     for pair in ("BTC/USD",):
         closes = daily_closes(pair)
         # skip the earliest illiquid era for BTC (pre-2015 mtgox-era data)

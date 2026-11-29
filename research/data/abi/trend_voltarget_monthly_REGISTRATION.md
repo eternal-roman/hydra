@@ -6,11 +6,9 @@ or ran. It is committed on its own, before the result.
 ## Question
 
 K3 found trend timing ≈ buy-and-hold on Sharpe but with lower drawdown.
-The daily sleeve's registered gate
-(`research/data/trend_sleeve_REGISTRATION.md`) compares the sleeve
-against **vol-targeted** buy-and-hold, a control K3 lacked. This test
-asks the same question on independent data before the operator's
-real-data run. Does SMA10 timing add Sharpe on top of vol targeting?
+The retired daily sleeve compared itself against **vol-targeted**
+buy-and-hold, a control K3 lacked. This test asks the same question
+on independent data. Does SMA10 timing add Sharpe on top of vol targeting?
 
 ## Data
 

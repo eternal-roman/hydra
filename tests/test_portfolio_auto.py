@@ -663,7 +663,7 @@ def _cash(agent):
 
 
 def test_a_restart_keeps_each_restored_flat_books_cash():
-    """A sleeve that banked gains while its siblings sat flat keeps them.
+    """An engine that banked gains while its siblings sat flat keeps them.
 
     The equal re-split gave each engine 1100: BTC came back 15.4% under its
     own 1300 peak, its breaker halted it, and the reset could not clear it

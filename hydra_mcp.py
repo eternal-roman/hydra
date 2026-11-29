@@ -179,7 +179,6 @@ def tool_research_status(_args: dict) -> dict:
     for pair, d in (s.get("pairs") or {}).items():
         qi = (d or {}).get("quant_indicators") or {}
         out[pair] = {
-            "strategy_gate": (d or {}).get("strategy_gate"),
             "heartbeat": qi.get("heartbeat"),
             "s3": (d or {}).get("s3") or qi.get("s3"),
         }

@@ -60,7 +60,6 @@ py-modules = [
     "hydra_rm_features",
     "hydra_s3",
     "hydra_state_migrator",
-    "hydra_strategy_gate",
     "hydra_streams",
     "hydra_tape_capture",
     "hydra_tuner",

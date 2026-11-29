@@ -2,9 +2,12 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   aiChipLabel,
+  defaultSettingsSection,
   displaySignal,
   fmtInd,
   fmtPrice,
+  jwtSubject,
+  krakenKeyBadge,
   AGENT_SWITCH_MAX_FAILURES,
   DEFAULT_LAB_PAIRS,
   engineBelongsToOther,
@@ -223,4 +226,32 @@ test("prices and indicators use one format", () => {
   assert.equal(fmtInd(0.0123456), "0.0123");
   assert.equal(fmtInd(1234.5), "1,234.50");
   assert.equal(fmtInd(null), "—");
+});
+
+test("Settings defaults to exchanges when keys are missing, else trading, and honors explicit section", () => {
+  assert.equal(defaultSettingsSection(""), "trading");
+  assert.equal(defaultSettingsSection("ready"), "trading");
+  assert.equal(defaultSettingsSection("missing"), "exchanges");
+  assert.equal(defaultSettingsSection("unreadable"), "exchanges");
+  assert.equal(defaultSettingsSection("missing", "ai"), "ai");
+  assert.equal(defaultSettingsSection("ready", "unknown"), "trading");
+});
+
+test("Kraken key badge reflects demo, missing/unreadable, connected, or saved", () => {
+  assert.equal(krakenKeyBadge("missing", null, "demo").label, "Not used in demo");
+  assert.equal(krakenKeyBadge("unreadable", null, "live").tone, "danger");
+  assert.equal(krakenKeyBadge("missing", null, "live").tone, "warn");
+  assert.equal(krakenKeyBadge("", { ok: true }, "live").label, "Connected");
+  assert.equal(krakenKeyBadge("", { ok: false, message: "lockout" }, "live").label, "Check key");
+  assert.equal(krakenKeyBadge("", null, "live").label, "Saved");
+});
+
+test("jwtSubject extracts sub safely and returns empty string on invalid tokens", () => {
+  const b64 = btoa(JSON.stringify({ sub: "eternal-roman", role: "admin" }))
+    .replace(/\+/g, "-")
+    .replace(/\//g, "_")
+    .replace(/=+$/, "");
+  assert.equal(jwtSubject(`hdr.${b64}.sig`), "eternal-roman");
+  assert.equal(jwtSubject("not-a-jwt"), "");
+  assert.equal(jwtSubject(null), "");
 });

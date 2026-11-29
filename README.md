@@ -10,11 +10,10 @@
 
 ## Highlights
 
-- **Evidence-gated daily trend sleeve**, the strategy with the best evidence here. A pair trades it only after a pre-registered gate passes on **your own** history; see [What Hydra trades](#what-hydra-trades-and-how-to-prove-it).
 - **Regime switching** on pure-Python indicators (Wilder RSI/ATR, Bollinger, MACD, EMAs).
 - **Pairs:** `BTC/USD` and `ETH/USD` by default, each independent. `--pairs auto` seeds those cores in your funded stable quote and adds a satellite per other held Kraken asset. ZEC is not included, even when held. Explicit SOL pairs restore the legacy triangle, with the bridge signal-only. An explicit `ZEC/USD` still trades that pair.
 - **Hold-through rails** (default on, `HYDRA_HOLD_THROUGH=0` off): TREND_UP entries at ≥0.65 confidence, flatten downs, ride mid-trends. Defense and capture discipline, not a profit claim.
-- **Daily trend-ensemble overlay** (default on, except SOL, which stays off; `HYDRA_TREND_OVERLAY=0` off): SMA200, EMA20×100 and Donchian 55 on daily closes gate entries, flatten on a regime flip and size by volatility target. Gated on real tape (`.hydra-flywheel/trend_overlay_gate.json`).
+- **Daily trend-ensemble overlay** (default on; `HYDRA_TREND_OVERLAY=0` off): SMA200, EMA20×100 and Donchian 55 on daily closes gate entries, flatten on a regime flip and size by volatility target. Gated on real tape (`.hydra-flywheel/trend_overlay_gate.json`).
 - **AI quant pipeline** (optional): Market Quant, Risk Manager, Grok, and the deterministic R1–R11 rules.
 - **Research stack:** backtests, walk-forward, a paper flywheel (never live orders), the S3 bounce surface (shadow with `HYDRA_S3_STRATEGY=1`) and the heartbeat P(up) sparkline (`HYDRA_HEARTBEAT_SURFACE=0` off). None of them places orders.
 - **Companions:** chat and proposals; live execution is opt-in.
@@ -75,24 +74,9 @@ bash start_all.sh                       # Linux and macOS: dashboard + the LIVE 
 bash start_hydra.sh                     # Linux and macOS production, same flags
 ```
 
-### What Hydra trades, and how to prove it
+### What Hydra trades
 
-Each pair runs one of two strategies, decided by evidence at start-up:
-
-| Strategy | When | What it does |
-|---|---|---|
-| Daily trend sleeve | Its pre-registered gate PASSED, significantly, on your data for that asset. SOL never qualifies | Long-or-flat on the daily trend ensemble (SMA200, EMA20/100, Donchian 55/20) on completed closes, vol-targeted, re-sized every 30 days; no LLM or rule vetoes |
-| 1h rails engine | Otherwise (the default with no gate result) | Capital preservation; in practice it almost never trades |
-
-```bash
-run_strategy_gate.bat                             # Windows: refresh history, run the gate, show the result
-# or step by step:
-python -m tools.refresh_history                   # update hydra_history.sqlite
-python tools/trend_sleeve_gate.py --engine        # the pre-registered test (minutes)
-python -m hydra_strategy_gate                     # what Hydra will trade, per pair
-```
-
-Restart the agent to apply; `HYDRA_TREND_SLEEVE=1` / `0` overrides the evidence. SOL stays on the 1h engine either way. Re-run the gate quarterly: results older than 180 days switch `auto` back off. The gate needs 5+ years of daily history per asset. Build the store once from Kraken's trade-history archive (`python -m tools.bootstrap_history --zip <archive.zip>`), or every pair reports `INSUFFICIENT_DATA` and stays on the 1h engine. Every pair card shows its trade plan: the daily close that flips it and where the breaker sits. The rules and the evidence behind each are in [`docs/TRADE_PLAN.md`](docs/TRADE_PLAN.md). It is not a money machine: the sleeve earns when crypto trends up and holds cash otherwise.
+Every pair runs the 1h rails engine: regime switching, hold-through, the daily trend overlay, and the friction hurdle. The overlay filters that engine. It blocks an entry, flattens an open book, and scales size. It does not replace the 1h signal. The rules and the evidence behind them are in [`docs/TRADE_PLAN.md`](docs/TRADE_PLAN.md).
 
 ### Config
 
@@ -106,9 +90,8 @@ Restart the agent to apply; `HYDRA_TREND_SLEEVE=1` / `0` overrides the evidence.
 ## Architecture
 
 ```
-Candle/Ticker WS → per pair, one of:
-   trend sleeve (gate PASS): completed daily closes → ensemble → long/flat → vol-target size
-   1h rails engine:          indicators → regime → strategy signal
+Candle/Ticker WS → per pair, one HydraEngine:
+   indicators → regime → strategy signal
         → hold-through + daily trend overlay (default on)
         → friction (entries) → drawdown limit, only if Settings set one
         → (optional) AI brain + R1–R11 / QFE
@@ -146,7 +129,7 @@ One map: [`docs/INDEX.md`](docs/INDEX.md). Agent rules are [`CLAUDE.md`](CLAUDE.
 
 | Issue | Fix |
 |-------|-----|
-| A pair never trades | It is on the 1h rails engine; the `[STRATEGY]` boot line and the pair card say why. Run `run_strategy_gate.bat` |
+| A pair never trades | Hold-through blocks non-TREND_UP BUYs; min confidence is 0.65; the daily overlay can block an entry or flatten; friction may skip a thin entry |
 | No trades on the rails engine | Hold-through blocks non-TREND_UP BUYs; min confidence is 0.65; friction may skip thin entries. `HYDRA_HOLD_THROUGH=0` gives the raw engine |
 | `kraken: command not found` | Windows: install kraken-cli in WSL and `source ~/.cargo/env`. Linux and macOS: install it on PATH. Or use `--demo` |
 | Wrong WSL distro | `wsl -l -v`, then set `HYDRA_WSL_DISTRO` |
