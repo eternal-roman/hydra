@@ -281,3 +281,14 @@ def test_companion_shows_a_connect_hint_not_a_raw_exception():
     assert "XAI_API_KEY" in msg and ".env" in msg
     other = provider_error_message("anthropic", "APIConnectionError: timeout")
     assert "APIConnectionError" not in other and "Anthropic" in other
+
+
+def test_books_total_is_rounded_once():
+    """L3: $100 split three ways is $100.00, not 3 x $33.33."""
+    from hydra_agent import _round_or_none
+
+    assert _round_or_none(100 / 3 * 3, 2) == 100.0
+    assert _round_or_none(None, 2) is None
+    assert _round_or_none(float("nan"), 2) is None
+    assert _round_or_none(float("inf"), 2) is None
+    assert _round_or_none("12.346", 2) == 12.35

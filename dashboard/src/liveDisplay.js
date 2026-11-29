@@ -139,3 +139,38 @@ export function aiChipLabel(state) {
   if (providers.length) return "AI: companions";
   return "AI: off";
 }
+
+// ─── Signals on a flat spot book (L5, v2.38 track) ────────────────────
+
+/**
+ * What a pair's signal should read. A SELL with nothing held cannot sell on
+ * a spot book, so it reads "NO POSITION" (muted) instead of a red SELL every
+ * tick. Everything else passes through.
+ */
+export function displaySignal(action, positionSize) {
+  const a = action || "HOLD";
+  const held = Number(positionSize) > 0;
+  if (a === "SELL" && !held) return { label: "NO POSITION", flat: true, action: a };
+  return { label: a, flat: false, action: a };
+}
+
+// ─── Number formats (L4, v2.38 track) ─────────────────────────────────
+
+/** Prices: thousands separators from 1 up, more decimals below 1. */
+export function fmtPrice(p, prefix = "$") {
+  const n = Number(p);
+  if (!Number.isFinite(n) || n === 0) return `${prefix}0`;
+  const a = Math.abs(n);
+  if (a < 0.001) return `${prefix}${n.toFixed(8)}`;
+  if (a < 0.01) return `${prefix}${n.toFixed(6)}`;
+  if (a < 1) return `${prefix}${n.toFixed(4)}`;
+  return `${prefix}${n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+}
+
+/** Indicator values: 2 decimals from 1 up, 4 below; never six. */
+export function fmtInd(v) {
+  if (v === undefined || v === null || !Number.isFinite(Number(v))) return "—";
+  const n = Number(v);
+  if (Math.abs(n) >= 1) return n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  return n.toFixed(4);
+}

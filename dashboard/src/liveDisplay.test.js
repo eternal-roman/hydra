@@ -2,6 +2,9 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   aiChipLabel,
+  displaySignal,
+  fmtInd,
+  fmtPrice,
   AGENT_SWITCH_MAX_FAILURES,
   DEFAULT_LAB_PAIRS,
   engineBelongsToOther,
@@ -134,4 +137,23 @@ test("the AI chip says what is connected", () => {
   assert.equal(aiChipLabel({ ai_brain: null, ai_providers: ["xai"] }), "AI: companions");
   assert.equal(aiChipLabel({ ai_providers: [] }), "AI: off");
   assert.equal(aiChipLabel(null), "AI: off");
+});
+
+test("a SELL on a flat spot book reads NO POSITION", () => {
+  assert.deepEqual(displaySignal("SELL", 0), { label: "NO POSITION", flat: true, action: "SELL" });
+  assert.equal(displaySignal("SELL", 0.01).label, "SELL");
+  assert.equal(displaySignal("BUY", 0).label, "BUY");
+  assert.equal(displaySignal(undefined, 0).label, "HOLD");
+});
+
+test("prices and indicators use one format", () => {
+  assert.equal(fmtPrice(1890), "$1,890.00");
+  assert.equal(fmtPrice(75858.344), "$75,858.34");
+  assert.equal(fmtPrice(0.5), "$0.5000");
+  assert.equal(fmtPrice(0.00148, ""), "0.001480");
+  assert.equal(fmtPrice(0), "$0");
+  assert.equal(fmtInd(63.890719), "63.89");
+  assert.equal(fmtInd(0.0123456), "0.0123");
+  assert.equal(fmtInd(1234.5), "1,234.50");
+  assert.equal(fmtInd(null), "—");
 });

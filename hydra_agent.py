@@ -195,6 +195,15 @@ def _ws_candle_to_engine(ws_candle: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
+def _round_or_none(value: Any, digits: int) -> Optional[float]:
+    """round(value) for a finite number, else None (display helper)."""
+    try:
+        f = float(value)
+    except (TypeError, ValueError):
+        return None
+    return round(f, digits) if f == f and f not in (float("inf"), float("-inf")) else None
+
+
 def _iso_age_seconds(iso: Any) -> Optional[float]:
     """Seconds since an ISO-8601 UTC timestamp, or None if unparseable."""
     if not isinstance(iso, str) or not iso:
@@ -6644,6 +6653,9 @@ class HydraAgent:
             "paper": bool(getattr(self, "paper", False)),
             "demo": bool(getattr(self, "demo", False)),
             "platform": hydra_platform.platform_fact(),
+            # L3 (v2.38 track): the books total rounded once. Summing each
+            # pair's display-rounded equity showed $99.99 for a $100 start.
+            "books_equity_usd": _round_or_none(self._books_equity_usd(), 2),
             # Which AI providers this process holds a key for (presence only;
             # never the key). Drives the header AI chip.
             "ai_providers": [
