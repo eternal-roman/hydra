@@ -14,6 +14,8 @@ import time
 from dataclasses import dataclass, field
 from typing import Optional
 
+from hydra_companions.companion import NUDGE_ROLE
+
 DEFAULT_MIN_INTERVAL_S = 600.0
 USER_ACTIVITY_SUPPRESSION_S = 90.0
 POLL_INTERVAL_S = 5.0
@@ -98,7 +100,8 @@ class NudgeScheduler:
         prompt = self._nudge_prompt(trigger, context, comp.soul.display_name)
         # Run the turn via the companion so the voice stays in soul.
         try:
-            result = comp.respond(prompt)
+            # Hidden from the chat transcript (M4, v2.36.0).
+            result = comp.respond(prompt, prompt_role=NUDGE_ROLE)
         except Exception:
             return
         if result.error:

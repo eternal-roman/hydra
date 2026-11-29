@@ -65,8 +65,9 @@ class StubCompanion:
         self.soul = S()
         self.respond_calls = 0
 
-    def respond(self, text):
+    def respond(self, text, prompt_role="user"):
         self.respond_calls += 1
+        self.last_prompt_role = prompt_role
         return StubResult()
 
 

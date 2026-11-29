@@ -130,11 +130,11 @@ jobs:
       - name: Run experiment store tests
         run: python -m pytest tests/test_experiments.py -q --tb=line
       - name: Run agent, config, registry, and auth tests
-        run: python -m pytest tests/test_agent_balance_history.py tests/test_agent_journal_persistence.py tests/test_agent_rm_features_wiring.py tests/test_agent_snapshot_migration_integration.py tests/test_auth.py tests/test_config.py tests/test_rm_features.py tests/test_state_migrator.py tests/test_ws_token_files.py tests/test_journal_migrator_errors.py tests/test_platform_paths.py tests/test_paper_state_isolation.py tests/test_secret_file_gate.py tests/test_watermark_gate.py tests/test_ci_layers.py -q --tb=line
+        run: python -m pytest tests/test_agent_balance_history.py tests/test_agent_journal_persistence.py tests/test_agent_rm_features_wiring.py tests/test_agent_snapshot_migration_integration.py tests/test_auth.py tests/test_account_hardening.py tests/test_first_run.py tests/test_profiles.py tests/test_config.py tests/test_rm_features.py tests/test_state_migrator.py tests/test_ws_token_files.py tests/test_journal_migrator_errors.py tests/test_platform_paths.py tests/test_paper_state_isolation.py tests/test_secret_file_gate.py tests/test_watermark_gate.py tests/test_ci_layers.py -q --tb=line
       - name: Run brain prompt, tax, model, and heartbeat advisory tests
         run: python -m pytest tests/test_brain_rm_features_prompt.py tests/test_brain_tax_friction.py tests/test_brain_tool_use.py tests/test_brain_model_effort.py tests/test_brain_heartbeat_advisory.py -q --tb=line
       - name: Run research-surface tests (S3 and heartbeat, no order path)
-        run: python -m pytest tests/test_s3_shadow.py tests/test_s3_signal.py tests/test_heartbeat_surface.py -q --tb=line
+        run: python -m pytest tests/test_s3_shadow.py tests/test_s3_signal.py tests/test_heartbeat_surface.py tests/test_mcp.py -q --tb=line
       - name: Verify runtime modules import cleanly
         run: |
           python -c "import hydra_engine"
@@ -154,6 +154,17 @@ jobs:
 
       - name: Run engine synthetic demo
         run: python hydra_engine.py
+      # Last in this job: installing heartbeat adds packages, and no earlier
+      # step should run with them.
+      # The heartbeat and s3bounce sub-packages carry their own suites, which
+      # CI never ran (audit L17). Heartbeat needs its own deps (requests,
+      # pyarrow), so it is installed here rather than added to requirements.txt.
+      - name: Install heartbeat package
+        run: pip install -e heartbeat
+      - name: Run heartbeat package tests
+        run: python -m pytest heartbeat/tests -q --tb=line
+      - name: Run s3bounce package tests
+        run: python -m pytest s3bounce/tests -q --tb=line
 
   logic-tests:
     name: Logic Tests (Python)
@@ -298,6 +309,14 @@ jobs:
       - name: Install dependencies
         working-directory: dashboard
         run: npm ci
+
+      - name: Lint dashboard (includes the theme.js-only colour rule)
+        working-directory: dashboard
+        run: npm run lint
+
+      - name: Run dashboard unit tests
+        working-directory: dashboard
+        run: node --test src/liveDisplay.test.js
 
       - name: Build dashboard
         working-directory: dashboard

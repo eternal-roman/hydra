@@ -86,7 +86,7 @@ except ImportError:
     HAS_BRAIN = False
 
 from hydra_config import TradingTriangle, add_config_args
-from hydra_kraken_cli import KrakenCLI, describe_error
+from hydra_kraken_cli import KRAKEN_CLI_PINNED, KrakenCLI, describe_error
 from hydra_pair_registry import STABLE_QUOTES
 from hydra_streams import (
     BalanceStream,
@@ -195,6 +195,15 @@ def _ws_candle_to_engine(ws_candle: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
+def _round_or_none(value: Any, digits: int) -> Optional[float]:
+    """round(value) for a finite number, else None (display helper)."""
+    try:
+        f = float(value)
+    except (TypeError, ValueError):
+        return None
+    return round(f, digits) if f == f and f not in (float("inf"), float("-inf")) else None
+
+
 def _iso_age_seconds(iso: Any) -> Optional[float]:
     """Seconds since an ISO-8601 UTC timestamp, or None if unparseable."""
     if not isinstance(iso, str) or not iso:
@@ -220,6 +229,23 @@ def state_dir_for_mode(paper: bool) -> str:
     been). Paper and demo use PAPER_STATE_DIR beneath it, so a paper session
     cannot overwrite the live snapshot that `--resume` restores.
     """
+    # A profile (`hydra run --profile acct/mode`) moves this mode's state to
+    # HYDRA_STATE_DIR. It applies only when HYDRA_STATE_MODE names this mode
+    # (demo shares the paper slot), so an inherited environment in another
+    # mode keeps the legacy layout.
+    override = (
+        hydra_platform.state_dir_override("paper") or hydra_platform.state_dir_override("demo")
+        if paper
+        else hydra_platform.state_dir_override("live")
+    )
+    if override is not None:
+        os.makedirs(override, exist_ok=True)
+        return str(override)
+    # `hydra migrate` left a marker where this mode's state used to be: follow
+    # it, so the repo-layout launchers never start flat after a migration.
+    moved = hydra_platform.moved_state_target("paper" if paper else "live")
+    if moved is not None:
+        return str(moved)
     root = os.path.dirname(os.path.abspath(__file__))
     if not paper:
         return root
@@ -595,7 +621,14 @@ class HydraAgent:
 
         # Dashboard broadcaster. main() may already be listening so a
         # Kraken failure during pair discovery cannot take sign-in down.
-        self.broadcaster = broadcaster or DashboardBroadcaster(port=ws_port)
+        host_mode = "demo" if self.demo else ("paper" if self.paper else "live")
+        self.broadcaster = broadcaster or DashboardBroadcaster(port=ws_port, host_mode=host_mode)
+        if getattr(self.broadcaster, "host_mode", None) is None:
+            # Settings refuses a second agent on this agent's state directory.
+            try:
+                self.broadcaster.host_mode = host_mode
+            except AttributeError:
+                pass  # a broadcaster double without the attribute
 
         # ─── Backtest subsystem (v2.10.0, Phase 6) ─────────────────────
         # Strictly additive. Kill-switchable via HYDRA_BACKTEST_DISABLED=1
@@ -831,9 +864,13 @@ class HydraAgent:
         if not self.demo:
             self._reseed_userref_from_history()
 
-        # Graceful shutdown
+        # Graceful shutdown. SIGBREAK is Windows CTRL_BREAK_EVENT, which the
+        # dashboard sends to an agent it started (TerminateProcess would skip
+        # cancelling resting orders and flushing the snapshot).
         sig.signal(sig.SIGINT, self._handle_shutdown)
         sig.signal(sig.SIGTERM, self._handle_shutdown)
+        if hasattr(sig, "SIGBREAK"):
+            sig.signal(sig.SIGBREAK, self._handle_shutdown)
 
     def _handle_shutdown(self, signum, frame):
         print("\n\n  [HYDRA] Shutdown signal received. Cancelling orders, flushing snapshot...\n")
@@ -6616,6 +6653,22 @@ class HydraAgent:
             "paper": bool(getattr(self, "paper", False)),
             "demo": bool(getattr(self, "demo", False)),
             "platform": hydra_platform.platform_fact(),
+            # L3 (v2.36.0): the books total rounded once. Summing each
+            # pair's display-rounded equity showed $99.99 for a $100 start.
+            "books_equity_usd": _round_or_none(self._books_equity_usd(), 2),
+            # Which AI providers this process holds a key for (presence only;
+            # never the key). Drives the header AI chip.
+            "ai_providers": [
+                name
+                for name, env in (("anthropic", "ANTHROPIC_API_KEY"), ("xai", "XAI_API_KEY"))
+                if os.environ.get(env)
+            ],
+            # L1 (v2.36.0): the dashboard footer shows what is installed, not a
+            # hardcoded pin. None in demo or before a preflight ran.
+            "kraken_cli": {
+                "version": None if getattr(self, "demo", False) else KrakenCLI.detected_version,
+                "pinned": KRAKEN_CLI_PINNED,
+            },
             "ai_brain": self.brain.get_stats() if self.brain else None,
         }
 
@@ -6693,7 +6746,7 @@ class HydraAgent:
         if is_demo:
             print(f"  Trading: {trade_mode} | Sizing: {sizing_mode} | No Kraken / no API keys")
         else:
-            cli_version = KrakenCLI.version()
+            cli_version = KrakenCLI.detected_version or KrakenCLI.version()
             via = "WSL" if hydra_platform.uses_wsl() else "PATH"
             print(
                 f"  Trading: {trade_mode} | Sizing: {sizing_mode} | Kraken CLI v{cli_version} ({via})"
@@ -6766,14 +6819,20 @@ class HydraAgent:
             print("\n  (offline --demo: session files not written to disk)")
         else:
             ts = int(time.time())
-            base_dir = os.path.dirname(os.path.abspath(__file__))
-            log_file = os.path.join(base_dir, f"hydra_orders_{ts}.json")
-            try:
-                with open(log_file, "w") as f:
-                    json.dump(self.order_journal, f, indent=2)
-                print(f"\n  Order journal exported to: {log_file}")
-            except Exception as e:
-                print(f"\n  [WARN] Could not export order journal: {e}")
+            # L13 (v2.36.0): exports go to this mode's own state directory
+            # (live: the agent directory, as before; paper: .hydra-paper/),
+            # and a session with no orders writes no order dump.
+            base_dir = getattr(self, "_snapshot_dir", None) or os.path.dirname(
+                os.path.abspath(__file__)
+            )
+            if self.order_journal:
+                log_file = os.path.join(base_dir, f"hydra_orders_{ts}.json")
+                try:
+                    with open(log_file, "w") as f:
+                        json.dump(self.order_journal, f, indent=2)
+                    print(f"\n  Order journal exported to: {log_file}")
+                except Exception as e:
+                    print(f"\n  [WARN] Could not export order journal: {e}")
             self._export_competition_results(base_dir, ts)
 
         print("\n  Past performance does not guarantee future results. Not financial advice.")
@@ -6935,7 +6994,7 @@ class HydraAgent:
 
         results = {
             "agent": "HYDRA",
-            "version": "2.35.0",
+            "version": "2.36.0",
             "mode": self.mode,
             "paper": self.paper,
             "timestamp_start": datetime.fromtimestamp(self.start_time, tz=timezone.utc).isoformat()
@@ -7117,6 +7176,33 @@ def discover_portfolio_pairs(default_quote: str = "USD") -> List[str]:
 # ═══════════════════════════════════════════════════════════════
 
 
+def _hold_agent_lock(run_mode: str, ws_port: int, user: Optional[str]) -> None:
+    """Record this agent in its state directory's advisory lock.
+
+    The dashboard's Settings launcher reads it to refuse a second agent on
+    the same snapshot and journal (H1, v2.36.0). Boot never refuses on it:
+    a stale or misread lock must not keep the production watchdog down, so
+    a held lock only prints a warning here. Demo persists nothing and
+    takes no lock.
+    """
+    if run_mode not in ("live", "paper"):
+        return
+    try:
+        holder = hydra_platform.agent_lock_holder(run_mode)
+        if holder:
+            print(
+                f"  [LOCK] WARNING: another {run_mode} agent (PID {holder.get('pid')}) "
+                f"holds {hydra_platform.agent_lock_path(run_mode)}. Two agents on one "
+                "state directory overwrite each other's snapshot and journal."
+            )
+        if hydra_platform.write_agent_lock(run_mode, {"ws_port": ws_port, "user": user or ""}):
+            import atexit
+
+            atexit.register(hydra_platform.release_agent_lock, run_mode)
+    except Exception as e:
+        print(f"  [LOCK] advisory lock unavailable ({type(e).__name__}); continuing")
+
+
 def main():
     parser = argparse.ArgumentParser(
         description="HYDRA — Live Regime-Adaptive Trading Agent for Kraken CLI",
@@ -7192,14 +7278,33 @@ def main():
     add_config_args(parser)
 
     args = parser.parse_args()
+    run_mode = "demo" if args.demo else ("paper" if args.paper else "live")
+    if run_mode != "demo":
+        # M7 (v2.36.0): paper and live need kraken-cli for every price and
+        # order. Without it the agent used to grind through failing calls,
+        # then idle. Exit with the fix instead; the watchdog retries.
+        cli = KrakenCLI.preflight()
+        if not cli["ok"]:
+            print(f"\n  [KRAKEN] {cli['message']}\n")
+            sys.exit(2)
+        if not cli["matches_pin"]:
+            print(f"  [KRAKEN] WARNING: {cli['message']}")
     # Login, account create, and Settings live on this socket. Bind it
     # before any Kraken call so a bad API key cannot take the UI down.
-    login_ws = DashboardBroadcaster(port=args.ws_port)
+    login_ws = DashboardBroadcaster(port=args.ws_port, host_mode=run_mode, owner=args.user)
     login_ws.start()
     print(f"  [WS] Login server starting on ws://{login_ws.host}:{login_ws.port}")
-    if not args.demo:
-        import hydra_auth
+    import hydra_auth
 
+    # Security review (v2.36.0): an engine run for a non-admin account
+    # (`--user`, e.g. one started from Settings) must not run on the
+    # operator's exchange or AI keys. It drops every inherited credential and
+    # loads only that account's own saved keys. The operator's engine (no
+    # --user, or an admin) loads the saved admin profile as before.
+    operator = hydra_auth.runs_for_operator(args.user)
+    if not operator:
+        hydra_auth.prepare_account_environ(args.user)
+    elif not args.demo:
         # Saved keys stay encrypted on disk. This process reads them
         # into its own environment and does not write them out.
         hydra_auth.apply_saved_profile_to_environ()
@@ -7244,16 +7349,26 @@ def main():
     if not args.paper and not args.demo:
         print("  Dead man's switch will be active.")
     if args.user and not args.demo:
+        if operator:
+            # The account's own AI keys (Settings), unless the environment has them.
+            hydra_auth.apply_ai_keys_for_username(args.user)
         keys = hydra_auth.get_api_keys_by_username(args.user, "kraken")
         if keys:
             os.environ["KRAKEN_API_KEY"] = keys["api_key"]
             os.environ["KRAKEN_API_SECRET"] = keys["api_secret"]
             print(f"  [AUTH] Injected Kraken API keys for user '{args.user}'")
-        else:
+        elif operator:
             print(
                 f"  [AUTH] WARNING: No API keys found for user '{args.user}'. Falling back to default env."
             )
+        else:
+            # Fail closed: never the operator's key for another account.
+            print(
+                f"  [AUTH] No Kraken key saved for '{args.user}'. This engine runs "
+                "without exchange credentials."
+            )
     print()
+    _hold_agent_lock(run_mode, args.ws_port, args.user)
 
     agent = HydraAgent(
         pairs=pairs,

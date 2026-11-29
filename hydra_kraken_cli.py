@@ -3,6 +3,7 @@
 import json
 import math
 import os
+import re
 import shlex
 import subprocess
 import threading
@@ -20,6 +21,11 @@ WSL_DISTRO = os.environ.get("HYDRA_WSL_DISTRO", "Ubuntu")
 # rate-limited requests" — the server enforces limits and the CLI surfaces the
 # rejection immediately. Hydra is the only throttle in the chain.
 KRAKEN_REST_FLOOR_S = 2.0
+
+# The kraken-cli release Hydra is tested against (schema notes in the
+# KrakenCLI docstring). `preflight` warns, never refuses, on another version:
+# refusing would stop exits on a host that upgraded the CLI.
+KRAKEN_CLI_PINNED = "0.4.1"
 
 # ── kraken-cli error envelope (upstream AGENTS.md) ──────────────────────────
 # Every failure returns {"error": "<category>", "message": "<human text>"}
@@ -235,9 +241,12 @@ class KrakenCLI:
         """
         return _registry_normalize_asset(asset)
 
+    # Set by `preflight`; the boot banner and the dashboard state read it.
+    detected_version: Optional[str] = None
+
     @staticmethod
-    def version() -> str:
-        """Return the installed kraken-cli version, or 'unknown' on failure."""
+    def _version_output(timeout: float = 5):
+        """(exited 0, stdout) for `kraken --version`. Never raises."""
         try:
             if hydra_platform.uses_wsl():
                 cmd = [
@@ -255,14 +264,72 @@ class KrakenCLI:
                 cmd,
                 capture_output=True,
                 text=True,
-                timeout=5,
+                timeout=timeout,
             )
-            parts = result.stdout.strip().split()
-            if len(parts) >= 2:
-                return parts[1]
+            # Exit status alone says "installed": a build that prints its
+            # version to stderr (discarded under WSL) still counts.
+            return result.returncode == 0, (result.stdout or "").strip()
         except Exception:
-            pass
+            return False, ""
+
+    @staticmethod
+    def version(timeout: float = 5) -> str:
+        """Return the installed kraken-cli version, or 'unknown' on failure."""
+        _ran, out = KrakenCLI._version_output(timeout=timeout)
+        parts = out.split()
+        if len(parts) >= 2:
+            return parts[1]
         return "unknown"
+
+    @classmethod
+    def preflight(cls, attempts: int = 2, timeout: float = 10.0) -> dict:
+        """Is kraken-cli reachable? No network, no credentials (M7, v2.36.0).
+
+        Paper and live used to boot without the CLI and grind through about
+        50 s of failing calls before an empty loop. The agent calls this
+        before binding anything and exits with `message` when `ok` is False.
+        Retried once so a cold WSL start does not read as missing.
+        Returns ok, version, pinned, matches_pin, message.
+        """
+        ran, out = False, ""
+        for i in range(max(1, int(attempts))):
+            ran, out = cls._version_output(timeout=timeout)
+            if ran:
+                break
+            if i + 1 < attempts:
+                time.sleep(2)
+        # Refuse only when the binary is missing or fails. A CLI that runs
+        # but prints a format this parser does not know must not keep the
+        # production watchdog restarting with no trading and no exits.
+        ok = ran
+        m = re.search(r"\d+\.\d+\.\d+", out)
+        clean = m.group(0) if m else ("unparsed" if ok else "")
+        cls.detected_version = clean if ok else None
+        if ok:
+            message = f"kraken-cli v{clean}"
+            if clean != KRAKEN_CLI_PINNED:
+                message += (
+                    f" is installed; Hydra is tested against v{KRAKEN_CLI_PINNED}. "
+                    "Check `--validate` schema errors against the KrakenCLI docstring first."
+                )
+        elif hydra_platform.uses_wsl():
+            message = (
+                f"kraken-cli was not found in WSL distro '{WSL_DISTRO}'. Install "
+                f"kraken-cli v{KRAKEN_CLI_PINNED} there (or set HYDRA_WSL_DISTRO to the "
+                "distro that has it), or run with --demo: no exchange, no keys, no WSL."
+            )
+        else:
+            message = (
+                f"kraken-cli was not found on PATH. Install kraken-cli v{KRAKEN_CLI_PINNED}, "
+                "or run with --demo: no exchange, no keys."
+            )
+        return {
+            "ok": ok,
+            "version": clean if ok else None,
+            "pinned": KRAKEN_CLI_PINNED,
+            "matches_pin": ok and clean == KRAKEN_CLI_PINNED,
+            "message": message,
+        }
 
     @classmethod
     def _throttle_rest(cls) -> None:

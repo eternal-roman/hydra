@@ -13,6 +13,12 @@ echo " Agent path = capital-preservation rails (not growth-alpha claim)."
 echo " Heartbeat P(up) research: set HYDRA_START_HEARTBEAT=1 to start it."
 echo " S3 shadow: set HYDRA_S3_STRATEGY=1 (still no orders)."
 echo
+# M10 (v2.36.0): this is the production watchdog, not a demo.
+echo " LIVE: this starts the production agent, which places REAL limit orders"
+echo " on Kraken with the saved key. For a no-risk run use start_demo.sh."
+echo " Starting in 10 seconds. Ctrl+C cancels; any key starts now."
+read -r -t 10 -n 1 _ 2>/dev/null || true
+echo
 
 bash "$ROOT/start_dashboard.sh" &
 dash_pid=$!

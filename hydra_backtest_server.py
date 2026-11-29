@@ -928,10 +928,7 @@ def mount_backtest_routes(
                     "max": hi,
                     "default": DEFAULT_PARAMS.get(name),
                     "current": current.get(name, DEFAULT_PARAMS.get(name)),
-                    # Step size: 0.001 for fine ratios, 0.01 for confidences,
-                    # 1.0 for RSI thresholds. Heuristic from the magnitude
-                    # of (hi - lo).
-                    "step": 0.001 if (hi - lo) < 0.05 else (0.01 if (hi - lo) < 0.5 else 1.0),
+                    "step": lab_slider_step(lo, hi),
                 }
             return {"success": True, "pair": pair, "data": schema}
         except Exception as e:
@@ -940,6 +937,22 @@ def mount_backtest_routes(
     broadcaster.register_handler("research_dataset_coverage", _research_dataset_coverage)
     broadcaster.register_handler("research_lab_run", _research_lab_run)
     broadcaster.register_handler("research_params_current", _research_params_current)
+
+
+def lab_slider_step(lo: float, hi: float) -> float:
+    """A power of ten near 1/100 of the range (M8, v2.36.0).
+
+    The old magnitude buckets gave any range of 0.5 or more a step of 1.0,
+    so the ATR and Bollinger multipliers (1.2 to 3.0) could only be 1.2 or
+    2.2 and the live 1.8 was unreachable. (1.2, 3.0) now steps 0.01, the
+    RSI bands 0.1, the confidence floor 0.001, the EMA ratio 0.0001.
+    """
+    import math
+
+    span = float(hi) - float(lo)
+    if not math.isfinite(span) or span <= 0:
+        return 0.01
+    return float(f"{10 ** math.floor(math.log10(span / 100.0)):.10g}")
 
 
 def _compact(exp: Experiment) -> Dict[str, Any]:

@@ -150,6 +150,11 @@ class Harness:
         # production trades into a test agent. Rename -> restore is atomic
         # and leaves no window where the file is partially valid.
         base_dir = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        # Never follow a `hydra migrate` marker into the operator's live
+        # profile, and never let a profile override redirect harness agents.
+        os.environ["HYDRA_IGNORE_STATE_MARKER"] = "1"
+        os.environ.pop("HYDRA_STATE_DIR", None)
+        os.environ.pop("HYDRA_STATE_MODE", None)
         self._stashed_state_files: list[tuple[str, str]] = []
         stash_names = (
             "hydra_session_snapshot.json",

@@ -29,6 +29,22 @@ export default defineConfig([
       // Track for React 19-style derived state; do not block dep upgrade.
       'react-hooks/set-state-in-effect': 'off',
       'react-hooks/purity': 'off',
+      // M14 (v2.36.0): colours live in src/theme.js only.
+      'no-restricted-syntax': [
+        'error',
+        {
+          selector: "Literal[value=/^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/]",
+          message: 'Use a COLORS token from src/theme.js instead of a hex colour.',
+        },
+        {
+          selector: "TemplateElement[value.raw=/#[0-9a-fA-F]{6}\\b/]",
+          message: 'Use a COLORS token from src/theme.js instead of a hex colour.',
+        },
+      ],
     },
+  },
+  {
+    files: ['src/theme.js'],
+    rules: { 'no-restricted-syntax': 'off' },
   },
 ])

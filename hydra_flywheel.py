@@ -577,6 +577,10 @@ class FlywheelEngine:
         led = self.ledger
         lines = [
             "HYDRA Flywheel - paper ledger",
+            # L10 (v2.36.0): this research universe (trend on ASSETS, SOL
+            # staking carry) is fixed by the saved ledger and evidence; it is
+            # not the agent's pair list and does not trade.
+            f"  universe          {', '.join(ASSETS)} (research only; not the agent's pairs)",
             f"  equity            ${led.equity:,.2f}",
             f"  max drawdown      {led.max_drawdown_pct:.2f}%",
             f"  fees paid         ${led.fees_paid:,.2f}",
@@ -632,7 +636,13 @@ def _replay(engine: FlywheelEngine, start_ts: Optional[int]) -> None:
 
 
 def main() -> None:
-    ap = argparse.ArgumentParser(description="HYDRA Flywheel (paper-first)")
+    ap = argparse.ArgumentParser(
+        description=(
+            "HYDRA Flywheel (paper-first). A research allocator over its own "
+            f"universe ({', '.join(ASSETS)}; SOL staking carry), independent of "
+            "the agent's --pairs. It places no orders."
+        )
+    )
     ap.add_argument("--tick", action="store_true", help="run one daily paper tick")
     ap.add_argument("--report", action="store_true", help="print targets + ledger")
     ap.add_argument(

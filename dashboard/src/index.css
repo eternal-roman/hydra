@@ -2,18 +2,19 @@
 
 * { margin: 0; padding: 0; box-sizing: border-box; }
 
+/* Colours come from theme.js (applyCssVariables). The fallbacks match it. */
 body {
   font-family: 'Inter', -apple-system, sans-serif;
-  background: #0a0a0f;
-  color: #e8e8f0;
+  background: var(--hydra-bg, #030304);
+  color: var(--hydra-text, #f7f7f8);
   -webkit-font-smoothing: antialiased;
 }
 
 #root { min-height: 100vh; }
 
 ::-webkit-scrollbar { width: 6px; }
-::-webkit-scrollbar-track { background: #111118; }
-::-webkit-scrollbar-thumb { background: #333; border-radius: 3px; }
+::-webkit-scrollbar-track { background: var(--hydra-panel, #0b0b0e); }
+::-webkit-scrollbar-thumb { background: var(--hydra-border, #23232b); border-radius: 3px; }
 
 @keyframes pulse {
   0%, 100% { opacity: 1; }
@@ -26,4 +27,46 @@ body {
 @keyframes q-nucleus {
   0%, 100% { opacity: 1;    transform: scale(1);   }
   50%      { opacity: 0.55; transform: scale(0.75); }
+}
+
+/* ─── Responsive layout (M11, v2.36.0) ─────────────────────────────
+   Breakpoints: under 600 px (phone), 600-1023 (tablet), 1024+ (desktop).
+   Inline styles cannot hold media queries, so the layout containers carry
+   these classes and their breakpoint-dependent properties live here. */
+.hydra-header { padding: 16px 24px; flex-wrap: wrap; gap: 12px; }
+.hydra-logo { width: 62px; height: 62px; }
+.hydra-header-controls, .hydra-tabs { flex-wrap: wrap; }
+.hydra-live-grid { grid-template-columns: minmax(0, 1fr) 320px; }
+.hydra-live-grid > * { min-width: 0; }
+.hydra-stat-row { flex-wrap: wrap; }
+.hydra-stat-row > * { flex: 1 1 150px; min-width: 0; }
+
+@media (max-width: 1023px) {
+  .hydra-live-grid { grid-template-columns: minmax(0, 1fr); }
+}
+
+@media (max-width: 599px) {
+  .hydra-header { padding: 12px; }
+  .hydra-logo { width: 40px; height: 40px; }
+  .hydra-tagline { display: none; }
+  .hydra-header-controls { width: 100%; }
+  .hydra-tabs { width: 100%; }
+  .hydra-tabs > button { flex: 1 1 0; min-height: 44px; }
+  .hydra-stat-row { display: grid !important; grid-template-columns: 1fr 1fr; }
+  .hydra-signal-row { flex-wrap: wrap; }
+  .hydra-signal-col { min-width: 0 !important; flex: 1 1 40%; }
+  input, select, textarea { font-size: 16px; }
+}
+
+/* M12: room below the last card so the fixed companion orb never sits on
+   content for good. */
+.hydra-page { padding-bottom: 96px; }
+
+/* M12: nothing animates for a viewer who asked for reduced motion. */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
 }

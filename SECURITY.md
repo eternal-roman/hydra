@@ -21,7 +21,9 @@ If you fork this repo:
 
 Runtime files that must stay local (already gitignored): `hydra_auth_state.json`, `hydra_ws_token.json`, `hydra_users.db`, order journals, session snapshots.
 
-`hydra_ws_token.json` is a live credential: it is the per-process token that unlocks the dashboard WebSocket in both directions. Treat leaking it as leaking read access to the whole account state.
+The repo-root `hydra_ws_token.json` / `hydra_ws_token_<port>.json` hold the **local** token (0600): holding it proves the owner's file access, and it unlocks the dashboard WebSocket in both directions with no account. Treat leaking it as leaking read access to the whole account state. The copies under `dashboard/public/` and `dashboard/dist/` hold a separate **browser** token, which the dashboard fetches over HTTP and anyone who can load the page can read; it opens a socket but shows engine state only to a signed-in account that may view that engine (admin or the engine's owner).
+
+An engine started from Settings for a non-admin account inherits no exchange or AI credential from the operator and does not read the operator's `.env`; it runs only on that account's own saved keys.
 
 ## Built-in boundaries
 

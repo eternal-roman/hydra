@@ -14,6 +14,14 @@ build/
 credentials.json
 hydra_ws_token.json
 dashboard/public/hydra_ws_token.json
+# v2.36.0: one token file per WS port, so a second agent cannot overwrite the first's.
+hydra_ws_token_*.json
+dashboard/public/hydra_ws_token_*.json
+# v2.36.0: advisory "an agent is using this state directory" marker.
+hydra_agent.lock
+hydra_agent.lock.tmp
+# `hydra migrate` redirect marker (points at the operator's profile).
+hydra_state_moved.json
 hydra_auth_state.json
 hydra_auth_state.json.tmp
 
@@ -122,3 +130,6 @@ tests/_demo_tmp/
 
 # heartbeat research subsystem: local tape/posterior store + generated reports
 heartbeat/data/
+
+# install.sh / install.ps1 virtualenv
+.venv/
