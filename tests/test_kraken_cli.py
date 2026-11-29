@@ -604,6 +604,106 @@ class TestFreeBalance:
         result, _ = _with_stub(data, KrakenCLI.free_balance)
         assert result == {"USD": 0.0}
 
+    def test_free_balance_reads_workspace_available(self):
+        data = {"balances": {"USD": {"total": "50", "reserved": "10", "available": "40"}}}
+        result, _ = _with_stub(data, KrakenCLI.free_balance)
+        assert result == {"USD": 40.0}
+
+
+class TestGrossBalance:
+    """kraken balance is the gross map. A workspace row uses total, not a
+    field named balance. An unreadable row must not look like an empty account."""
+
+    def test_workspace_total_is_gross_not_available(self):
+        data = {"balances": {"USD": {"total": "50", "reserved": "10", "available": "40"}}}
+        result, _ = _with_stub(data, KrakenCLI.balance)
+        assert result == {"USD": 50.0}
+
+    def test_extended_row_keeps_gross_when_funds_are_held(self):
+        data = {"USD": {"balance": "100.0", "hold_trade": "40.0"}}
+        result, _ = _with_stub(data, KrakenCLI.balance)
+        assert result == {"USD": 100.0}
+
+    def test_scalar_row_still_parses(self):
+        result, _ = _with_stub({"USD": "12.5"}, KrakenCLI.balance)
+        assert result == {"USD": 12.5}
+
+    def test_empty_account_stays_empty(self):
+        result, _ = _with_stub({}, KrakenCLI.balance)
+        assert result == {}
+
+    def test_unreadable_rows_are_an_error_not_an_empty_account(self):
+        result, _ = _with_stub({"USD": {"credit": "5"}}, KrakenCLI.balance)
+        assert result.get("error") == "parse"
+        assert "USD" not in result or not isinstance(result.get("USD"), float)
+
+    def test_bool_is_not_an_amount(self):
+        assert KrakenCLI._extract_gross(True) is None
+
+
+class TestTradeSyncArgv:
+    """Incremental trade sync uses the same kraken argv as the agent."""
+
+    def _page(self, uses_wsl):
+        import subprocess as _sp
+
+        import hydra_platform
+        from tools.sync_kraken_trades import _kraken_trades_history_page
+
+        captured = {}
+
+        def fake_check_output(cmd, **kw):
+            captured["cmd"] = list(cmd)
+            captured["env"] = kw.get("env")
+            return '{"count":0,"trades":{}}'
+
+        orig_wsl = hydra_platform.uses_wsl
+        orig_co = _sp.check_output
+        saved_secret = os.environ.get("KRAKEN_API_SECRET")
+        saved_key = os.environ.get("KRAKEN_API_KEY")
+        saved_legacy = os.environ.get("HYDRA_CLI_LEGACY_SECRET_EXPORT")
+        hydra_platform.uses_wsl = lambda host=None: uses_wsl
+        _sp.check_output = fake_check_output
+        os.environ["KRAKEN_API_KEY"] = "sentinel-key-value"
+        os.environ["KRAKEN_API_SECRET"] = "sentinel-secret-value"
+        os.environ["HYDRA_CLI_LEGACY_SECRET_EXPORT"] = "0"
+        try:
+            out = _kraken_trades_history_page(start_ts=1700000000.0, offset=50)
+        finally:
+            hydra_platform.uses_wsl = orig_wsl
+            _sp.check_output = orig_co
+            self._restore_env("KRAKEN_API_SECRET", saved_secret)
+            self._restore_env("KRAKEN_API_KEY", saved_key)
+            self._restore_env("HYDRA_CLI_LEGACY_SECRET_EXPORT", saved_legacy)
+        assert out == {"count": 0, "trades": {}}
+        return captured
+
+    @staticmethod
+    def _restore_env(name, previous):
+        if previous is None:
+            os.environ.pop(name, None)
+        else:
+            os.environ[name] = previous
+
+    def test_linux_page_is_not_wsl(self):
+        captured = self._page(False)
+        cmd = captured["cmd"]
+        joined = " ".join(cmd)
+        assert cmd and cmd[0] != "wsl" and "wsl" not in cmd
+        assert "kraken" in joined
+        assert "trades-history" in joined
+        assert captured["env"] is not None
+        assert not any("sentinel-secret-value" in part for part in cmd)
+        assert not any("sentinel-key-value" in part for part in cmd)
+
+    def test_windows_page_is_wsl(self):
+        captured = self._page(True)
+        cmd = captured["cmd"]
+        assert cmd[0] == "wsl"
+        assert "sentinel-secret-value" not in cmd[-1]
+        assert "sentinel-key-value" not in cmd[-1]
+        assert "trades-history" in cmd[-1]
+
 
 # ═══════════════════════════════════════════════════════════════
 # TEST: KrakenCLI.ohlc / ohlc_paged — CLI schema drift
