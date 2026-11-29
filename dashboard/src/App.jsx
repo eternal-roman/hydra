@@ -3840,8 +3840,8 @@ function modeAccent(mode) {
 function ModeToggle({ mode, role = "", disabled = false, onPick, choices }) {
   const items = choices && choices.length ? choices : modeToggleOrder(role, mode);
   return (
-    <div role="radiogroup" aria-label="Engine mode" className="hydra-mode-toggle" style={{ display: "inline-flex", flexWrap: "wrap", gap: 0 }}>
-      {items.map((item, index) => {
+    <div role="radiogroup" aria-label="Engine mode" className="hydra-mode-toggle">
+      {items.map((item) => {
         const selected = item === mode;
         const color = modeAccent(item);
         return (
@@ -3851,6 +3851,7 @@ function ModeToggle({ mode, role = "", disabled = false, onPick, choices }) {
             role="radio"
             aria-checked={selected}
             disabled={disabled}
+            className="hydra-mode-option"
             onClick={() => { if (!selected) onPick(item); }}
             title={item === "live"
               ? "Live engine. Real limit orders on Kraken."
@@ -3858,20 +3859,14 @@ function ModeToggle({ mode, role = "", disabled = false, onPick, choices }) {
                 ? "Paper engine. Kraken prices, simulated fills, no real orders."
                 : "Demo engine. Synthetic prices, nothing saved."}
             style={{
-              minHeight: 38,
-              padding: "0 12px",
+              "--mode-accent": color,
               fontFamily: mono,
-              fontSize: 12,
-              fontWeight: 700,
-              letterSpacing: "0.08em",
-              textTransform: "uppercase",
-              cursor: disabled ? "default" : "pointer",
-              color: selected ? color : COLORS.textDim,
-              background: selected ? `${color}18` : "transparent",
-              border: `1px solid ${selected ? color : COLORS.panelBorder}`,
-              borderRadius: index === 0 ? "4px 0 0 4px" : index === items.length - 1 ? "0 4px 4px 0" : 0,
-              marginLeft: index === 0 ? 0 : -1,
-              opacity: disabled ? 0.6 : 1,
+              ...(selected ? {
+                color,
+                background: `${color}20`,
+                borderColor: color,
+                boxShadow: `0 0 0 1px ${color}33, 0 0 12px ${color}2e, inset 0 1px 0 ${color}48, inset 0 -1px 0 rgba(0, 0, 0, 0.35)`,
+              } : {}),
             }}
           >
             {item.toUpperCase()}
