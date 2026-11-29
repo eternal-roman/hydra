@@ -561,3 +561,11 @@ class TestAiProviderKeys(unittest.TestCase):
                 "print('OK')\n",
             )
             self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+
+
+def test_cli_rule_text_matches_the_limits():
+    """CLI_LENGTH_RULE is a literal (CodeQL); it must state the real limits."""
+    import hydra_auth
+
+    assert f"at least {hydra_auth.MIN_PASSWORD_LEN} characters" in hydra_auth.CLI_LENGTH_RULE
+    assert f"at most {hydra_auth.MAX_PASSWORD_BYTES} bytes" in hydra_auth.CLI_LENGTH_RULE

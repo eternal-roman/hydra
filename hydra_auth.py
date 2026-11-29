@@ -223,6 +223,9 @@ def username_ok(name) -> bool:
 
 
 USERNAME_RULE = "Use a username of letters, numbers, and . _ -"
+# The CLI's rejection text, a literal on purpose (see _read_cli_password).
+# tests/test_account_hardening.py keeps it equal to the two limits above.
+CLI_LENGTH_RULE = "at least 8 characters and at most 72 bytes"
 
 
 def password_problem(password) -> Optional[str]:
@@ -784,9 +787,10 @@ def _read_cli_password(username: str) -> Optional[str]:
     password = os.environ.get("HYDRA_NEW_USER_PASSWORD") or getpass.getpass(
         f"Password for {username}: "
     )
-    problem = password_problem(password)
-    if problem:
-        print(f"[AUTH] {problem}. Password rejected.", file=sys.stderr)
+    # Print a fixed literal, never password_problem()'s return: CodeQL treats
+    # anything derived from the password as sensitive (py/clear-text-logging).
+    if password_problem(password):
+        print(f"[AUTH] Password rejected: use {CLI_LENGTH_RULE}.", file=sys.stderr)
         return None
     return password
 
