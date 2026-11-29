@@ -814,17 +814,23 @@ class KrakenCLI:
 
     @staticmethod
     def balance() -> dict:
-        """Get account balance. Returns {asset: amount} for non-zero balances.
+        """Get account balance. Returns {asset: gross amount} for non-zero balances.
 
-        Parses defensively: entries that are not scalar numbers are skipped
+        Gross includes funds locked in open orders. Spendable cash is
+        `free_balance()`. A scalar row is the amount. A dict row uses
+        `balance`, then `total` (kraken-cli workspace balances).
+        `available` is spendable, not gross.
+
+        Parses defensively: entries that are not amounts are skipped
         rather than raised on. The previous comprehension called `float(v)`
         unguarded, so a per-asset dict, an added metadata key, or a `result`
         envelope raised TypeError/ValueError straight out of the wrapper —
         and the three callers (`run`, `discover_portfolio_pairs`,
         `_print_final_report`) have no try/except, so a CLI shape change
         killed `main()` before the trading loop started and `start_hydra.bat`
-        restarted into the identical crash forever. Fails open like
-        `_extract_free`/`free_balance`.
+        restarted into the identical crash forever. When rows are present
+        and none is an amount, this returns an error envelope instead of
+        `{}` so boot does not seed an empty account.
         """
         data = KrakenCLI._run(["balance"])
         if not isinstance(data, dict) or "error" in data:
@@ -839,13 +845,18 @@ class KrakenCLI:
 
         out = {}
         skipped = []
+        parsed = False
         for k, v in data.items():
-            amount = KrakenCLI._extract_free(v) if isinstance(v, dict) else v
-            try:
-                amount = float(amount)
-            except (TypeError, ValueError):
+            if k in ("error", "result", "balances"):
+                continue
+            # Gross, not free. Holds stay in this map so equity and the
+            # drawdown breaker still count resting-order funds as ours.
+            # free_balance() is the spendable view.
+            amount = KrakenCLI._extract_gross(v)
+            if amount is None:
                 skipped.append(k)
                 continue
+            parsed = True
             if amount > 0:
                 out[k] = amount
         if skipped:
@@ -853,6 +864,13 @@ class KrakenCLI:
                 f"  [WARN] kraken balance: skipped {len(skipped)} unparseable "
                 f"entries ({', '.join(skipped[:5])}) — possible CLI schema drift."
             )
+        # Rows were present and none was an amount. {} would look like an
+        # empty account and seed the --balance placeholder.
+        if skipped and not parsed:
+            return {
+                "error": "parse",
+                "message": "kraken balance rows were not amounts",
+            }
         return out
 
     # Field spellings Kraken/kraken-cli have used for "amount locked in open
@@ -870,13 +888,42 @@ class KrakenCLI:
         """
         return KrakenCLI._run(["extended-balance"])
 
+    @staticmethod
+    def _extract_gross(info) -> Optional[float]:
+        """Gross holding. Does not subtract funds locked in open orders.
+
+        A scalar is the amount. A dict row uses `balance`, then `total`
+        (kraken-cli workspace balances). `available` is spendable, not gross.
+        """
+        if isinstance(info, bool):
+            return None
+        if isinstance(info, (int, float)):
+            return float(info)
+        if isinstance(info, str):
+            try:
+                return float(info)
+            except ValueError:
+                return None
+        if not isinstance(info, dict):
+            return None
+        for key in ("balance", "total"):
+            if key not in info:
+                continue
+            try:
+                return float(info[key])
+            except (TypeError, ValueError):
+                return None
+        return None
+
     @classmethod
     def _extract_free(cls, info) -> Optional[float]:
         """Return spendable balance from one extended-balance entry.
 
         `balance` is the GROSS holding and includes funds locked behind
-        resting orders; only `balance - held` is actually spendable. Returns
-        None when the entry shape is unrecognized so callers can fail open.
+        resting orders; only `balance - held` is actually spendable. A
+        workspace row names the spendable figure `available` and the gross
+        figure `total`. Returns None when the entry shape is unrecognized
+        so callers can fail open.
         """
         if isinstance(info, (int, float)):
             return float(info)
@@ -887,6 +934,26 @@ class KrakenCLI:
                 return None
         if not isinstance(info, dict):
             return None
+        # Workspace CLI rows. Prefer the named spendable figure over
+        # recomputing it. A row that still has `balance` keeps the
+        # hold-netted path below.
+        if "available" in info and "balance" not in info:
+            try:
+                return max(0.0, float(info["available"]))
+            except (TypeError, ValueError):
+                return None
+        if "balance" not in info and "total" in info:
+            try:
+                total = float(info["total"])
+            except (TypeError, ValueError):
+                return None
+            reserved = 0.0
+            if "reserved" in info:
+                try:
+                    reserved = float(info["reserved"])
+                except (TypeError, ValueError):
+                    reserved = 0.0
+            return max(0.0, total - max(0.0, reserved))
         try:
             total = float(info.get("balance"))
         except (TypeError, ValueError):
@@ -934,7 +1001,10 @@ class KrakenCLI:
             if isinstance(value, (int, float, str)):
                 return True
             return isinstance(value, dict) and (
-                "balance" in value or any(k in value for k in cls._HELD_KEYS)
+                "balance" in value
+                or "total" in value
+                or "available" in value
+                or any(k in value for k in cls._HELD_KEYS)
             )
 
         # Unwrap a single envelope only when the top level is not already

@@ -10,8 +10,8 @@ Two modes:
 
     python -m tools.sync_kraken_trades --incremental
         Pull only trades since the most recent time_unix already in the
-        store. Calls `kraken trades-history --start <ts>` via WSL, then
-        upserts. Idempotent.
+        store. Calls `kraken trades-history --start <ts>` (WSL on Windows,
+        `kraken` on PATH on Linux and macOS), then upserts. Idempotent.
 
 Stdlib only.
 """
@@ -20,27 +20,28 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import subprocess
 import sys
 import time
 from typing import Optional
 
+from hydra_kraken_cli import KrakenCLI
 from hydra_kraken_trades import KrakenTradesStore
 
 
 def _kraken_trades_history_page(start_ts: Optional[float] = None, offset: int = 0) -> dict:
     """One page of Kraken's private trades-history (default 50 per page).
 
-    Uses bash -c with `source ~/.cargo/env` per CLAUDE.md WSL-Kraken
-    convention."""
+    Windows runs the CLI through WSL. Linux and macOS call ``kraken``
+    on PATH. Credentials stay in the environment, not on argv.
+    """
     inner = "source ~/.cargo/env && kraken trades-history --type all -o json"
     if start_ts is not None and start_ts > 0:
         inner += f" --start {start_ts:.6f}"
     if offset > 0:
         inner += f" --offset {offset}"
-    cmd = ["wsl", "-d", os.environ.get("HYDRA_WSL_DISTRO", "Ubuntu"), "--", "bash", "-c", inner]
-    out = subprocess.check_output(cmd, encoding="utf-8")
+    cmd, env = KrakenCLI.wrap_shell(inner)
+    out = subprocess.check_output(cmd, encoding="utf-8", env=env)
     return json.loads(out)
 
 
