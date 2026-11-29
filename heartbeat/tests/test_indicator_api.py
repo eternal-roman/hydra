@@ -156,5 +156,5 @@ def test_heartbeat_session_streaming():
     assert latest.p_up is not None
     assert 0.0 <= latest.p_up <= 1.0
     assert latest.status == "ok"
-    # last feed may or may not emit a heartbeat (micro-bucket); latest still set
-    assert latest.n_heartbeats >= 1 or out is None or out is not None
+    assert latest.n_heartbeats >= 1
+    assert out is None or hasattr(out, "p_up")

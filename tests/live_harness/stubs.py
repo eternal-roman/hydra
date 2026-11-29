@@ -44,7 +44,7 @@ class StubRun:
        StubRun(lambda args: resp_a if "order" in args else resp_b)
 
     All calls are recorded in .calls for post-scenario assertions.
-    Install/restore via try/finally or use the with_stub() context helper.
+    Install/restore via try/finally.
     """
 
     def __init__(self, response):
@@ -83,25 +83,6 @@ class StubRun:
         if self._original is not None:
             KrakenCLI._run = staticmethod(self._original)
             self._original = None
-
-
-class with_stub:
-    """Context manager that auto-installs and restores a StubRun.
-
-    Usage:
-        with with_stub({"txid": ["ABC"]}) as stub:
-            result = KrakenCLI.order_buy("SOL/USDC", 0.02, price=100.0)
-            assert stub.calls[0][0] == "order"
-    """
-
-    def __init__(self, response):
-        self.stub = StubRun(response)
-
-    def __enter__(self) -> StubRun:
-        return self.stub.install()
-
-    def __exit__(self, exc_type, exc, tb) -> None:
-        self.stub.restore()
 
 
 # ─────────────────────────────────────────────────────────────────
@@ -144,24 +125,6 @@ def kraken_ticker(pair: str, bid: float, ask: float, price: float = None) -> dic
 
 def kraken_ticker_error(msg: str = "EAPI:Rate limit") -> dict:
     return {"error": msg}
-
-
-def kraken_ticker_missing_fields() -> dict:
-    """Response that parses as a dict but lacks 'bid'/'ask' keys after reshape.
-
-    This is what KrakenCLI.ticker() returns when the raw response has no
-    sub-dict with a 'last_price' or 'c' key — it passes the raw data through. The
-    _execute_trade check `"bid" not in ticker` triggers on this.
-    """
-    return {"WEIRD_PAIR": {"unexpected": "shape"}}
-
-
-def kraken_order_success_scalar(txid: str) -> dict:
-    """Kraken order response with a scalar txid (rare — most return a list)."""
-    return {
-        "descr": {"order": "buy 0.02 PAIR @ limit 100"},
-        "txid": txid,
-    }
 
 
 def kraken_order_success_list(txid: str) -> dict:
@@ -259,22 +222,6 @@ def kraken_validate_success() -> dict:
 
 def kraken_validate_error(msg: str) -> dict:
     return {"error": msg}
-
-
-def kraken_volume_success() -> dict:
-    """Minimal volume endpoint response — a well-formed dict."""
-    return {
-        "volume": "100.0",
-        "fees": {"SOLUSDC": {"fee": "0.35"}},
-        "fees_maker": {"SOLUSDC": {"fee": "0.25"}},
-    }
-
-
-def kraken_balance_success(balances: dict[str, float] = None) -> dict:
-    """Kraken balance response — flat dict of asset -> string amount."""
-    if balances is None:
-        balances = {"USDC": "500.00", "XXBT": "0.005", "SOL": "2.0"}
-    return {k: str(v) for k, v in balances.items()}
 
 
 # ─────────────────────────────────────────────────────────────────

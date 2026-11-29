@@ -230,16 +230,6 @@ class TestNudgePromptsStayHidden:
             m["role"] == "user" and m["content"].startswith("system: volunteer") for m in msgs
         )
 
-    def test_legacy_transcripts_hide_old_nudge_lines(self):
-        from hydra_companions.companion import visible_tail
-
-        legacy = [
-            {"role": "user", "content": "system: volunteer a brief proactive market observation."},
-            {"role": "assistant", "content": "BTC flipped."},
-            {"role": "user", "content": "thanks"},
-        ]
-        assert [t["content"] for t in visible_tail(legacy)] == ["BTC flipped.", "thanks"]
-
 
 def test_every_lab_slider_reaches_its_default():
     from hydra_backtest_server import lab_slider_step

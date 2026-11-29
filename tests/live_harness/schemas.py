@@ -259,7 +259,3 @@ def validate_journal_entries(entries: Iterable[dict[str, Any]]) -> None:
             failures.append(f"[{i}] {e}")
     if failures:
         raise SchemaViolation(f"{len(failures)} entries failed validation:\n" + "\n".join(failures))
-
-
-# ── Back-compat alias (scenarios.py still imports the old name) ─────
-validate_entry = validate_journal_entry

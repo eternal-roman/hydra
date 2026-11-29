@@ -9,7 +9,6 @@ Sleeves
 trend   Vol-targeted, long-or-flat, daily trend ensemble on BTC/USD
         (SMA200 + EMA20x100 majority, Donchian-55 minority — stateful
         turtle channel, same logic as tools/trend_backtest.py).
-        There is no carry sleeve.
         Signal-driven: allocation follows live votes × vol target.
         Offline research evidence: tools/trend_backtest.py →
         .hydra-flywheel/trend_results.json (not read by allocate()).
@@ -200,7 +199,6 @@ class Targets:
     """Desired fraction of total equity per sleeve (sums to <= 1.0)."""
 
     trend: Dict[str, float] = field(default_factory=dict)  # per asset
-    carry: float = 0.0
     engine: float = 0.0
     cash: float = 1.0
     notes: List[str] = field(default_factory=list)
@@ -214,8 +212,6 @@ def allocate(
     per_asset_budget = TREND_BUDGET / max(1, len(trend_exp))
     for asset, exp in trend_exp.items():
         t.trend[asset] = round(per_asset_budget * max(0.0, min(1.0, exp)), 4)
-
-    t.carry = 0.0
 
     allowed, why = engine_sleeve_allowed(flywheel_dir)
     t.engine = 0.0
@@ -243,10 +239,7 @@ class Ledger:
 
     equity: float = 30_000.0
     trend_units: Dict[str, float] = field(default_factory=dict)  # asset -> units held
-    carry_notional: float = 0.0
     fees_paid: float = 0.0
-    funding_collected: float = 0.0
-    staking_collected: float = 0.0
     cash_interest: float = 0.0
     peak_equity: float = 30_000.0
     max_drawdown_pct: float = 0.0
@@ -263,10 +256,6 @@ def mark_and_rebalance(
 ) -> Ledger:
     """One daily paper tick: mark positions, accrue cash yield, rebalance
     toward targets with fees charged on turnover. Mutates and returns `ledger`."""
-    # A saved carry notional is not a position. It becomes cash and does
-    # not accrue.
-    ledger.carry_notional = 0.0
-
     # 1) mark trend positions at today's closes
     for asset, units in ledger.trend_units.items():
         prev, now = prev_closes.get(asset), closes.get(asset)
@@ -354,25 +343,9 @@ class FlywheelEngine:
         try:
             raw = json.loads(open(self._state_path(), encoding="utf-8").read())
             led = raw["ledger"]
-            removed = False
-            targets = raw.get("targets")
-            if isinstance(led, dict) and led.get("carry_notional"):
-                led["carry_notional"] = 0.0
-                removed = True
-            if isinstance(targets, dict) and targets.get("carry"):
-                targets["carry"] = 0.0
-                removed = True
-            # Tolerate older state files missing last_tick_day.
             known = set(Ledger.__dataclass_fields__)
             filtered = {k: v for k, v in led.items() if k in known}
-            ledger = Ledger(**filtered)
-            if removed:
-                raw["ledger"] = asdict(ledger)
-                tmp = self._state_path() + ".tmp"
-                with open(tmp, "w", encoding="utf-8") as fh:
-                    json.dump(raw, fh, indent=2)
-                os.replace(tmp, self._state_path())
-            return ledger
+            return Ledger(**filtered)
         except OSError:
             return None  # no state yet — fresh start is the normal case
         except (ValueError, KeyError, TypeError) as e:

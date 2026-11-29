@@ -6,8 +6,6 @@ except extreme overbought. Kill: HYDRA_HOLD_THROUGH=0.
 
 from __future__ import annotations
 
-import os
-
 from hydra_engine import (
     SIZING_COMPETITION,
     HydraEngine,
@@ -166,12 +164,6 @@ def test_does_not_lower_min_conf():
         hold_through=True,
     )
     assert eng.sizer.min_confidence == 0.65
-
-
-def test_does_not_set_friction_kill(monkeypatch):
-    monkeypatch.delenv("HYDRA_FRICTION_GATE_DISABLED", raising=False)
-    _ = _engine(True)
-    assert os.environ.get("HYDRA_FRICTION_GATE_DISABLED") != "1"
 
 
 def test_entry_floor_is_065():

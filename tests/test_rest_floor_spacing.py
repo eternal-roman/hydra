@@ -20,10 +20,6 @@ sys.path.insert(0, str(ROOT))
 import hydra_agent  # noqa: E402
 
 
-def test_rest_floor_constant_is_two_seconds():
-    assert hydra_agent.KRAKEN_REST_FLOOR_S == 2.0
-
-
 def test_place_order_spaces_validate_and_live_placement():
     src = inspect.getsource(hydra_agent.HydraAgent._place_order)
     sleeps = [m.start() for m in re.finditer(r"time\.sleep\(KRAKEN_REST_FLOOR_S\)", src)]

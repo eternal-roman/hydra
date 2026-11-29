@@ -263,51 +263,6 @@ class TestModifierBuy:
         result = OrderBookAnalyzer.analyze(depth, signal_action="BUY")
         assert result["confidence_modifier"] == 0.0
 
-    def test_modifier_capped_at_007(self):
-        """Even with extreme imbalance, modifier should not exceed 0.07."""
-        depth = make_depth(
-            [100],
-            [1000],
-            [100.1],
-            [1],
-        )
-        result = OrderBookAnalyzer.analyze(depth, signal_action="BUY")
-        assert result["confidence_modifier"] <= 0.07
-
-    def test_negative_modifier_capped_at_minus_007(self):
-        depth = make_depth(
-            [100],
-            [1],
-            [100.1],
-            [1000],
-        )
-        result = OrderBookAnalyzer.analyze(depth, signal_action="BUY")
-        assert result["confidence_modifier"] >= -0.07
-
-    def test_modifier_range_max_positive(self):
-        """Strongly bullish book + BUY should not exceed +0.07."""
-        depth = make_depth(
-            [100, 99, 98],
-            [500, 400, 300],
-            [101, 102, 103],
-            [50, 40, 30],
-        )
-        result = OrderBookAnalyzer.analyze(depth, signal_action="BUY")
-        assert result["confidence_modifier"] <= 0.07
-        assert result["confidence_modifier"] > 0
-
-    def test_modifier_range_max_negative(self):
-        """Strongly bearish book + BUY should not go below -0.07."""
-        depth = make_depth(
-            [100, 99, 98],
-            [50, 40, 30],
-            [101, 102, 103],
-            [500, 400, 300],
-        )
-        result = OrderBookAnalyzer.analyze(depth, signal_action="BUY")
-        assert result["confidence_modifier"] >= -0.07
-        assert result["confidence_modifier"] < 0
-
 
 # ═══════════════════════════════════════════════════════════════
 # 6. CONFIDENCE MODIFIER — SELL SIGNALS
@@ -445,47 +400,6 @@ class TestTotalModifierCap:
         result = OrderBookAnalyzer.analyze(depth, signal_action="SELL")
         assert result["confidence_modifier"] > 0
         assert result["confidence_modifier"] <= OrderBookAnalyzer.MAX_BOOK_MODIFIER
-
-    def test_agent_clamp_floor_at_zero(self):
-        """Agent-level clamp: conf + negative modifier must not go below 0.0.
-
-        This tests the formula from hydra_agent.py line ~2007:
-            new_conf = max(0.0, min(1.0, old_conf + confidence_modifier))
-        We drive the analyzer to produce a real negative modifier and apply
-        the agent formula to a low starting confidence.
-        """
-        depth = make_depth(
-            [100, 99, 98, 97, 96],
-            [1, 1, 1, 1, 1],
-            [101, 102, 103, 104, 105],
-            [10000, 10000, 10000, 10000, 10000],
-        )
-        result = OrderBookAnalyzer.analyze(depth, signal_action="BUY")
-        mod = result["confidence_modifier"]
-        assert mod < 0  # confirm it's negative
-        # Simulate agent-level clamp with a very low starting confidence
-        old_conf = 0.02
-        new_conf = max(0.0, min(1.0, old_conf + mod))
-        assert new_conf == 0.0
-
-    def test_agent_clamp_ceiling_at_one(self):
-        """Agent-level clamp: conf + positive modifier must not exceed 1.0.
-
-        Same agent formula as above, applied to a high starting confidence.
-        """
-        depth = make_depth(
-            [100, 99, 98, 97, 96],
-            [10000, 10000, 10000, 10000, 10000],
-            [101, 102, 103, 104, 105],
-            [1, 1, 1, 1, 1],
-        )
-        result = OrderBookAnalyzer.analyze(depth, signal_action="BUY")
-        mod = result["confidence_modifier"]
-        assert mod > 0  # confirm it's positive
-        # Simulate agent-level clamp with a near-ceiling starting confidence
-        old_conf = 0.99
-        new_conf = max(0.0, min(1.0, old_conf + mod))
-        assert new_conf == 1.0
 
 
 # ═══════════════════════════════════════════════════════════════

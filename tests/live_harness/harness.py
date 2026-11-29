@@ -139,10 +139,10 @@ class Harness:
         os.environ["HYDRA_HOLD_THROUGH"] = "0"
 
         # Stash real on-disk state files so they don't leak into the harness.
-        # HydraAgent.__init__ runs the legacy journal migrator AND merges
-        # the rolling order journal, either of which would otherwise pull
-        # production trades into a test agent. Rename -> restore is atomic
-        # and leaves no window where the file is partially valid.
+        # HydraAgent.__init__ merges the rolling order journal, which would
+        # otherwise pull production trades into a test agent. Rename ->
+        # restore is atomic and leaves no window where the file is partially
+        # valid.
         base_dir = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
         # Never follow a `hydra migrate` marker into the operator's live
         # profile, and never let a profile override redirect harness agents.
@@ -153,10 +153,6 @@ class Harness:
         stash_names = (
             "hydra_session_snapshot.json",
             "hydra_order_journal.json",
-            # Legacy shape — migrator would move it on __init__, so stash it too
-            "hydra_trades_live.json",
-            # Migrator audit sidecar — avoid leaking across test runs
-            "hydra_trades_live.json.migrated",
         )
         for fname in stash_names:
             path = os.path.join(base_dir, fname)
@@ -548,7 +544,7 @@ def main() -> int:
 
     # isolate_environment() RENAMES the operator's real
     # hydra_session_snapshot.json / hydra_order_journal.json /
-    # hydra_trades_live.json to *.harness_stash. Everything from here to the
+    # hydra_order_journal.json to *.harness_stash. Everything from here to the
     # final restore must therefore be exception-safe: the mock/validate/live
     # path previously had no try/finally, so a failure in the `scenarios`
     # import (syntax error, bad top-level import) or a Ctrl-C during a long

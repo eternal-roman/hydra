@@ -11,6 +11,7 @@ modifier logic is factored out of hydra_agent.py.
 
 from __future__ import annotations
 
+import math
 import os
 import sys
 import unittest
@@ -198,10 +199,10 @@ class TestZeroDrift(unittest.TestCase):
             result = runner.run()
             self.assertIsNotNone(result)
             self.assertGreaterEqual(result.fills + result.rejects, 0)
-            # No NaN equity tails
+            # No NaN/Inf equity tails
             for pair, curve in (result.equity_curve or {}).items():
                 if curve:
-                    self.assertTrue(all(isinstance(x, (int, float)) for x in curve[-5:]))
+                    self.assertTrue(all(math.isfinite(x) for x in curve[-5:]))
         finally:
             if prev is None:
                 os.environ.pop("HYDRA_HOLD_THROUGH", None)

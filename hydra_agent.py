@@ -81,7 +81,6 @@ from hydra_engine import (
     is_protected_flatten_reason,
     session_confidence_delta,
 )
-from hydra_journal_migrator import migrate_legacy_trade_log_file
 from hydra_tuner import ParameterTracker
 
 try:
@@ -899,15 +898,6 @@ class HydraAgent:
 
             logging.warning(f"Ignored exception: {e}")
 
-        # Run the one-shot legacy trade_log -> order_journal migration
-        # before touching any on-disk state. Idempotent; no-op after the
-        # first run. Lives in hydra_journal_migrator so it can be invoked
-        # standalone as well.
-        try:
-            migrate_legacy_trade_log_file(self._snapshot_dir, verbose=False)
-        except Exception as e:
-            print(f"  [MIGRATE] legacy journal migration skipped: {e}")
-
         # Restore from snapshot if requested (never in offline --demo).
         if resume and not self.demo:
             self._load_snapshot()
@@ -1703,27 +1693,6 @@ class HydraAgent:
             print(f"  [SNAPSHOT] Save failed: {e}")
 
     @staticmethod
-    def _detect_snapshot_stable_quote(snapshot: dict) -> Optional[str]:
-        """Detect the stable quote a persisted snapshot was written under.
-
-        Scans `pairs` for the first stable-quoted entry; returns the
-        uppercased quote ("USDC", "USD", "USDT") or None when the
-        snapshot has no stable-quoted pairs (e.g. a SOL/BTC-only
-        backtest). Used by `_load_snapshot` to decide whether to
-        invoke the state migrator.
-        """
-        pairs = snapshot.get("pairs") or []
-        if not isinstance(pairs, list):
-            return None
-        for p in pairs:
-            if not isinstance(p, str) or "/" not in p:
-                continue
-            quote = p.split("/", 1)[1].strip().upper()
-            if quote in STABLE_QUOTES:
-                return quote
-        return None
-
-    @staticmethod
     def _derive_triangle(pairs: List[str]) -> Optional[TradingTriangle]:
         """Best-effort triangle derivation from a pair-symbol list.
 
@@ -1839,56 +1808,6 @@ class HydraAgent:
                     f"exchange positions before trading."
                 )
                 return
-            # v2.19: quote-currency migration. If the snapshot's recorded
-            # pairs use a different stable quote than the active triangle
-            # (e.g. USDC snapshot, USD-default agent), rewrite the pair-
-            # keyed fields so engine state, regime history, and OI deques
-            # are preserved across the quote flip.
-            #
-            # Pattern: migrate a deep copy, persist the copy, only
-            # rebind `snapshot` once the disk write succeeded. If
-            # persist fails we still proceed with the migrated copy in
-            # memory (otherwise the engines wouldn't restore — their
-            # keys are already on the active-quote side); but the log
-            # makes the desync window explicit so the operator sees it.
-            # The next regular `_save_snapshot` tick reconciles disk
-            # from `self.engines`, so the window is at most one save
-            # cycle.
-            triangle = getattr(self, "triangle", None)
-            if triangle is not None:
-                target_quote = triangle.quote
-                source_quote = self._detect_snapshot_stable_quote(snapshot)
-                if source_quote and source_quote != target_quote:
-                    import copy as _copy
-
-                    from hydra_state_migrator import migrate_snapshot
-
-                    candidate = _copy.deepcopy(snapshot)
-                    migrate_snapshot(
-                        candidate,
-                        source_quote=source_quote,
-                        target_quote=target_quote,
-                    )
-                    persist_ok = False
-                    try:
-                        tmp = path + ".tmp"
-                        with open(tmp, "w") as f:
-                            json.dump(candidate, f, default=str)
-                        os.replace(tmp, path)
-                        persist_ok = True
-                    except OSError as e:
-                        print(
-                            f"  [SNAPSHOT] Post-migration write failed: {e}; "
-                            f"in-memory state will be used this session "
-                            f"and disk will reconcile on next save tick."
-                        )
-                    snapshot = candidate
-                    if persist_ok:
-                        print(
-                            f"  [SNAPSHOT] Migrated pair keys "
-                            f"{source_quote} → {target_quote} "
-                            f"(engine state preserved)."
-                        )
             # Timeframe guard: candle history recorded at a different
             # interval must not seed this session's indicators (a 15m RSI
             # is not a 60m RSI). Positions/balances/journal still restore;
@@ -2136,6 +2055,49 @@ class HydraAgent:
                 parts.append(f"dropped {foreign_count} {other}-mode rows")
             print(f"  [JOURNAL] {' + '.join(parts)}; total = {len(self.order_journal)}")
 
+    def _check_exchange_status_gate(self) -> bool:
+        """Phase 0: check Kraken system status; return True to skip the tick.
+
+        Paper mode never queries exchange status. ``post_only`` is allowed
+        because Hydra only places post-only orders. API errors or malformed
+        payloads degrade to ``online`` so a broken status endpoint never
+        stalls the loop.
+        """
+        if self.paper:
+            return False
+        status_resp = KrakenCLI.system_status()
+        kraken_status = (
+            status_resp.get("status", "online")
+            if isinstance(status_resp, dict) and "error" not in status_resp
+            else "online"
+        )
+        if kraken_status not in ("online", "post_only"):
+            if self._last_kraken_status != kraken_status:
+                print(f"  [HYDRA] Kraken status: {kraken_status} — skipping tick")
+            self._last_kraken_status = kraken_status
+            return True
+        if self._last_kraken_status not in ("online", "post_only", None):
+            print(f"  [HYDRA] Kraken back online (was {self._last_kraken_status})")
+        self._last_kraken_status = kraken_status
+        return False
+
+    def _check_execution_stream_health(self) -> None:
+        """Check live ExecutionStream health and rate-limit warning logs to transitions."""
+        es = getattr(self, "execution_stream", None)
+        if es is None or es.paper:
+            return
+        healthy, reason = es.ensure_healthy()
+        if not healthy:
+            if self._exec_stream_warned_reason != reason:
+                print(
+                    f"  [WARN] execution stream unhealthy — {reason} "
+                    f"(lifecycle finalization stalled)"
+                )
+                self._exec_stream_warned_reason = reason
+        elif self._exec_stream_warned_reason is not None:
+            print("  [EXECSTREAM] stream healthy again")
+            self._exec_stream_warned_reason = None
+
     def run(self):
         """Main agent loop."""
         self.start_time = time.time()
@@ -2353,25 +2315,13 @@ class HydraAgent:
                 # degrades gracefully to "online" so we never stall on a broken
                 # status endpoint.
                 if not self.paper:
-                    _status_resp = KrakenCLI.system_status()
-                    _kraken_status = (
-                        _status_resp.get("status", "online")
-                        if isinstance(_status_resp, dict) and "error" not in _status_resp
-                        else "online"
-                    )
-                    if _kraken_status not in ("online", "post_only"):
-                        if self._last_kraken_status != _kraken_status:
-                            print(f"  [HYDRA] Kraken status: {_kraken_status} — skipping tick")
-                        self._last_kraken_status = _kraken_status
+                    if self._check_exchange_status_gate():
                         # Sleep the full tick interval to avoid busy-looping
                         next_tick_time = self.start_time + tick * self.interval
                         _maint_sleep = next_tick_time - time.time()
                         if _maint_sleep > 0 and self.running:
                             time.sleep(_maint_sleep)
                         continue
-                    if self._last_kraken_status not in ("online", "post_only", None):
-                        print(f"  [HYDRA] Kraken back online (was {self._last_kraken_status})")
-                    self._last_kraken_status = _kraken_status
                     time.sleep(2)  # Rate limit
 
                 # Refresh dead man's switch every tick (live mode only)
@@ -2844,18 +2794,7 @@ class HydraAgent:
                 # is rate-limited to transitions — printing every tick spams
                 # the operator and obscures the actionable signal. The reason
                 # string identifies WHICH check failed so we can debug.
-                if not self.execution_stream.paper:
-                    healthy, reason = self.execution_stream.ensure_healthy()
-                    if not healthy:
-                        if self._exec_stream_warned_reason != reason:
-                            print(
-                                f"  [WARN] execution stream unhealthy — {reason} "
-                                f"(lifecycle finalization stalled)"
-                            )
-                            self._exec_stream_warned_reason = reason
-                    elif self._exec_stream_warned_reason is not None:
-                        print("  [EXECSTREAM] stream healthy again")
-                        self._exec_stream_warned_reason = None
+                self._check_execution_stream_health()
                 for term in self.execution_stream.drain_events():
                     self._apply_execution_event(term)
 
@@ -2890,19 +2829,8 @@ class HydraAgent:
                 # Drain here too so a crash before the try-body drain still
                 # applies terminal events (second drain is a no-op).
                 try:
+                    self._check_execution_stream_health()
                     _es = getattr(self, "execution_stream", None)
-                    if _es is not None and not _es.paper:
-                        healthy, reason = _es.ensure_healthy()
-                        if not healthy:
-                            if self._exec_stream_warned_reason != reason:
-                                print(
-                                    f"  [WARN] execution stream unhealthy — {reason} "
-                                    f"(lifecycle finalization stalled)"
-                                )
-                                self._exec_stream_warned_reason = reason
-                        elif self._exec_stream_warned_reason is not None:
-                            print("  [EXECSTREAM] stream healthy again")
-                            self._exec_stream_warned_reason = None
                     if _es is not None:
                         for term in _es.drain_events():
                             self._apply_execution_event(term)

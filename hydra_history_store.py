@@ -111,27 +111,13 @@ class HistoryStore:
             except sqlite3.OperationalError:
                 existing = None  # fresh DB, meta table not created yet
             if existing is not None and existing != SCHEMA_VERSION:
-                if existing == 1 and SCHEMA_VERSION == 2:
-                    # 1 -> 2 was additive; no row backfill required.
-                    pass
-                else:
-                    raise RuntimeError(
-                        f"hydra_history_store: schema_version={existing} on disk, "
-                        f"code expects {SCHEMA_VERSION}. Run a migration or delete "
-                        f"the DB to rebuild from archive."
-                    )
+                raise RuntimeError(
+                    f"hydra_history_store: schema_version={existing} on disk, "
+                    f"code expects {SCHEMA_VERSION}. Run a migration or delete "
+                    f"the DB to rebuild from archive."
+                )
             conn.executescript(_SCHEMA)
-            # Drop legacy release-gate tables if an old DB still has them.
-            # That feature was removed (self-comparison / never-actionable);
-            # this DB is raw OHLC only.
-            for _orphan in (
-                "regression_trade",
-                "regression_equity_curve",
-                "regression_metrics",
-                "regression_run",
-            ):
-                conn.execute(f"DROP TABLE IF EXISTS {_orphan}")
-            # Bump recorded version idempotently.
+            # Record schema version idempotently.
             conn.execute(
                 "INSERT OR REPLACE INTO meta(key, value) VALUES('schema_version', ?)",
                 (str(SCHEMA_VERSION),),

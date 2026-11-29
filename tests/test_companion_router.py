@@ -63,9 +63,9 @@ def test_fallback_cascade_walks_past_tried_candidates():
     # Simulate fb1 also failed; ask for the next one.
     tried = [f"{primary.provider}:{primary.model_id}", f"{fb1.provider}:{fb1.model_id}"]
     fb2 = r.fallback(fb1, already_tried=tried)
-    # For anthropic's chain (xai fast-reasoning, xai reasoning), fb2 should differ from fb1.
-    if fb2 is not None:
-        assert (fb2.provider, fb2.model_id) != (fb1.provider, fb1.model_id)
+    assert fb2 is not None
+    assert (fb2.provider, fb2.model_id) != (fb1.provider, fb1.model_id)
+    assert (fb2.provider, fb2.model_id) != (primary.provider, primary.model_id)
 
 
 def test_fallback_cascade_returns_none_when_exhausted():
@@ -145,21 +145,13 @@ def test_v11_apex_chart_analysis_primary_is_grok_reasoning():
 
 
 def test_v11_intent_classifier_has_chart_analysis_heuristic():
-    """Classifier heuristics include a chart_analysis rule in v1.1."""
+    """Classifier routes chart-reading prompts to chart_analysis via heuristic."""
     from hydra_companions.intent_classifier import IntentClassifier
 
-    _ic = IntentClassifier()
-    # Loosely validate the heuristic rules list has a chart_analysis entry.
-    import json
-    import pathlib
-
-    cfg_path = (
-        pathlib.Path(__file__).resolve().parent.parent / "hydra_companions" / "model_routing.json"
-    )
-    cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
-    rules = cfg["intent_classifier"]["heuristic_rules"]
-    intents = {r["intent"] for r in rules}
-    assert "chart_analysis" in intents
+    ic = IntentClassifier()
+    result = ic.classify("read the chart on the 1h timeframe")
+    assert result.intent == "chart_analysis"
+    assert result.method == "heuristic"
 
 
 # ───────────────────────────────────────────────────────────────

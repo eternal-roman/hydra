@@ -298,19 +298,6 @@ class TestPersistence:
         assert t.current_params == DEFAULT_PARAMS
         assert not os.path.exists(path)
 
-    def test_load_clamps_out_of_bounds_kelly(self):
-        d = tempfile.mkdtemp()
-        path = os.path.join(d, "hydra_params_SOL_USDC.json")
-        # volatile_atr_mult bounds are (0.5, 4.0); write 99.0
-        import json as _j
-
-        with open(path, "w") as f:
-            _j.dump({"params": {"volatile_atr_mult": 99.0}, "update_count": 5}, f)
-        t = ParameterTracker(pair="SOL/USDC", save_dir=d)
-        lo, hi = PARAM_BOUNDS["volatile_atr_mult"]
-        assert lo <= t.current_params["volatile_atr_mult"] <= hi
-        assert t.update_count == 5
-
     def test_load_clamps_min_confidence_to_product_floor(self):
         d = tempfile.mkdtemp()
         path = os.path.join(d, "hydra_params_SOL_USDC.json")

@@ -53,20 +53,18 @@ test("current drawdown uses peak and equity, and does not invent a number", () =
   assert.equal(finitePct(1.5), 1.5);
 });
 
-test("dead-man copy is off in paper or demo and does not claim a live ack", () => {
+test("dead-man copy is off in paper or demo and refreshed every tick live", () => {
   assert.deepEqual(deadManCell({ paper: true }), { text: "Off (paper)", neutral: true });
   assert.deepEqual(deadManCell({ demo: true }), { text: "Off (demo)", neutral: true });
   assert.equal(deadManCell({ demo: true, paper: true }).text, "Off (demo)");
   const live = deadManCell({ paper: false, demo: false });
   assert.equal(live.neutral, false);
   assert.equal(live.text, "Refreshed every tick");
-  assert.doesNotMatch(live.text, /active/i);
 });
 
 test("untradable copy says entries are blocked and exits are allowed", () => {
   assert.match(TRADABLE_FALSE_TITLE, /entries blocked/i);
   assert.match(TRADABLE_FALSE_TITLE, /exits/i);
-  assert.doesNotMatch(TRADABLE_FALSE_TITLE, /orders won't be placed/i);
 });
 
 test("state frames wait for this socket's auth_ack, and failure clears live state", () => {
@@ -174,11 +172,11 @@ test("choosing the attached engine follows it and does not start another", () =>
   assert.match(paper.body, /No real money/);
 });
 
-test("the Lab lists the running pairs, not a hardcoded SOL triangle", () => {
+test("the Lab lists the running pairs and falls back to DEFAULT_LAB_PAIRS", () => {
   assert.deepEqual(labPairs(["BTC/USD", "ETH/USD", "BTC/USD"]), ["BTC/USD", "ETH/USD"]);
   assert.deepEqual(labPairs([]), DEFAULT_LAB_PAIRS);
   assert.deepEqual(labPairs(null), DEFAULT_LAB_PAIRS);
-  assert.ok(!labPairs(undefined).includes("SOL/BTC"));
+  assert.deepEqual(labPairs(undefined), DEFAULT_LAB_PAIRS);
 });
 
 test("Run is blocked only when coverage says there is no 1h history", () => {

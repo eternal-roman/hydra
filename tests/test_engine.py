@@ -362,18 +362,20 @@ class TestPositionSizer:
 
     def test_min_trade_value(self):
         self.setup()
-        size = self.conservative.calculate(0.55, 1.0, 100.0, "SOL/USDC")
+        # High confidence passes threshold, but $1 balance cannot meet SOL/USDC min order value
+        size = self.conservative.calculate(0.85, 1.0, 100.0, "SOL/USDC")
         assert size == 0.0
 
     def test_kraken_min_order_size(self):
         self.setup()
-        size = self.conservative.calculate(0.56, 100.0, 100.0, "SOL/USDC")
-        assert size >= 0.02 or size == 0.0
+        # Confidence above 0.65 floor with adequate balance meets SOL/USDC ordermin (0.02)
+        size = self.conservative.calculate(0.80, 100.0, 100.0, "SOL/USDC")
+        assert size >= 0.02
 
     def test_btc_min_order_size(self):
         self.setup()
         size = self.conservative.calculate(0.95, 1000.0, 67000.0, "BTC/USDC")
-        assert size >= 0.00005 or size == 0.0
+        assert size >= 0.00005
 
     def test_zero_price(self):
         self.setup()
@@ -382,8 +384,10 @@ class TestPositionSizer:
 
     def test_scaling(self):
         self.setup()
-        low = self.conservative.calculate(0.60, 10000, 100.0, "SOL/USDC")
+        # Both above 0.65 floor: higher confidence must produce strictly larger position
+        low = self.conservative.calculate(0.70, 10000, 100.0, "SOL/USDC")
         high = self.conservative.calculate(0.90, 10000, 100.0, "SOL/USDC")
+        assert low > 0.0
         assert high > low
 
     # ─── Competition mode tests ───
@@ -1492,9 +1496,6 @@ class TestTradableFlag:
 
     def test_execute_signal_sell_flattens_when_not_tradable(self):
         """PR-A: tradable=False blocks entries only. SELL must flatten."""
-        import os
-
-        os.environ["HYDRA_HOLD_THROUGH"] = "0"
         eng = HydraEngine(
             initial_balance=1.0,
             asset="SOL/BTC",
@@ -1531,27 +1532,6 @@ class TestTradableFlag:
             "phantom equity is meaningless"
         )
 
-    def test_circuit_breaker_still_fires_when_tradable(self):
-        # Ensure we haven't broken the existing circuit breaker for
-        # real (tradable) engines. Mirrors the existing test_circuit_breaker
-        # but uses the same helper to minimize drift.
-        eng = HydraEngine(initial_balance=10000, asset="BTC/USD")
-        eng.peak_equity = 10000
-        eng.balance = 8000
-        eng.position.size = 0
-        for i in range(60):
-            eng.ingest_candle(
-                {
-                    "open": 50000,
-                    "high": 50100,
-                    "low": 49900,
-                    "close": 50000,
-                    "volume": 100,
-                }
-            )
-        state = eng.tick()
-        assert state["halted"] is True
-
     def test_snapshot_roundtrip_preserves_flag(self):
         eng = self._seeded_engine(tradable=False)
         snap = eng.snapshot_position()
@@ -1559,6 +1539,48 @@ class TestTradableFlag:
         eng2 = self._seeded_engine(tradable=True)
         eng2.restore_position(snap)
         assert eng2.tradable is False
+
+    def test_build_state_includes_tradable_flag_for_coordinator(self):
+        from hydra_engine import CrossPairCoordinator
+
+        eng_t = self._seeded_engine(tradable=True)
+        assert eng_t.tick(generate_only=True)["tradable"] is True
+        eng_f = self._seeded_engine(tradable=False)
+        assert eng_f.tick(generate_only=True)["tradable"] is False
+
+        pairs = ["SOL/USD", "SOL/BTC", "BTC/USD"]
+        coord = CrossPairCoordinator(pairs)
+        engines = {
+            "SOL/USD": HydraEngine(100.0, "SOL/USD", tradable=True, hold_through=False),
+            "SOL/BTC": HydraEngine(1.0, "SOL/BTC", tradable=False, hold_through=False),
+            "BTC/USD": HydraEngine(100.0, "BTC/USD", tradable=True, hold_through=False),
+        }
+        states = {}
+        for pair, e in engines.items():
+            px = 0.002 if pair == "SOL/BTC" else 100.0
+            for i in range(55):
+                p = px * (1.0 + 0.002 * ((i % 7) - 3))
+                e.ingest_candle(
+                    {
+                        "open": p,
+                        "high": p * 1.01,
+                        "low": p * 0.99,
+                        "close": p,
+                        "volume": 50.0,
+                        "timestamp": float(1_700_000_000 + i * 300),
+                    }
+                )
+            states[pair] = e.tick(generate_only=True)
+        states["BTC/USD"]["regime"] = "RANGING"
+        states["SOL/USD"]["regime"] = "TREND_DOWN"
+        states["SOL/USD"]["position"] = {"size": 1.0, "avg_entry": 100.0, "unrealized_pnl": 0.0}
+        states["SOL/BTC"]["regime"] = "TREND_UP"
+        assert states["SOL/BTC"]["tradable"] is False
+        ov = coord.get_overrides(states)
+        sol = ov.get("SOL/USD")
+        assert sol is None or "swap" not in (sol or {}), (
+            f"Rule3 must not swap into untradable bridge; got {sol}"
+        )
 
     def test_missing_tradable_key_defaults_true(self):
         # Pre-2.11.0 snapshot: no `tradable` key. Engine must come back

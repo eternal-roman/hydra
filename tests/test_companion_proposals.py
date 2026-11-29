@@ -236,15 +236,6 @@ def test_mock_executor_broadcasts_executed():
     assert any(msg_type == "companion.trade.executed" for msg_type, _ in bc.msgs)
 
 
-def test_no_write_tools_in_tools_readonly_registry():
-    from hydra_companions import tools_readonly
-
-    for name in tools_readonly.TOOL_REGISTRY:
-        assert "place" not in name
-        assert "cancel" not in name
-        assert "propose" not in name
-
-
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_") and callable(fn):

@@ -454,10 +454,6 @@ class TestAgentLock(unittest.TestCase):
         self.assertFalse(hydra_platform.pid_alive("12"))
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class TestEngineScope(unittest.TestCase):
     """H4 (interim): a browser sees an engine's state only as an admin,
     the engine's owner, or on a legacy install with no admin at all."""
@@ -693,3 +689,7 @@ class TestAccountEnviron(unittest.TestCase):
                 "print('OK')\n",
             )
             self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+
+
+if __name__ == "__main__":
+    unittest.main()

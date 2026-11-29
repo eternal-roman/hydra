@@ -575,92 +575,74 @@ class _PrintCapture:
         self.lines = self._buf.getvalue().splitlines()
 
 
-def _simulate_tick_health_check(agent, stream):
-    """Reproduces the EXACT logic in HydraAgent.run()'s tick body so we can
-    unit-test the warning rate-limit without spinning up a full agent loop."""
-    if not stream.paper:
-        healthy, reason = stream.ensure_healthy()
-        if not healthy:
-            if agent._exec_stream_warned_reason != reason:
-                print(
-                    f"  [WARN] execution stream unhealthy — {reason} "
-                    f"(lifecycle finalization stalled)"
-                )
-                agent._exec_stream_warned_reason = reason
-        elif agent._exec_stream_warned_reason is not None:
-            print("  [EXECSTREAM] stream healthy again")
-            agent._exec_stream_warned_reason = None
+def _make_agent_with_stream(stream):
+    """Minimal HydraAgent instance wired to test _check_execution_stream_health()."""
+    from hydra_agent import HydraAgent
 
-
-class _MiniAgent:
-    """Minimum surface area to drive _simulate_tick_health_check."""
-
-    def __init__(self):
-        self._exec_stream_warned_reason = None
+    agent = object.__new__(HydraAgent)
+    agent.execution_stream = stream
+    agent._exec_stream_warned_reason = None
+    return agent
 
 
 class TestAgentTickWarningRateLimit:
     def test_first_unhealthy_prints_warning(self):
-        agent = _MiniAgent()
         stream = FakeExecutionStream()
         stream.set_healthy(False)
+        agent = _make_agent_with_stream(stream)
         with _PrintCapture() as cap:
-            _simulate_tick_health_check(agent, stream)
+            agent._check_execution_stream_health()
         warning_lines = [l for l in cap.lines if "[WARN]" in l]
         assert len(warning_lines) == 1
         assert "fake stream marked unhealthy" in warning_lines[0]
         assert agent._exec_stream_warned_reason == "fake stream marked unhealthy"
 
     def test_repeated_unhealthy_same_reason_silent(self):
-        agent = _MiniAgent()
         stream = FakeExecutionStream()
         stream.set_healthy(False)
-        # First tick: prints
+        agent = _make_agent_with_stream(stream)
         with _PrintCapture():
-            _simulate_tick_health_check(agent, stream)
-        # Subsequent ticks with the SAME reason: silent
+            agent._check_execution_stream_health()
         with _PrintCapture() as cap:
-            _simulate_tick_health_check(agent, stream)
-            _simulate_tick_health_check(agent, stream)
-            _simulate_tick_health_check(agent, stream)
+            agent._check_execution_stream_health()
+            agent._check_execution_stream_health()
+            agent._check_execution_stream_health()
         warning_lines = [l for l in cap.lines if "[WARN]" in l]
         assert len(warning_lines) == 0, (
             f"Repeated same-reason ticks must not re-print; got: {warning_lines}"
         )
 
     def test_recovery_prints_healthy_again_once(self):
-        agent = _MiniAgent()
         stream = FakeExecutionStream()
         stream.set_healthy(False)
+        agent = _make_agent_with_stream(stream)
         with _PrintCapture():
-            _simulate_tick_health_check(agent, stream)
-        # Now recover
+            agent._check_execution_stream_health()
         stream.set_healthy(True)
         with _PrintCapture() as cap:
-            _simulate_tick_health_check(agent, stream)
+            agent._check_execution_stream_health()
         recovery_lines = [l for l in cap.lines if "healthy again" in l]
         assert len(recovery_lines) == 1
         assert agent._exec_stream_warned_reason is None
-        # Subsequent healthy ticks must NOT re-print
         with _PrintCapture() as cap:
-            _simulate_tick_health_check(agent, stream)
-            _simulate_tick_health_check(agent, stream)
+            agent._check_execution_stream_health()
+            agent._check_execution_stream_health()
         assert all("healthy again" not in l for l in cap.lines)
 
     def test_paper_stream_skips_check_entirely(self):
-        agent = _MiniAgent()
         stream = ExecutionStream(paper=True)
+        agent = _make_agent_with_stream(stream)
         with _PrintCapture() as cap:
-            _simulate_tick_health_check(agent, stream)
+            agent._check_execution_stream_health()
         assert cap.lines == []
         assert agent._exec_stream_warned_reason is None
 
     def test_starts_healthy_no_initial_print(self):
         """First tick on a healthy stream must produce no print at all."""
-        agent = _MiniAgent()
         stream = FakeExecutionStream()  # default: healthy
+        agent = _make_agent_with_stream(stream)
         with _PrintCapture() as cap:
-            _simulate_tick_health_check(agent, stream)
+            agent._check_execution_stream_health()
         assert cap.lines == []
         assert agent._exec_stream_warned_reason is None
 

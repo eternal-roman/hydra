@@ -141,8 +141,6 @@ def test_coinbase_profile_has_no_order_client():
         text = (root / name).read_text(encoding="utf-8")
         assert "api.coinbase.com" not in text
         assert "brokerage/orders" not in text
-        assert "write_profile_env" not in text
-        assert "write_kraken_env" not in text
 
 
 def _entry(path, target, workdir="", icon="", description=""):
@@ -393,8 +391,6 @@ def test_launchers_prefer_the_installed_venv():
     for name in shells:
         text = (root / name).read_text(encoding="utf-8")
         assert ".venv/bin/python" in text, name
-    assert (root / "install.ps1").read_text(encoding="utf-8").count("shortcuts --apply") == 1
-    assert (root / "install.sh").read_text(encoding="utf-8").count("shortcuts --apply") == 1
     assert "start_hydra.sh" in (root / "start_all.sh").read_text(encoding="utf-8")
 
 

@@ -339,10 +339,12 @@ def test_r8_boost_stacks_with_penalties():
     assert r.size_multiplier == pytest.approx(CVD_DIVERGENCE_PENALTY * CONTRARIAN_BOOST)
 
 
-def test_size_multiplier_clamped_max():
-    # No rule produces > 1.5 today, but defend the invariant anyway.
-    r = apply_rules("HOLD", {"positioning_bias": "balanced"}, FRESH_INDICATORS_BALANCED)
-    assert r.size_multiplier <= MULTIPLIER_CLAMP_MAX
+def test_size_multiplier_clamped_max(monkeypatch):
+    import hydra_quant_rules
+
+    monkeypatch.setattr(hydra_quant_rules, "CONTRARIAN_BOOST", MULTIPLIER_CLAMP_MAX + 0.5)
+    r = apply_rules("BUY", {"positioning_bias": "crowded_short"}, FRESH_INDICATORS_BALANCED)
+    assert r.size_multiplier == pytest.approx(MULTIPLIER_CLAMP_MAX)
 
 
 def test_force_hold_reason_cites_specific_rule():

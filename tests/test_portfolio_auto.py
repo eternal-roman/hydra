@@ -63,14 +63,10 @@ def test_cores_only_when_nothing_extra_held(monkeypatch):
     assert discover_portfolio_pairs("USD") == CORES
 
 
-def test_no_sol_pair_in_default_universe(monkeypatch):
-    """Regression guard for the v2.29 default flip: with no SOL held,
-    the discovered universe must contain no SOL pair at all."""
+def test_held_core_bases_do_not_duplicate_cores(monkeypatch):
     monkeypatch.delenv("HYDRA_AUTO_QUOTE", raising=False)
     _stub_kraken(monkeypatch, {"ZUSD": 500.0, "XXBT": 0.1, "XETH": 2.0}, {})
-    pairs = discover_portfolio_pairs("USD")
-    assert not any(p.startswith("SOL/") or p.endswith("/SOL") for p in pairs)
-    assert pairs == CORES
+    assert discover_portfolio_pairs("USD") == CORES
 
 
 def test_held_zec_is_not_traded(monkeypatch):

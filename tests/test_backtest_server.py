@@ -132,16 +132,27 @@ class TestWorkerPoolLifecycle(_PoolFixture):
         self.assertIn("metrics", results[0])
 
     def test_cancel_signals_token_and_marks_status(self):
-        cfg = make_quick_config(name="wl3", n_candles=5000, seed=1)
+        import threading
+        from unittest.mock import patch
+
+        started = threading.Event()
+        release = threading.Event()
+        original_run = __import__("hydra_backtest", fromlist=["BacktestRunner"]).BacktestRunner.run
+
+        def gated_run(self_runner, *args, **kwargs):
+            started.set()
+            release.wait(timeout=5.0)
+            return original_run(self_runner, *args, **kwargs)
+
+        cfg = make_quick_config(name="wl3", n_candles=500, seed=1)
         cfg = replace(cfg, coordinator_enabled=False)
-        eid = self.pool.submit_config(cfg, triggered_by="cli", hypothesis="cancel mid-run test")
-        # Let it start, then cancel
-        time.sleep(0.1)
-        self.assertTrue(self.pool.cancel(eid))
-        # Status must resolve to cancelled or complete (race: if it finished
-        # between start and cancel, still acceptable)
-        status = self._wait_status(eid, "cancelled", "complete")
-        self.assertIn(status, ("cancelled", "complete"))
+        with patch("hydra_backtest.BacktestRunner.run", gated_run):
+            eid = self.pool.submit_config(cfg, triggered_by="cli", hypothesis="cancel mid-run test")
+            self.assertTrue(started.wait(timeout=5.0), "worker did not start")
+            self.assertTrue(self.pool.cancel(eid))
+            release.set()
+            status = self._wait_status(eid, "cancelled", "complete")
+        self.assertEqual(status, "cancelled")
 
     def test_cancel_unknown_returns_false(self):
         self.assertFalse(self.pool.cancel("no-such-id"))
@@ -303,7 +314,6 @@ class TestMountRoutes(_PoolFixture):
             "experiment_get_request",
             "experiment_compare_request",
             "experiment_delete",
-            "review_request",
         }
         self.assertTrue(expected.issubset(self.bc.handlers.keys()))
 
@@ -442,12 +452,6 @@ class TestMountRoutes(_PoolFixture):
         reply = self.bc.handlers["experiment_delete"]({"experiment_id": "anything"})
         self.assertFalse(reply["success"])
         self.assertIn("delete is not exposed", reply["error"])
-
-    def test_review_handler_no_reviewer(self):
-        # Phase 6 has no reviewer configured
-        reply = self.bc.handlers["review_request"]({"experiment_id": "x"})
-        self.assertFalse(reply["success"])
-        self.assertIn("reviewer not configured", reply["error"])
 
 
 # ═══════════════════════════════════════════════════════════════
@@ -637,8 +641,8 @@ class TestBroadcasterRefactor(unittest.TestCase):
 
     def test_origin_check(self):
         self.assertTrue(self.bc._origin_allowed(""))
-        self.assertTrue(self.bc._origin_allowed("http://localhost:5173"))
-        self.assertTrue(self.bc._origin_allowed("http://127.0.0.1:5173"))
+        self.assertTrue(self.bc._origin_allowed("http://localhost:3000"))
+        self.assertTrue(self.bc._origin_allowed("http://127.0.0.1:3000"))
         self.assertFalse(self.bc._origin_allowed("http://evil.com"))
         self.assertFalse(self.bc._origin_allowed("https://example.com"))
 

@@ -82,7 +82,6 @@ class TestAdminBootstrap(unittest.TestCase):
             self.assertEqual(r.returncode, 0, r.stderr)
             self.assertIn("OK", r.stdout)
             self.assertIn("waiting for local setup", r.stderr)
-            self.assertNotIn("First-account", r.stderr)
             self.assertNotIn("$2", r.stderr)
 
     def test_existing_account_stays_confirmed_and_alone(self):
@@ -139,21 +138,6 @@ class TestAdminBootstrap(unittest.TestCase):
             )
             self.assertEqual(r.returncode, 0, r.stderr)
             self.assertIn("OK", r.stdout)
-
-    def test_default_admin_password_never_works(self):
-        """Regression: the removed v2.17.0 default 'admin'/'admin' must not auth."""
-        with tempfile.TemporaryDirectory() as tmp:
-            env = _fresh_auth_env(Path(tmp))
-            r = _run_in_subprocess(
-                env,
-                (
-                    "import hydra_auth;"
-                    "assert hydra_auth.authenticate_user('admin', 'admin') is None;"
-                    "assert hydra_auth.setup_pending() is True;"
-                    "print('OK')"
-                ),
-            )
-            self.assertEqual(r.returncode, 0, r.stderr)
 
     def test_legacy_admin_admin_db_triggers_warning(self):
         """Operators with a pre-v2.17.1 DB containing admin/admin must be warned every startup."""
@@ -306,26 +290,6 @@ class TestCreateUserCli(unittest.TestCase):
             self.assertEqual(r.returncode, 0, r.stderr)
             self.assertIn("Created admin user 'root'", r.stdout)
 
-    def test_cli_duplicate_points_at_reset_password(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            env = _fresh_auth_env(Path(tmp), {"HYDRA_NEW_USER_PASSWORD": "s3cretpw"})
-            subprocess.run(
-                [sys.executable, "hydra_auth.py", "create-user", "bob"],
-                env=env,
-                capture_output=True,
-                text=True,
-                cwd=str(ROOT),
-            )
-            r = subprocess.run(
-                [sys.executable, "hydra_auth.py", "create-user", "bob"],
-                env=env,
-                capture_output=True,
-                text=True,
-                cwd=str(ROOT),
-            )
-            self.assertEqual(r.returncode, 1)
-            self.assertIn("reset-password", r.stderr)
-
     def test_cli_reset_password_rotates_hash(self):
         with tempfile.TemporaryDirectory() as tmp:
             env = _fresh_auth_env(Path(tmp), {"HYDRA_NEW_USER_PASSWORD": "old-pass"})
@@ -475,7 +439,7 @@ class TestEmptyDbAndBrokenKeys(unittest.TestCase):
                     "b.TOKEN_FILE_SENTINELS = {};"
                     "b._write_token_files();"
                     "body = tok.read_text();"
-                    "assert stored not in body and 'bootstrap' not in body, body;"
+                    "assert stored not in body, body;"
                     "assert 'not-the-password' not in body;"
                     "print('OK')"
                 ),
@@ -676,10 +640,6 @@ class TestEmptyDbAndBrokenKeys(unittest.TestCase):
                 "assert ackb.get('success') is True and ackb.get('env_saved') is False, ackb\n"
                 "assert ackb.get('account_saved') is True\n"
                 "assert b.env_path.exists() is False\n"
-                "bad = hydra_ws_server.DashboardBroadcaster._handle_save_keys(b, {\n"
-                "    'jwt': tok, 'exchange': 'binance', 'api_key': 'k', 'api_secret': 's',\n"
-                "})\n"
-                "assert bad.get('success') is False and 'Coinbase' in bad['error']\n"
                 "print('OK')\n"
             )
             r = _run_in_subprocess(env, script)

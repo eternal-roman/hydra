@@ -1,4 +1,4 @@
-"""Flywheel tests — allocator, sleeves, ledger, evidence gate (v2.27)."""
+"""Flywheel tests — allocator, sleeves, ledger, and evidence gate."""
 
 import json
 import pathlib
@@ -59,17 +59,10 @@ def test_realized_vol_none_on_short_series():
 # ── allocator ────────────────────────────────────────────────────────────
 
 
-def test_allocate_never_opens_carry():
-    with tempfile.TemporaryDirectory() as td:
-        t = allocate({"BTC/USD": 1.0}, flywheel_dir=td)
-        assert t.carry == 0.0
-        assert "carry" not in " ".join(t.notes)
-
-
 def test_allocate_respects_min_cash():
     with tempfile.TemporaryDirectory() as td:
         t = allocate({"BTC/USD": 1.0}, flywheel_dir=td)
-        deployed = sum(t.trend.values()) + t.carry + t.engine
+        deployed = sum(t.trend.values()) + t.engine
         assert deployed <= 1.0 - MIN_CASH + 1e-9
         assert abs(deployed + t.cash - 1.0) < 1e-6
         assert "BTC/USD" in t.trend
@@ -79,7 +72,6 @@ def test_allocate_zero_exposure_goes_to_cash():
     with tempfile.TemporaryDirectory() as td:
         t = allocate({"BTC/USD": 0.0}, flywheel_dir=td)
         assert sum(t.trend.values()) == 0.0
-        assert t.carry == 0.0
         assert t.cash > 0.9
 
 
@@ -125,23 +117,9 @@ def test_engine_sleeve_unlocks_only_on_passing_evidence():
 # ── ledger ───────────────────────────────────────────────────────────────
 
 
-def test_saved_carry_notional_is_cleared_on_load():
-    with tempfile.TemporaryDirectory() as td:
-        e1 = FlywheelEngine(root=td, initial_equity=10_000.0)
-        e1.ledger.carry_notional = 2_500.0
-        e1.ledger.equity = 10_000.0
-        e1.save_state(Targets(trend={"BTC/USD": 0.1}, carry=0.35, cash=0.55))
-        e2 = FlywheelEngine(root=td)
-        assert e2.ledger.carry_notional == 0.0
-        assert e2.ledger.equity == 10_000.0
-        raw = json.loads(pathlib.Path(e2._state_path()).read_text(encoding="utf-8"))
-        assert raw["ledger"]["carry_notional"] == 0.0
-        assert raw["targets"]["carry"] == 0.0
-
-
 def test_rebalance_charges_fee_on_turnover():
     led = Ledger(equity=10_000.0, peak_equity=10_000.0)
-    t = Targets(trend={"BTC/USD": 0.5}, carry=0.0, cash=0.5)
+    t = Targets(trend={"BTC/USD": 0.5}, cash=0.5)
     mark_and_rebalance(led, t, {"BTC/USD": 100.0}, {"BTC/USD": 100.0}, cash_apy_pct=0.0)
     assert abs(led.fees_paid - 5_000.0 * 0.0016) < 1e-6
     assert abs(led.trend_units["BTC/USD"] - 50.0) < 1e-9
@@ -150,39 +128,22 @@ def test_rebalance_charges_fee_on_turnover():
 
 def test_rebalance_band_prevents_fee_churn():
     led = Ledger(equity=10_000.0, peak_equity=10_000.0, trend_units={"BTC/USD": 50.0})
-    t = Targets(trend={"BTC/USD": 0.51}, carry=0.0, cash=0.49)  # 1% off target
+    t = Targets(trend={"BTC/USD": 0.51}, cash=0.49)  # 1% off target
     mark_and_rebalance(led, t, {"BTC/USD": 100.0}, {"BTC/USD": 100.0}, cash_apy_pct=0.0)
     assert led.fees_paid == 0.0
     assert led.trend_units["BTC/USD"] == 50.0
 
 
-def test_saved_carry_does_not_accrue_or_reopen():
-    led = Ledger(
-        equity=10_000.0,
-        peak_equity=10_000.0,
-        carry_notional=1_000.0,
-        funding_collected=4.0,
-        staking_collected=2.0,
-    )
-    t = Targets(trend={}, carry=0.5, cash=0.5)
-    mark_and_rebalance(led, t, {}, {}, cash_apy_pct=0.0)
-    assert led.carry_notional == 0.0
-    assert led.funding_collected == 4.0
-    assert led.staking_collected == 2.0
-    assert led.fees_paid == 0.0
-    assert led.equity == 10_000.0
-
-
 def test_price_move_marks_trend_position():
     led = Ledger(equity=10_000.0, peak_equity=10_000.0, trend_units={"BTC/USD": 10.0})
-    t = Targets(trend={"BTC/USD": 0.1}, carry=0.0, cash=0.9)
+    t = Targets(trend={"BTC/USD": 0.1}, cash=0.9)
     mark_and_rebalance(led, t, {"BTC/USD": 110.0}, {"BTC/USD": 100.0}, cash_apy_pct=0.0)
     assert led.equity > 10_000.0 + 90.0  # +$100 mark minus small rebalance fee
 
 
 def test_drawdown_tracked():
     led = Ledger(equity=10_000.0, peak_equity=10_000.0, trend_units={"BTC/USD": 10.0})
-    t = Targets(trend={"BTC/USD": 0.1}, carry=0.0, cash=0.9)
+    t = Targets(trend={"BTC/USD": 0.1}, cash=0.9)
     mark_and_rebalance(led, t, {"BTC/USD": 90.0}, {"BTC/USD": 100.0}, cash_apy_pct=0.0)
     assert led.max_drawdown_pct > 0.9
 
@@ -207,36 +168,10 @@ def test_fresh_engine_uses_initial_equity():
         assert e.ledger.equity == 40_000.0
 
 
-def test_double_tick_same_day_does_not_double_accrue():
-    with tempfile.TemporaryDirectory() as td:
-        e = FlywheelEngine(root=td, initial_equity=10_000.0)
-        e.ledger.carry_notional = 1_000.0
-        # Force a synthetic tick day without needing sqlite history.
-        day = 20_000
-        e.ledger.last_tick_day = None
-        from hydra_flywheel import Targets, mark_and_rebalance
-
-        t = Targets(trend={}, carry=0.1, cash=0.9)
-        mark_and_rebalance(e.ledger, t, {}, {}, cash_apy_pct=0.0)
-        assert e.ledger.carry_notional == 0.0
-        assert e.ledger.funding_collected == 0.0
-        e.ledger.last_tick_day = day
-        funding_before = e.ledger.funding_collected
-        days_before = e.ledger.days
-        # Second application of the same day guard lives on tick(); unit-test
-        # the guard contract: same last_tick_day → no further mark.
-        assert e.ledger.last_tick_day == day
-        # Simulate tick skip path
-        if e.ledger.last_tick_day == day:
-            pass  # no mark
-        assert e.ledger.funding_collected == funding_before
-        assert e.ledger.days == days_before
-
-
 def test_apply_targets_records_without_orders():
     with tempfile.TemporaryDirectory() as td:
         e = FlywheelEngine(root=td)
-        t = Targets(trend={"BTC/USD": 0.2}, carry=0.1, cash=0.7)
+        t = Targets(trend={"BTC/USD": 0.2}, cash=0.8)
         out = e.apply_targets(t)
         assert out is t
         assert e._last_targets is t
@@ -274,21 +209,22 @@ def test_daily_closes_missing_db_returns_empty():
 
 def test_double_tick_skips_second_mark_same_day():
     with tempfile.TemporaryDirectory() as td:
-        e = FlywheelEngine(root=td, initial_equity=10_000.0)
-        e.ledger.carry_notional = 1_000.0
+        e = FlywheelEngine(root=td, initial_equity=10_000.0, cash_apy_pct=4.0)
         day_ts = 20_000 * 86_400
         e.tick(end_ts=day_ts, persist=False)
         days1 = e.ledger.days
-        fund1 = e.ledger.funding_collected
+        interest1 = e.ledger.cash_interest
+        assert days1 == 1
+        assert interest1 > 0.0
         e.tick(end_ts=day_ts + 100, persist=False)  # same UTC day
         assert e.ledger.days == days1
-        assert e.ledger.funding_collected == fund1
+        assert e.ledger.cash_interest == interest1
 
 
 def test_rebalance_liquidates_and_prunes_untargeted_assets():
     # Priced untargeted asset liquidates to 0 with turnover fee and is dropped.
     led = Ledger(equity=10_000.0, trend_units={"BTC/USD": 0.05, "ALT/USD": 10.0})
-    t = Targets(trend={"BTC/USD": 0.25}, carry=0.0, cash=0.75)
+    t = Targets(trend={"BTC/USD": 0.25}, cash=0.75)
     mark_and_rebalance(
         led,
         t,

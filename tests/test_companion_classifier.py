@@ -60,10 +60,13 @@ def test_empty_default():
 
 def test_unmatched_question_defaults_to_market():
     c = IntentClassifier()
-    r = c.classify("do you think i should think about this")
-    # 'think' isn't a keyword, but the presence of the do/? form should
-    # still feel like a query
-    assert r.intent in ("small_talk", "market_state_query")
+    r = c.classify("where did the dog run?")
+    assert r.intent == "market_state_query"
+    assert r.confidence == 0.55
+
+    r2 = c.classify("the clouds look grey today")
+    assert r2.intent == "small_talk"
+    assert r2.method == "default"
 
 
 if __name__ == "__main__":

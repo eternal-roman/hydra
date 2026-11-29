@@ -271,51 +271,27 @@ class TestKrakenCliAckNoise:
         )
 
 
-# ═══════════════════════════════════════════════════════════════
-# RUNNER
-# ═══════════════════════════════════════════════════════════════
-
-
-def run_tests():
-    passed = 0
-    failed = 0
-    errors = []
-
-    test_classes = [
-        TestCandleStreamDispatch,
-        TestCandleStreamBuildCmd,
-        TestCandleStreamPaper,
-        TestCandleStreamLabel,
-    ]
-
-    for cls in test_classes:
-        instance = cls()
-        methods = [m for m in dir(instance) if m.startswith("test_")]
-        for method_name in sorted(methods):
-            test_name = f"{cls.__name__}.{method_name}"
-            try:
-                getattr(instance, method_name)()
-                passed += 1
-                print(f"  PASS  {test_name}")
-            except AssertionError as e:
-                failed += 1
-                errors.append((test_name, str(e)))
-                print(f"  FAIL  {test_name}: {e}")
-            except Exception as e:
-                failed += 1
-                errors.append((test_name, str(e)))
-                print(f"  FAIL  {test_name} (error): {e}")
-
-    print(f"\n  {'=' * 60}")
-    print(f"  CandleStream Tests: {passed}/{passed + failed} passed, {failed} failed")
-    print(f"  {'=' * 60}")
-    if errors:
-        print("\n  Failures:")
-        for name, err in errors:
-            print(f"    {name}: {err}")
-    return failed == 0
-
-
-if __name__ == "__main__":
-    success = run_tests()
-    sys.exit(0 if success else 1)
+def test_on_candle_callback_invoked():
+    stream = CandleStream(pairs=["BTC/USD"], paper=True)
+    received = []
+    stream.on_candle(lambda pair, candle: received.append((pair, candle)))
+    stream._on_message(
+        {
+            "channel": "ohlc",
+            "data": [
+                {
+                    "symbol": "BTC/USD",
+                    "open": 1,
+                    "high": 2,
+                    "low": 1,
+                    "close": 1.5,
+                    "volume": 10,
+                    "interval_begin": "2024-01-01T00:00:00.000Z",
+                }
+            ],
+        }
+    )
+    assert len(received) == 1
+    pair, candle = received[0]
+    assert pair == "BTC/USD"
+    assert candle["close"] == 1.5

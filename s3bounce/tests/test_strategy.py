@@ -121,10 +121,7 @@ def test_gate_matches_fixture_scores():
     for s in fix["setups"]:
         if s["bounce_idx"] <= MIN_BARS + 5:
             continue
-        strat, _, now = make_strategy(cut_bars=None)
-        # evaluate at the historical cut: truncate by the bounce day
-        strat2, fixes, now2 = make_strategy(cut_bars=None)
-        del strat, now
+        _, fixes, _ = make_strategy(cut_bars=None)
         cut_day = fix["bars"][s["bounce_idx"]]["ts"] // 86400
         strat3 = S3Strategy(load_artifact())
         for p, f in fixes.items():

@@ -149,12 +149,7 @@ class TestDemoMode(unittest.TestCase):
                 demo=True,
             )
             agent._snapshot_dir = td
-            # Re-run the post-engine init merge path explicitly.
-            if agent.demo:
-                pass  # constructor already skipped merge
-            else:
-                self.fail("demo flag not set")
-
+            self.assertTrue(agent.demo)
             self.assertEqual(agent.order_journal, [])
             agent.order_journal.append({"order_ref": {"order_id": "DEMO-1"}})
             agent._save_snapshot()  # must be no-op
@@ -184,28 +179,6 @@ class TestDemoMode(unittest.TestCase):
         usd = dash.get("balance_usd") or {}
         self.assertEqual(usd.get("assets") or [], [])
         self.assertEqual(float(usd.get("total_usd") or 0), 0.0)
-
-    def test_dashboard_kraken_account_empty_copy_not_stuck_loading(self):
-        """App.jsx: Loading only pre-tick; demo/empty after load have honest copy."""
-        from pathlib import Path
-
-        src = (
-            Path(__file__)
-            .resolve()
-            .parent.parent.joinpath("dashboard", "src", "App.jsx")
-            .read_text(encoding="utf-8")
-        )
-        self.assertIn("function krakenAccountEmptyCopy", src)
-        self.assertIn("Offline demo — no exchange account", src)
-        self.assertIn('return connected ? "Loading..." : "No balances"', src)
-        self.assertIn('if (demo) return "Offline demo — no exchange account"', src)
-        self.assertIn("function heartbeatDisplayLabel", src)
-        self.assertIn('if (hb.why === "missing") return "no heartbeat"', src)
-        self.assertIn(
-            "Research verdict: the order-flow classifier failed on this asset. "
-            "Display only, not a runtime crash",
-            src,
-        )
 
 
 if __name__ == "__main__":

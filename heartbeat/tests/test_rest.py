@@ -79,7 +79,6 @@ def test_trades_pagination_complete():
 def test_trades_pagination_stall_is_complete_no_more_data():
     pages = [([_trade_row(10.0, tid=1)], 555), ([], 555)]  # cursor stops moving
     r = FakeRest(pages)
-    r.pages[0] = ([_trade_row(10.0, tid=1)], 555)
     trades, complete = r.trades_range("BTC/USD", 10.0, 20.0)
     assert complete and len(trades) == 1
 
@@ -92,12 +91,19 @@ def test_trades_pagination_incomplete_flags_false():
 
 
 def test_error_payload_raises():
-    class ErrRest(KrakenRest):
-        def __init__(self):
-            super().__init__(rate_per_s=1000, burst=10, max_retries=0)
+    class FakeResponse:
+        status_code = 200
 
-        def _get(self, path, params):
-            raise KrakenRestError("kraken error: EQuery:Unknown asset pair")
+        def raise_for_status(self):
+            pass
 
-    with pytest.raises(KrakenRestError):
-        ErrRest().ohlc("NOPE/USD", "1h")
+        def json(self):
+            return {"error": ["EQuery:Unknown asset pair"], "result": {}}
+
+    class FakeSession:
+        def get(self, url, params=None, timeout=30):
+            return FakeResponse()
+
+    rest = KrakenRest(rate_per_s=1000, burst=10, session=FakeSession(), max_retries=0)
+    with pytest.raises(KrakenRestError, match="Unknown asset pair"):
+        rest.ohlc("NOPE/USD", "1h")
