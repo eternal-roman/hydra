@@ -196,6 +196,40 @@ jobs:
         run: python -m pytest tests/test_go_live_invariants.py -q --tb=line
       - name: Run breaker, guardrail, and verdict tests
         run: python -m pytest tests/test_breaker_capital_flows.py tests/test_guardrails_resilience.py tests/test_phantom_halt_release.py tests/test_decision_cycle.py tests/test_llm_verdict_merge.py tests/test_brain_free_execution.py tests/test_ai_cost_size.py tests/test_buy_limit_offset.py -q --tb=line
+      - name: Import indicator and quant modules
+        run: |
+          python -c "import hydra_engine"
+          python -c "import hydra_quant_rules"
+
+      - name: Run go-live plumbing gates
+        run: |
+          python scripts/go_live_gates.py --invariants-only
+          if [ -f hydra_history.sqlite ]; then
+            python scripts/go_live_gates.py
+          else
+            echo "No operator hydra_history.sqlite in this checkout. The 90d archive matrix was not run. The invariant check above did run."
+          fi
+
+  backtest-sqlite:
+    name: Backtest SQLite (Python)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      matrix:
+        python-version: ["3.11", "3.12"]
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Install Python dependencies
+        run: pip install -r requirements.txt
+
+      # Product layer: backtest truth and the SQLite history store.
+
       - name: Run backtest engine tests
         run: python -m pytest tests/test_backtest_engine.py -q --tb=line
       - name: Run backtest drift regression
@@ -212,21 +246,36 @@ jobs:
         run: python -m pytest tests/test_flywheel.py tests/test_friction_fee.py tests/test_demo_mode.py -q --tb=line
       - name: Run grok paper emulation tests
         run: python -m pytest tests/test_grok_paper_emulation.py tests/test_grok_paper_ledger.py tests/test_grok_paper_walk.py -q --tb=line
-      - name: Import indicator, quant, history, and backtest modules
+      - name: Import history store and backtest modules
         run: |
-          python -c "import hydra_engine"
-          python -c "import hydra_quant_rules"
           python -c "import hydra_history_store"
           python -c "import hydra_backtest"
 
-      - name: Run go-live plumbing gates
-        run: |
-          python scripts/go_live_gates.py --invariants-only
-          if [ -f hydra_history.sqlite ]; then
-            python scripts/go_live_gates.py
-          else
-            echo "No operator hydra_history.sqlite in this checkout. The 90d archive matrix was not run. The invariant check above did run."
-          fi
+  cex-adapters:
+    name: CEX Adapters (Python)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      matrix:
+        python-version: ["3.11", "3.12"]
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Install Python dependencies
+        run: pip install -r requirements.txt
+
+      # Paper only. These steps must not read a real exchange key.
+
+      - name: Kraken paper adapter (no auth)
+        run: python -m pytest tests/test_kraken_paper_adapter.py -q --tb=short
+
+      - name: Coinbase paper adapter (no auth)
+        run: python -m pytest tests/test_coinbase_paper_adapter.py -q --tb=short
 
   dashboard-build:
     name: Dashboard Build (Node)
