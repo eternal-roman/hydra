@@ -1,4 +1,5 @@
 """BUY size tracks whether expected profit covers the decision's API cost."""
+
 import os
 import pathlib
 import sys
@@ -18,7 +19,10 @@ def _engine():
 
 def _buy():
     return Signal(
-        SignalAction.BUY, 0.80, "test", Strategy.MOMENTUM,
+        SignalAction.BUY,
+        0.80,
+        "test",
+        Strategy.MOMENTUM,
         indicators={"price": 100.0, "atr_pct": 2.0},
     )
 
@@ -54,8 +58,13 @@ def test_sell_ignores_decision_cost():
     e.position.size = 1.0
     e.position.avg_entry = 90.0
     trade = e._maybe_execute(
-        Signal(SignalAction.SELL, 0.9, "exit", Strategy.MOMENTUM,
-               indicators={"price": 100.0, "atr_pct": 0.1}),
+        Signal(
+            SignalAction.SELL,
+            0.9,
+            "exit",
+            Strategy.MOMENTUM,
+            indicators={"price": 100.0, "atr_pct": 0.1},
+        ),
         decision_cost_usd=10_000.0,
     )
     assert trade is not None and trade.action == "SELL"

@@ -10,9 +10,7 @@ from pathlib import Path
 
 _HEARTBEAT_ROOT = Path(__file__).resolve().parents[1]
 _MONOREPO_DEFAULT = _HEARTBEAT_ROOT / "config" / "default.yaml"
-_PACKAGED_DEFAULT = (
-    _HEARTBEAT_ROOT / "src" / "heartbeat" / "resources" / "default.yaml"
-)
+_PACKAGED_DEFAULT = _HEARTBEAT_ROOT / "src" / "heartbeat" / "resources" / "default.yaml"
 
 
 def test_default_yaml_files_exist():

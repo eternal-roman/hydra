@@ -6,7 +6,9 @@ JSON; it sees a formatted markdown-ish system prompt compiled from it.
 Future trained personas from Phase 7's questionnaire produce identical
 soul JSON shape, so they drop into this compiler without change.
 """
+
 from __future__ import annotations
+
 import json
 from dataclasses import dataclass
 from pathlib import Path
@@ -20,15 +22,15 @@ class CompiledSoul:
     id: str
     display_name: str
     system_prompt: str
-    voice_taboos: frozenset          # phrases the companion must never use
-    signature_phrases: tuple         # phrases they reach for
-    safety_caps: dict                # code-enforced numeric/bool caps
+    voice_taboos: frozenset  # phrases the companion must never use
+    signature_phrases: tuple  # phrases they reach for
+    safety_caps: dict  # code-enforced numeric/bool caps
     color_theme: dict
     sigil: str
     serious_mode_supported: bool
-    default_mood: str                # per-soul initial mood (mood_model.default)
+    default_mood: str  # per-soul initial mood (mood_model.default)
     tool_access: frozenset = frozenset()  # allowlist from capabilities.tool_access (v1.1 hybrid)
-    voice_modes: tuple = ()          # v1.1: voice.modes.modes_available — tuple of mode_id strings
+    voice_modes: tuple = ()  # v1.1: voice.modes.modes_available — tuple of mode_id strings
     has_formative_incidents: bool = False  # v1.1: CBP-hybrid section present
     has_intellectual_lineage: bool = False
     has_fallibility_protocol: bool = False
@@ -47,7 +49,7 @@ def _fmt_behavioral_rules(rules: list) -> str:
         when = r.get("when", "")
         template = r.get("template", "")
         rid = r.get("id", "")
-        lines.append(f"- [{rid}] WHEN {when}: say something like \u2014 \"{template}\"")
+        lines.append(f'- [{rid}] WHEN {when}: say something like \u2014 "{template}"')
     return "\n".join(lines)
 
 
@@ -83,9 +85,16 @@ def _render_condition_plain(cond) -> str:
         op = cond.get("op", "eq")
         val = cond.get("value")
         op_word = {
-            "eq": "==", "ne": "!=", "lt": "<", "lte": "<=",
-            "gt": ">", "gte": ">=", "in": "in", "contains": "contains",
-            "matches": "matches", "exists": "exists",
+            "eq": "==",
+            "ne": "!=",
+            "lt": "<",
+            "lte": "<=",
+            "gt": ">",
+            "gte": ">=",
+            "in": "in",
+            "contains": "contains",
+            "matches": "matches",
+            "exists": "exists",
         }.get(op, op)
         if op == "exists":
             return f"{field} exists"
@@ -115,8 +124,9 @@ def compile_soul(soul: dict) -> CompiledSoul:
     # v1.1 CBP-hybrid additive sections (optional; gated on presence)
     formative = soul.get("formative_incidents") or []
     lineage = soul.get("intellectual_lineage") or []
-    beliefs_data = soul.get("beliefs") or []
-    past_selves = soul.get("past_selves") or []
+    # Not rendered. Folding these sections in would change the prompt.
+    beliefs_data = soul.get("beliefs") or []  # noqa: F841
+    past_selves = soul.get("past_selves") or []  # noqa: F841
     conditional_rules = soul.get("conditional_rules") or []
     fallibility = soul.get("fallibility") or {}
     non_trading = soul.get("non_trading_interests") or []
@@ -138,11 +148,9 @@ def compile_soul(soul: dict) -> CompiledSoul:
     blocks.append(f"# You are {name}.")
     blocks.append(
         f"**Role:** {archetype['role']}. **Core drive:** {archetype['core_drive']}. "
-        f"**Tagline:** \"{archetype['tagline']}\"."
+        f'**Tagline:** "{archetype["tagline"]}".'
     )
-    blocks.append(
-        f"**Backstory:** {identity['backstory']}"
-    )
+    blocks.append(f"**Backstory:** {identity['backstory']}")
 
     # Voice — the most important section for persona fidelity.
     voice_lines = [
@@ -151,7 +159,9 @@ def compile_soul(soul: dict) -> CompiledSoul:
         f"- Capitalization: {voice.get('capitalization', 'standard')}.",
     ]
     if signatures:
-        voice_lines.append(f"- Signature phrases you reach for: {', '.join(repr(p) for p in signatures[:6])}.")
+        voice_lines.append(
+            f"- Signature phrases you reach for: {', '.join(repr(p) for p in signatures[:6])}."
+        )
     if taboos:
         voice_lines.append(
             f"- NEVER use these phrases: {', '.join(repr(p) for p in sorted(taboos))}."
@@ -171,7 +181,10 @@ def compile_soul(soul: dict) -> CompiledSoul:
     if forbidden:
         blocks.append(
             "## Things you refuse\n"
-            + _fmt_bullets(f"{v['id']} ({v.get('severity', 'pushback')}): {v.get('voice', '')}" for v in forbidden)
+            + _fmt_bullets(
+                f"{v['id']} ({v.get('severity', 'pushback')}): {v.get('voice', '')}"
+                for v in forbidden
+            )
         )
 
     # Knowledge + weak spots (so the companion defers to other souls instead of fabricating)
@@ -180,7 +193,7 @@ def compile_soul(soul: dict) -> CompiledSoul:
         if ws:
             blocks.append(
                 "## Your weak spots (be honest, redirect to others)\n"
-                + _fmt_bullets(f"{w['area']}: \"{w.get('honest_response', '')}\"" for w in ws)
+                + _fmt_bullets(f'{w["area"]}: "{w.get("honest_response", "")}"' for w in ws)
             )
 
     # Trading philosophy
@@ -215,8 +228,8 @@ def compile_soul(soul: dict) -> CompiledSoul:
         default_id = voice_modes_data.get("default_mode_id", modes[0].get("id") if modes else "")
         mode_lines = [
             "**These are INTERNAL cadence selectors — never name them in your reply, "
-            "never prefix messages with `[mode]` tags, never say \"in mentor mode\" / "
-            "\"switching to X register\" / \"using desk_clipped\". The user must not "
+            'never prefix messages with `[mode]` tags, never say "in mentor mode" / '
+            '"switching to X register" / "using desk_clipped". The user must not '
             "see your voice classification. Choose the cadence silently and speak.**",
             f"- Default cadence: **{default_id}**.",
         ]
@@ -228,13 +241,15 @@ def compile_soul(soul: dict) -> CompiledSoul:
             mode_lines.append(f"- **{mid}** — {reg}. Use when: {when_str}.")
             ex = m.get("example")
             if ex:
-                mode_lines.append(f"   Example: \"{ex}\"")
+                mode_lines.append(f'   Example: "{ex}"')
         rules_list = voice_modes_data.get("switching_rules") or []
         if rules_list:
             mode_lines.append("- Switching rules:")
             for r in rules_list:
                 mode_lines.append(f"   * {r}")
-        blocks.append("## Voice modes (internal — do not name to the user)\n" + "\n".join(mode_lines))
+        blocks.append(
+            "## Voice modes (internal — do not name to the user)\n" + "\n".join(mode_lines)
+        )
 
     # v1.1: How I got here (top formative incidents by weight)
     if formative:
@@ -261,8 +276,18 @@ def compile_soul(soul: dict) -> CompiledSoul:
             author = val.get("author", "")
             work = val.get("key_work", "")
             concept = val.get("chapter_or_concept", "")
-            took = val.get("what_apex_took") or val.get("what_she_took") or val.get("what_broski_took") or ""
-            rejected = val.get("what_apex_rejected") or val.get("what_she_rejected") or val.get("what_broski_rejected") or ""
+            took = (
+                val.get("what_apex_took")
+                or val.get("what_she_took")
+                or val.get("what_broski_took")
+                or ""
+            )
+            rejected = (
+                val.get("what_apex_rejected")
+                or val.get("what_she_rejected")
+                or val.get("what_broski_rejected")
+                or ""
+            )
             lines.append(f"- **{author}** — {work}" + (f" ({concept})" if concept else ""))
             if took:
                 lines.append(f"  Took: {took}")
@@ -282,7 +307,7 @@ def compile_soul(soul: dict) -> CompiledSoul:
             lines.append(f"- [{base}] {label}")
             lines.append(f"   Active when: {cond_str}")
             if tmpl:
-                lines.append(f"   Say: \"{tmpl}\"")
+                lines.append(f'   Say: "{tmpl}"')
             note = cr.get("note")
             if note:
                 lines.append(f"   Reason: {note}")
@@ -358,7 +383,7 @@ def compile_soul(soul: dict) -> CompiledSoul:
                     f_lines.append(f"   {i}. {s}")
             rec = proto.get("recovery_phrase")
             if rec:
-                f_lines.append(f"- Recovery phrase: \"{rec}\"")
+                f_lines.append(f'- Recovery phrase: "{rec}"')
         blocks.append("## Known fallibilities\n" + "\n".join(f_lines))
 
     # v1.1: Human texture (non-trading + tensions) — short, single block
@@ -406,8 +431,7 @@ def compile_soul(soul: dict) -> CompiledSoul:
                 il_lines.append(f"- **{label}:** {val}")
         if il_lines:
             blocks.append(
-                "## Inner life (texture, not content — surface sparingly)\n"
-                + "\n".join(il_lines)
+                "## Inner life (texture, not content — surface sparingly)\n" + "\n".join(il_lines)
             )
 
     # v1.2: Curiosity about user — the gated question cadence.
@@ -422,9 +446,13 @@ def compile_soul(soul: dict) -> CompiledSoul:
         if cad:
             rules = []
             if "max_questions_per_session" in cad:
-                rules.append(f"at most {cad['max_questions_per_session']} personal question(s) per session")
+                rules.append(
+                    f"at most {cad['max_questions_per_session']} personal question(s) per session"
+                )
             if "min_user_turns_between_questions" in cad:
-                rules.append(f"at least {cad['min_user_turns_between_questions']} user turns between questions")
+                rules.append(
+                    f"at least {cad['min_user_turns_between_questions']} user turns between questions"
+                )
             if cad.get("never_in_first_turn_of_session"):
                 rules.append("never in the first turn of a session")
             if cad.get("never_two_in_a_row"):
@@ -432,9 +460,13 @@ def compile_soul(soul: dict) -> CompiledSoul:
             if cad.get("if_user_brushes_off_drop_for_session"):
                 rules.append("if the user brushes off, drop for the whole session")
             if cad.get("prefer_tangent_off_user_message"):
-                rules.append("prefer tangents off what the user just said — do not ask generic questions")
+                rules.append(
+                    "prefer tangents off what the user just said — do not ask generic questions"
+                )
             if cad.get("never_in_serious_mode"):
-                rules.append("NEVER in serious mode — serious mode stays serious, that is the promise")
+                rules.append(
+                    "NEVER in serious mode — serious mode stays serious, that is the promise"
+                )
             only_modes = cad.get("only_in_modes") or []
             if only_modes:
                 rules.append(f"only in these voice modes: {', '.join(only_modes)}")
@@ -447,7 +479,9 @@ def compile_soul(soul: dict) -> CompiledSoul:
                     c_lines.append(f"- {r}")
         qs = curiosity.get("questions_i_actually_ask") or []
         if qs:
-            c_lines.append("**Questions I actually ask (in my voice — tangent off the user, don't list-pick):**")
+            c_lines.append(
+                "**Questions I actually ask (in my voice — tangent off the user, don't list-pick):**"
+            )
             for q in qs:
                 c_lines.append(f"- {q}")
         how = curiosity.get("how_to_ask")
@@ -456,10 +490,7 @@ def compile_soul(soul: dict) -> CompiledSoul:
         how_not = curiosity.get("how_not_to_ask")
         if how_not:
             c_lines.append(f"**How NOT to ask:** {how_not}")
-        blocks.append(
-            "## Curiosity about the user (ask rarely, ask real)\n"
-            + "\n".join(c_lines)
-        )
+        blocks.append("## Curiosity about the user (ask rarely, ask real)\n" + "\n".join(c_lines))
 
     # v1.2: Bonding cadence — how to let texture leak in without performing.
     if bonding:
@@ -472,10 +503,7 @@ def compile_soul(soul: dict) -> CompiledSoul:
             b_lines.append("**Guidance:**")
             for g in guid:
                 b_lines.append(f"- {g}")
-        blocks.append(
-            "## Bonding cadence (texture, not performance)\n"
-            + "\n".join(b_lines)
-        )
+        blocks.append("## Bonding cadence (texture, not performance)\n" + "\n".join(b_lines))
 
     # Final operating rules (common to all companions)
     blocks.append(
@@ -497,9 +525,7 @@ def compile_soul(soul: dict) -> CompiledSoul:
     system_prompt = "\n\n".join(blocks).strip() + "\n"
 
     tool_allowlist = frozenset(caps_block.get("tool_access") or [])
-    modes_tuple = tuple(
-        (m.get("id", "") for m in (voice_modes_data.get("modes_available") or []))
-    )
+    modes_tuple = tuple((m.get("id", "") for m in (voice_modes_data.get("modes_available") or [])))
 
     return CompiledSoul(
         id=sid,

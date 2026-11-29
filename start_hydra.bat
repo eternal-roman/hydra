@@ -2,6 +2,10 @@
 title HYDRA Trading Agent
 cd /d "%~dp0"
 
+REM Point HYDRA_ENV_PATH, HYDRA_AUTH_DB_PATH and HYDRA_AUTH_STATE_PATH at
+REM the active files. An existing repo copy wins. Paths only, never values.
+for /f "usebackq delims=" %%L in (`python -m hydra_platform --export-cmd`) do set "%%L"
+
 echo ========================================
 echo  HYDRA - Auto-Restart Launcher
 echo ========================================

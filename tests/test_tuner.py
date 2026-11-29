@@ -5,19 +5,19 @@ Bayesian updating, clamping, shift direction, and engine integration.
 All tests use deterministic synthetic trade data.
 """
 
-import sys
-import os
 import json
+import os
+import sys
 import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from hydra_tuner import ParameterTracker, DEFAULT_PARAMS, PARAM_BOUNDS, SHIFT_RATE, MIN_OBSERVATIONS
 from hydra_engine import HydraEngine
-
+from hydra_tuner import DEFAULT_PARAMS, MIN_OBSERVATIONS, PARAM_BOUNDS, ParameterTracker
 
 # ═══════════════════════════════════════════════════════════════
 # HELPERS
 # ═══════════════════════════════════════════════════════════════
+
 
 def make_tracker(pair="SOL/USDC", tmpdir=None):
     """Create a tracker with a temp save directory."""
@@ -38,6 +38,7 @@ def record_trades(tracker, n_wins=20, n_losses=10, win_params=None, loss_params=
 # ═══════════════════════════════════════════════════════════════
 # 1. INITIALIZATION & DEFAULTS
 # ═══════════════════════════════════════════════════════════════
+
 
 class TestInit:
     def test_default_params(self):
@@ -68,6 +69,7 @@ class TestInit:
 # 2. TRADE RECORDING
 # ═══════════════════════════════════════════════════════════════
 
+
 class TestRecording:
     def test_record_appends(self):
         t = make_tracker()
@@ -84,7 +86,10 @@ class TestRecording:
 
     def test_params_snapshot_stored(self):
         t = make_tracker()
-        params = {"volatile_atr_mult": 3.5, **{k: v for k, v in DEFAULT_PARAMS.items() if k != "volatile_atr_mult"}}
+        params = {
+            "volatile_atr_mult": 3.5,
+            **{k: v for k, v in DEFAULT_PARAMS.items() if k != "volatile_atr_mult"},
+        }
         t.record_trade(params, "SELL", "win", 5.0)
         assert t.observations[0]["params"]["volatile_atr_mult"] == 3.5
 
@@ -92,6 +97,7 @@ class TestRecording:
 # ═══════════════════════════════════════════════════════════════
 # 3. UPDATE — MINIMUM OBSERVATIONS GUARD
 # ═══════════════════════════════════════════════════════════════
+
 
 class TestMinObservations:
     def test_no_update_below_minimum(self):
@@ -108,7 +114,7 @@ class TestMinObservations:
         t = make_tracker()
         record_trades(t, n_wins=15, n_losses=5)
         assert len(t.observations) == 20
-        result = t.update()
+        _result = t.update()
         assert t.update_count == 1
         # Observations should be cleared after update
         assert len(t.observations) == 0
@@ -145,6 +151,7 @@ class TestMinObservations:
 # ═══════════════════════════════════════════════════════════════
 # 4. BAYESIAN UPDATE — SHIFT DIRECTION
 # ═══════════════════════════════════════════════════════════════
+
 
 class TestShiftDirection:
     def test_shifts_toward_winning_values(self):
@@ -203,6 +210,7 @@ class TestShiftDirection:
 # 5. CLAMPING
 # ═══════════════════════════════════════════════════════════════
 
+
 class TestClamping:
     def test_min_confidence_floor_is_product_floor(self):
         """Tuned files cannot install the old 0.55 research floor."""
@@ -230,12 +238,15 @@ class TestClamping:
         t.update()
         for key in DEFAULT_PARAMS:
             lo, hi = PARAM_BOUNDS[key]
-            assert lo <= t.current_params[key] <= hi, f"{key}: {t.current_params[key]} not in [{lo}, {hi}]"
+            assert lo <= t.current_params[key] <= hi, (
+                f"{key}: {t.current_params[key]} not in [{lo}, {hi}]"
+            )
 
 
 # ═══════════════════════════════════════════════════════════════
 # 6. PERSISTENCE (SAVE / LOAD)
 # ═══════════════════════════════════════════════════════════════
+
 
 class TestPersistence:
     def test_save_and_load(self):
@@ -248,7 +259,10 @@ class TestPersistence:
 
         # Load from same path
         t2 = ParameterTracker(pair="SOL/USDC", save_dir=d)
-        assert abs(t2.current_params["volatile_atr_mult"] - t1.current_params["volatile_atr_mult"]) < 1e-8
+        assert (
+            abs(t2.current_params["volatile_atr_mult"] - t1.current_params["volatile_atr_mult"])
+            < 1e-8
+        )
         assert t2.update_count == 1
 
     def test_load_clamps_invalid_saved_values(self):
@@ -270,8 +284,9 @@ class TestPersistence:
         assert t.current_params == DEFAULT_PARAMS
         # v2.15.0: corrupt file is quarantined, not silently re-read.
         assert not os.path.exists(path)
-        rejected = [f for f in os.listdir(d) if f.startswith(
-            "hydra_params_SOL_USDC.json.rejected.")]
+        rejected = [
+            f for f in os.listdir(d) if f.startswith("hydra_params_SOL_USDC.json.rejected.")
+        ]
         assert len(rejected) == 1
 
     def test_load_quarantines_non_object_top_level(self):
@@ -288,9 +303,9 @@ class TestPersistence:
         path = os.path.join(d, "hydra_params_SOL_USDC.json")
         # volatile_atr_mult bounds are (0.5, 4.0); write 99.0
         import json as _j
+
         with open(path, "w") as f:
-            _j.dump({"params": {"volatile_atr_mult": 99.0},
-                     "update_count": 5}, f)
+            _j.dump({"params": {"volatile_atr_mult": 99.0}, "update_count": 5}, f)
         t = ParameterTracker(pair="SOL/USDC", save_dir=d)
         lo, hi = PARAM_BOUNDS["volatile_atr_mult"]
         assert lo <= t.current_params["volatile_atr_mult"] <= hi
@@ -300,8 +315,7 @@ class TestPersistence:
         d = tempfile.mkdtemp()
         path = os.path.join(d, "hydra_params_SOL_USDC.json")
         with open(path, "w") as f:
-            json.dump({"params": {"min_confidence_threshold": 0.55},
-                       "update_count": 2}, f)
+            json.dump({"params": {"min_confidence_threshold": 0.55}, "update_count": 2}, f)
         t = ParameterTracker(pair="SOL/USDC", save_dir=d)
         assert t.current_params["min_confidence_threshold"] == 0.65
         assert t.update_count == 2
@@ -310,12 +324,12 @@ class TestPersistence:
         d = tempfile.mkdtemp()
         path = os.path.join(d, "hydra_params_SOL_USDC.json")
         import json as _j
+
         with open(path, "w") as f:
             _j.dump({"params": {"volatile_atr_mult": "NaN"}}, f)
         t = ParameterTracker(pair="SOL/USDC", save_dir=d)
         # Default is restored for the NaN param
-        assert t.current_params["volatile_atr_mult"] == DEFAULT_PARAMS[
-            "volatile_atr_mult"]
+        assert t.current_params["volatile_atr_mult"] == DEFAULT_PARAMS["volatile_atr_mult"]
 
     def test_reset_deletes_file(self):
         d = tempfile.mkdtemp()
@@ -336,6 +350,7 @@ class TestPersistence:
 # ═══════════════════════════════════════════════════════════════
 # 7. ENGINE INTEGRATION
 # ═══════════════════════════════════════════════════════════════
+
 
 class _FrictionGateOff:
     """Disable the v2.27 friction expectancy gate for the duration of a block.
@@ -394,16 +409,19 @@ class TestEngineIntegration:
         hydra_params_<pair>.json) are clamped to PARAM_BOUNDS, never applied
         raw. Guards audit-2026-05-28 finding #6."""
         from hydra_tuner import PARAM_BOUNDS
+
         engine = HydraEngine(initial_balance=10000, asset="BTC/USD")
-        engine.apply_tuned_params({
-            "volatile_atr_mult": 99.0,            # >> hi 3.0
-            "min_confidence_threshold": 0.55,     # old floor, now below 0.65
-            "trend_ema_ratio": 0.5,               # << lo 1.001
-        })
-        assert engine.volatile_atr_mult == PARAM_BOUNDS["volatile_atr_mult"][1]   # 3.0
+        engine.apply_tuned_params(
+            {
+                "volatile_atr_mult": 99.0,  # >> hi 3.0
+                "min_confidence_threshold": 0.55,  # old floor, now below 0.65
+                "trend_ema_ratio": 0.5,  # << lo 1.001
+            }
+        )
+        assert engine.volatile_atr_mult == PARAM_BOUNDS["volatile_atr_mult"][1]  # 3.0
         assert engine.sizer.min_confidence == 0.65
         assert engine.sizer.min_confidence == PARAM_BOUNDS["min_confidence_threshold"][0]
-        assert engine.trend_ema_ratio == PARAM_BOUNDS["trend_ema_ratio"][0]       # 1.001
+        assert engine.trend_ema_ratio == PARAM_BOUNDS["trend_ema_ratio"][0]  # 1.001
 
     def test_apply_tuned_params_boundary_band_applies(self):
         """Boundary-valid RSI bands (lower at its ceiling, upper at its floor)
@@ -413,12 +431,14 @@ class TestEngineIntegration:
         non-overlapping bounds (lower<=45 < 55<=upper) it cannot be tripped via
         clamped input, which this test documents."""
         engine = HydraEngine(initial_balance=10000, asset="BTC/USD")
-        engine.apply_tuned_params({
-            "momentum_rsi_lower": 45.0,        # ceiling of (10, 45)
-            "momentum_rsi_upper": 55.0,        # floor of (55, 90)
-            "mean_reversion_rsi_buy": 45.0,
-            "mean_reversion_rsi_sell": 55.0,
-        })
+        engine.apply_tuned_params(
+            {
+                "momentum_rsi_lower": 45.0,  # ceiling of (10, 45)
+                "momentum_rsi_upper": 55.0,  # floor of (55, 90)
+                "mean_reversion_rsi_buy": 45.0,
+                "mean_reversion_rsi_sell": 55.0,
+            }
+        )
         assert engine.momentum_rsi_lower == 45.0
         assert engine.momentum_rsi_upper == 55.0
         assert engine.mean_reversion_rsi_buy == 45.0
@@ -429,10 +449,12 @@ class TestEngineIntegration:
         non-numeric values are skipped rather than crashing."""
         engine = HydraEngine(initial_balance=10000, asset="BTC/USD")
         before = engine.volatile_atr_mult
-        engine.apply_tuned_params({
-            "totally_unknown_key": 123.0,
-            "volatile_atr_mult": "not-a-number",
-        })
+        engine.apply_tuned_params(
+            {
+                "totally_unknown_key": 123.0,
+                "volatile_atr_mult": "not-a-number",
+            }
+        )
         assert engine.volatile_atr_mult == before  # unchanged, no crash
 
     def test_params_at_entry_stored_on_buy(self):
@@ -441,18 +463,26 @@ class TestEngineIntegration:
         # Feed enough data to generate signals
         for i in range(60):
             price = 95000 + i * 50
-            engine.ingest_candle({
-                "open": price - 10, "high": price + 100,
-                "low": price - 100, "close": price, "volume": 100,
-            })
+            engine.ingest_candle(
+                {
+                    "open": price - 10,
+                    "high": price + 100,
+                    "low": price - 100,
+                    "close": price,
+                    "volume": 100,
+                }
+            )
         # Position should start empty
         assert engine.position.params_at_entry is None
 
         # Force a buy by manipulating balance and position
         from hydra_engine import Signal, SignalAction, Strategy
+
         buy_signal = Signal(
-            action=SignalAction.BUY, confidence=0.8,
-            reason="test", strategy=Strategy.MOMENTUM,
+            action=SignalAction.BUY,
+            confidence=0.8,
+            reason="test",
+            strategy=Strategy.MOMENTUM,
         )
         with _FrictionGateOff():
             trade = engine._maybe_execute(buy_signal)
@@ -475,45 +505,60 @@ class TestEngineIntegration:
         engine = HydraEngine(initial_balance=10000, asset="BTC/USD")
         for i in range(60):
             price = 95000 + i * 50
-            engine.ingest_candle({
-                "open": price - 10, "high": price + 100,
-                "low": price - 100, "close": price, "volume": 100,
-            })
+            engine.ingest_candle(
+                {
+                    "open": price - 10,
+                    "high": price + 100,
+                    "low": price - 100,
+                    "close": price,
+                    "volume": 100,
+                }
+            )
 
         from hydra_engine import Signal, SignalAction, Strategy
+
         with _FrictionGateOff():
-            buy = Signal(action=SignalAction.BUY, confidence=0.8, reason="test", strategy=Strategy.MOMENTUM)
+            buy = Signal(
+                action=SignalAction.BUY, confidence=0.8, reason="test", strategy=Strategy.MOMENTUM
+            )
             engine._maybe_execute(buy)
 
         # Same defect as above: this body was gated on a BUY that the friction
         # gate always vetoed, so cleared-on-exit was never exercised either.
         assert engine.position.size > 0, "BUY did not execute — precondition"
         with _FrictionGateOff():
-            sell = Signal(action=SignalAction.SELL, confidence=0.9, reason="test", strategy=Strategy.MOMENTUM)
+            sell = Signal(
+                action=SignalAction.SELL, confidence=0.9, reason="test", strategy=Strategy.MOMENTUM
+            )
             engine._maybe_execute(sell)
         assert engine.position.size == 0.0
         assert engine.position.params_at_entry is None
 
     def test_tuned_params_affect_regime_detection(self):
         """Changed trend_ema_ratio should produce a different regime than default."""
-        from hydra_engine import RegimeDetector, Candle
+        from hydra_engine import Candle, RegimeDetector
 
         # Build a gentle uptrend: enough for EMA20 > EMA50 * 1.005 but not * 1.02
         prices = [100.0 + i * 0.10 for i in range(80)]
-        candles = [Candle(open=p - 0.1, high=p + 0.5, low=p - 0.5,
-                          close=p, volume=100.0, timestamp=float(i))
-                   for i, p in enumerate(prices)]
+        candles = [
+            Candle(
+                open=p - 0.1, high=p + 0.5, low=p - 0.5, close=p, volume=100.0, timestamp=float(i)
+            )
+            for i, p in enumerate(prices)
+        ]
 
         # Default ratio (1.005) — gentle trend should register as TREND_UP
-        regime_default = RegimeDetector.detect(candles, prices,
-                                               trend_ema_ratio=1.005)
+        regime_default = RegimeDetector.detect(candles, prices, trend_ema_ratio=1.005)
 
         # Strict ratio (1.02) — same data should NOT register as TREND_UP
-        regime_strict = RegimeDetector.detect(candles, prices,
-                                              trend_ema_ratio=1.02)
+        regime_strict = RegimeDetector.detect(candles, prices, trend_ema_ratio=1.02)
 
-        assert regime_default == "TREND_UP", f"Expected TREND_UP with default ratio, got {regime_default}"
-        assert regime_strict != "TREND_UP", f"Expected non-TREND_UP with strict ratio, got {regime_strict}"
+        assert regime_default == "TREND_UP", (
+            f"Expected TREND_UP with default ratio, got {regime_default}"
+        )
+        assert regime_strict != "TREND_UP", (
+            f"Expected non-TREND_UP with strict ratio, got {regime_strict}"
+        )
 
     def test_changes_log(self):
         t = make_tracker()
@@ -530,6 +575,7 @@ class TestEngineIntegration:
 # ═══════════════════════════════════════════════════════════════
 # TEST RUNNER
 # ═══════════════════════════════════════════════════════════════
+
 
 def run_tests():
     test_classes = [
@@ -566,9 +612,9 @@ def run_tests():
                 errors.append((cls.__name__, method_name, e))
                 print(f"  ERROR {cls.__name__}.{method_name}: {e}")
 
-    print(f"\n  {'='*60}")
+    print(f"\n  {'=' * 60}")
     print(f"  Tuner Tests: {passed}/{total} passed, {failed} failed")
-    print(f"  {'='*60}")
+    print(f"  {'=' * 60}")
 
     if errors:
         print("\n  FAILURES:")

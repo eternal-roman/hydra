@@ -31,6 +31,7 @@ is a different series the gate never tested.
 No file, a malformed file, or any failed condition leaves the pair on the
 current engine. Nothing here places orders or touches state.
 """
+
 from __future__ import annotations
 
 import calendar
@@ -74,6 +75,7 @@ def _asset(name: str) -> str:
     name = str(name or "").strip().upper()
     try:
         from hydra_pair_registry import normalize_asset
+
         return normalize_asset(name) or name
     except Exception:
         return name
@@ -168,8 +170,10 @@ def _asset_problem(name: str, label: str, asset, now: float, max_age: float) -> 
         return f"{label} gate result has no data end date"
     data_age = (now - end_ts) / 86400.0
     if data_age > max_age:
-        return (f"{label} gate data ends {data_age:.0f} days ago (limit {max_age:.0f}): "
-                "refresh the history and re-run run_strategy_gate.bat")
+        return (
+            f"{label} gate data ends {data_age:.0f} days ago (limit {max_age:.0f}): "
+            "refresh the history and re-run run_strategy_gate.bat"
+        )
     return None
 
 
@@ -181,29 +185,35 @@ def resolve_trend_sleeve(
     now: Optional[float] = None,
 ) -> Dict[str, SleeveDecision]:
     """Decide, per pair, whether the engine runs the trend sleeve."""
-    from hydra_engine import HydraEngine, SIZING_COMPETITION, trend_target_vol_setting
+    from hydra_engine import SIZING_COMPETITION, HydraEngine, trend_target_vol_setting
 
     env = os.environ if env is None else env
     pairs = list(pairs)
     raw_mode = env.get("HYDRA_TREND_SLEEVE")
     mode = sleeve_mode(raw_mode)
     if mode == "on":
-        return {p: SleeveDecision(True, "HYDRA_TREND_SLEEVE=1 (operator override)")
-                for p in pairs}
+        return {p: SleeveDecision(True, "HYDRA_TREND_SLEEVE=1 (operator override)") for p in pairs}
     if mode == "off":
         return {p: SleeveDecision(False, "HYDRA_TREND_SLEEVE=0") for p in pairs}
     if mode == "invalid":
-        return {p: SleeveDecision(False, f"HYDRA_TREND_SLEEVE={raw_mode!r} is not "
-                                         "auto, 1 or 0, so the sleeve stays off")
-                for p in pairs}
+        return {
+            p: SleeveDecision(
+                False,
+                f"HYDRA_TREND_SLEEVE={raw_mode!r} is not auto, 1 or 0, so the sleeve stays off",
+            )
+            for p in pairs
+        }
 
     path = gate_path or env.get("HYDRA_TREND_SLEEVE_GATE") or DEFAULT_GATE_PATH
     if report is None:
         report = load_gate_report(path)
     if report is None:
-        return {p: SleeveDecision(False, f"no gate result at {path}: run "
-                                         "run_strategy_gate.bat, then restart")
-                for p in pairs}
+        return {
+            p: SleeveDecision(
+                False, f"no gate result at {path}: run run_strategy_gate.bat, then restart"
+            )
+            for p in pairs
+        }
 
     generated = report.get("generated_at")
     generated = generated if isinstance(generated, str) else None
@@ -213,43 +223,57 @@ def resolve_trend_sleeve(
 
     verdict = report.get("verdict")
     if verdict == "INSUFFICIENT_DATA":
-        return {p: off("gate verdict INSUFFICIENT_DATA: it needs 5+ years of daily "
-                       "history per asset (build it once with python -m "
-                       "tools.bootstrap_history --zip <Kraken trade archive>)")
-                for p in pairs}
+        return {
+            p: off(
+                "gate verdict INSUFFICIENT_DATA: it needs 5+ years of daily "
+                "history per asset (build it once with python -m "
+                "tools.bootstrap_history --zip <Kraken trade archive>)"
+            )
+            for p in pairs
+        }
     if verdict != "PASS":
-        return {p: off(f"gate verdict {verdict} (needs PASS with the engine arms)")
-                for p in pairs}
+        return {p: off(f"gate verdict {verdict} (needs PASS with the engine arms)") for p in pairs}
     if report.get("significant") is not True:
         # The registration: a PASS without significance is the operator's
         # call (at reduced capital), not a decision the evidence makes.
-        return {p: off("gate PASS but not significant: operator's call "
-                       "(HYDRA_TREND_SLEEVE=1 to run it)") for p in pairs}
+        return {
+            p: off(
+                "gate PASS but not significant: operator's call (HYDRA_TREND_SLEEVE=1 to run it)"
+            )
+            for p in pairs
+        }
 
     now = time.time() if now is None else now
     max_age = _max_age_days(env)
     age = _age_days(generated, now)
     if age is None or age < -1.0 or age > max_age:
         shown = "unknown" if age is None else f"{age:.0f} days"
-        return {p: off(f"gate result too old or undated ({shown}; limit {max_age:.0f})")
-                for p in pairs}
+        return {
+            p: off(f"gate result too old or undated ({shown}; limit {max_age:.0f})") for p in pairs
+        }
 
     params = report.get("params")
     if not isinstance(params, dict):
         return {p: off("gate result has no params") for p in pairs}
     # The rules the sleeve trades with now. A conservative-mode engine caps
     # below the competition cap the gate tests, which is less exposure.
-    expected = {"resize_days": HydraEngine.SLEEVE_RESIZE_DAYS,
-                "resize_tol": HydraEngine.SLEEVE_RESIZE_TOL,
-                "long_at": HydraEngine.TREND_SCORE_LONG,
-                "cap": SIZING_COMPETITION["max_position_pct"],
-                "target_vol": trend_target_vol_setting(env)}
+    expected = {
+        "resize_days": HydraEngine.SLEEVE_RESIZE_DAYS,
+        "resize_tol": HydraEngine.SLEEVE_RESIZE_TOL,
+        "long_at": HydraEngine.TREND_SCORE_LONG,
+        "cap": SIZING_COMPETITION["max_position_pct"],
+        "target_vol": trend_target_vol_setting(env),
+    }
     for key, value in expected.items():
         got = _number(params.get(key))
         if got is None or abs(got - float(value)) > 1e-9:
-            return {p: off(f"gate built for other rules ({key}={params.get(key)!r}, "
-                           f"engine {value!r}): re-run run_strategy_gate.bat")
-                    for p in pairs}
+            return {
+                p: off(
+                    f"gate built for other rules ({key}={params.get(key)!r}, "
+                    f"engine {value!r}): re-run run_strategy_gate.bat"
+                )
+                for p in pairs
+            }
 
     assets = report.get("assets")
     if not isinstance(assets, dict):
@@ -263,8 +287,9 @@ def resolve_trend_sleeve(
     for pair in pairs:
         base = _base(pair)
         if not _stable_quoted(pair):
-            out[pair] = off(f"{pair} is not quoted in a stable coin; the gate "
-                            f"tested {base} in dollars")
+            out[pair] = off(
+                f"{pair} is not quoted in a stable coin; the gate tested {base} in dollars"
+            )
             continue
         entries = by_base.get(base)
         if not entries:
@@ -276,21 +301,46 @@ def resolve_trend_sleeve(
             problem = _asset_problem(name, label, asset, now, max_age)
             if problem:
                 break
-        out[pair] = off(problem) if problem else SleeveDecision(
-            True, f"{base} gate PASS ({generated})", generated)
+        out[pair] = (
+            off(problem)
+            if problem
+            else SleeveDecision(True, f"{base} gate PASS ({generated})", generated)
+        )
     return out
+
+
+def active_dotenv_path() -> str:
+    """The env file the CLI reads. A monkeypatched ``DOTENV_PATH`` that
+    exists wins, so tests stay pointed at their temp file. Otherwise the
+    same resolution as the agent (``HYDRA_ENV_PATH``, repo ``.env``, runtime).
+    """
+    pinned = DOTENV_PATH
+    if pinned and os.path.isfile(pinned):
+        return pinned
+    explicit = (os.environ.get("HYDRA_ENV_PATH") or "").strip()
+    if explicit:
+        return explicit
+    from hydra_platform import resolve_env_file
+
+    return str(resolve_env_file())
 
 
 def main(argv: Optional[Iterable[str]] = None) -> int:
     import argparse
-    ap = argparse.ArgumentParser(description="Show which pairs Hydra will trade "
-                                             "with the daily trend sleeve, and why.")
+
+    ap = argparse.ArgumentParser(
+        description="Show which pairs Hydra will trade with the daily trend sleeve, and why."
+    )
     ap.add_argument("--pairs", default="BTC/USD,ETH/USD,ZEC/USD")
-    ap.add_argument("--gate", default=None, help="gate report path (default: "
-                    "HYDRA_TREND_SLEEVE_GATE or research/data/trend_sleeve_gate.json)")
+    ap.add_argument(
+        "--gate",
+        default=None,
+        help="gate report path (default: "
+        "HYDRA_TREND_SLEEVE_GATE or research/data/trend_sleeve_gate.json)",
+    )
     args = ap.parse_args(list(argv) if argv is not None else None)
     pairs = [p.strip() for p in args.pairs.split(",") if p.strip()]
-    env = _read_dotenv(DOTENV_PATH)
+    env = _read_dotenv(active_dotenv_path())
     env.update(os.environ)
     raw = env.get("HYDRA_TREND_SLEEVE")
     if raw:

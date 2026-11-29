@@ -38,7 +38,7 @@ def shock_flags(bars: Sequence[DailyBar]) -> list[bool]:
         rets[i] = bars[i].close / prev - 1.0 if prev else 0.0
     flags = [False] * n
     for i in range(21, n):
-        window = rets[i - 20:i]
+        window = rets[i - 20 : i]
         sd = statistics.pstdev(window)
         flags[i] = sd > 0 and abs(rets[i]) > 2.0 * sd
     return flags
@@ -60,13 +60,14 @@ def fresh_low_days(bars: Sequence[DailyBar]) -> set[int]:
     out = set()
     lows = [b.low for b in bars]
     for i in range(20, len(bars)):
-        if lows[i] < min(lows[i - 20:i]):
+        if lows[i] < min(lows[i - 20 : i]):
             out.add(int(bars[i].open_ts) // 86400)
     return out
 
 
-def compute_features(bars: Sequence[DailyBar], setups: Sequence[Setup],
-                     low_days_by_asset: dict[str, set[int]]) -> None:
+def compute_features(
+    bars: Sequence[DailyBar], setups: Sequence[Setup], low_days_by_asset: dict[str, set[int]]
+) -> None:
     """Attach x (feature dict) and resolve_ts to each setup in place."""
     flags = shock_flags(bars)
     vols = [b.volume for b in bars]
@@ -77,19 +78,28 @@ def compute_features(bars: Sequence[DailyBar], setups: Sequence[Setup],
         clv = ((c.close - c.low) - (c.high - c.close)) / rng if rng > 0 else 0.0
         range_atr = rng / s.atr
         if b >= 20:
-            w = vols[b - 20:b]
+            w = vols[b - 20 : b]
             mu, sd = statistics.mean(w), statistics.pstdev(w)
             vol_z = (vols[b] - mu) / sd if sd > 0 else 0.0
         else:
             vol_z = 0.0
         day = int(bars[i].open_ts) // 86400
-        breadth = sum(1 for days in low_days_by_asset.values()
-                      if any(d in days for d in (day - 2, day - 1, day)))
-        retest = int(any(abs(bars[j].low - s.low_px) <= 0.25 * s.atr
-                         for j in range(max(0, i - 30), i)))
-        s.x = {"clv": clv, "range_atr": range_atr, "vol_z": vol_z,
-               "shock_recency": float(recency_at(flags, b)),
-               "breadth": float(breadth), "retest": float(retest)}
+        breadth = sum(
+            1
+            for days in low_days_by_asset.values()
+            if any(d in days for d in (day - 2, day - 1, day))
+        )
+        retest = int(
+            any(abs(bars[j].low - s.low_px) <= 0.25 * s.atr for j in range(max(0, i - 30), i))
+        )
+        s.x = {
+            "clv": clv,
+            "range_atr": range_atr,
+            "vol_z": vol_z,
+            "shock_recency": float(recency_at(flags, b)),
+            "breadth": float(breadth),
+            "retest": float(retest),
+        }
         s.resolve_ts = None
         tgt = s.low_px + TARGET_ATR * s.atr
         for j in range(b, min(len(bars), i + 1 + HORIZON)):

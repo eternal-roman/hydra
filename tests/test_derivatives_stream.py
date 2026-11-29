@@ -4,23 +4,23 @@ Covers: regime classification, delta computation, snapshot lifecycle,
 basis parsing, synthetic SOL/BTC derivation, and the spot-only
 invariant (no order-placement imports exist in the module).
 """
-from collections import deque
+
 import os
 import subprocess
 import time
+from collections import deque
 
 import pytest
 
 from hydra_derivatives_stream import (
+    FUNDING_PERIODS_PER_8H,
     DerivativesSnapshot,
     DerivativesStream,
-    FUNDING_PERIODS_PER_8H,
     _absolute_to_relative_bps,
     _delta_pct,
     _maybe_float,
     _prune_before,
 )
-
 
 # ─── Helpers ─────────────────────────────────────────────────
 
@@ -98,13 +98,13 @@ def stream():
 @pytest.mark.parametrize(
     "oi_delta,px_delta,expected",
     [
-        (1.5, 1.0, "trend_confirm_long"),      # OI↑ + Px↑
-        (1.5, -1.0, "trend_confirm_short"),    # OI↑ + Px↓
-        (-1.5, 1.0, "short_squeeze"),          # OI↓ + Px↑
-        (-1.5, -1.0, "liquidation_cascade"),   # OI↓ + Px↓
-        (0.1, 0.1, "balanced"),                # both under threshold
-        (0.1, 2.0, "balanced"),                # OI under threshold
-        (2.0, 0.1, "balanced"),                # Px under threshold
+        (1.5, 1.0, "trend_confirm_long"),  # OI↑ + Px↑
+        (1.5, -1.0, "trend_confirm_short"),  # OI↑ + Px↓
+        (-1.5, 1.0, "short_squeeze"),  # OI↓ + Px↑
+        (-1.5, -1.0, "liquidation_cascade"),  # OI↓ + Px↓
+        (0.1, 0.1, "balanced"),  # both under threshold
+        (0.1, 2.0, "balanced"),  # OI under threshold
+        (2.0, 0.1, "balanced"),  # Px under threshold
         (None, 1.0, "unknown"),
         (1.0, None, "unknown"),
     ],
@@ -179,11 +179,23 @@ def test_oi_delta_computes_against_history(stream):
     snap = stream._snapshots["BTC/USDC"]
     base = time.time() - 3700  # slightly over 1h ago
     # Seed history: OI went from 10000 (1h ago) to 10500 (now) → +5%
-    t0 = {"symbol": "PF_XBTUSD", "markPrice": "95000", "indexPrice": "95000",
-          "fundingRate": "0", "fundingRatePrediction": "0", "openInterest": "10000"}
+    t0 = {
+        "symbol": "PF_XBTUSD",
+        "markPrice": "95000",
+        "indexPrice": "95000",
+        "fundingRate": "0",
+        "fundingRatePrediction": "0",
+        "openInterest": "10000",
+    }
     stream._populate_from_ticker(snap, t0, base)
-    t1 = {"symbol": "PF_XBTUSD", "markPrice": "95500", "indexPrice": "95500",
-          "fundingRate": "0", "fundingRatePrediction": "0", "openInterest": "10500"}
+    t1 = {
+        "symbol": "PF_XBTUSD",
+        "markPrice": "95500",
+        "indexPrice": "95500",
+        "fundingRate": "0",
+        "fundingRatePrediction": "0",
+        "openInterest": "10500",
+    }
     stream._populate_from_ticker(snap, t1, time.time())
     assert snap.oi_delta_1h_pct == 5.0
     assert snap.oi_price_regime == "trend_confirm_long"
@@ -252,20 +264,19 @@ def test_synthetic_funding_uses_per_leg_relative_rates(stream):
     own markPrice first: (sol_fr/sol_mark - btc_fr/btc_mark) * 10000."""
     s = DerivativesStream(pairs=["SOL/BTC"])
     snap = s._snapshots["SOL/BTC"]
-    sol = {"fundingRate": -0.0036, "markPrice": 80.0}     # -0.45 bps relative
-    btc = {"fundingRate": -1.0,    "markPrice": 50000.0}  # -0.20 bps relative
+    sol = {"fundingRate": -0.0036, "markPrice": 80.0}  # -0.45 bps relative
+    btc = {"fundingRate": -1.0, "markPrice": 50000.0}  # -0.20 bps relative
     s._populate_synthetic(snap, sol, btc, time.time())
     # (-0.0036/80 - (-1.0/50000)) * 10000 = -0.25 bps per period -> -2.0 bps/8h
     assert snap.funding_bps_8h == pytest.approx(-0.25 * FUNDING_PERIODS_PER_8H), (
-        f"synthetic must normalize each leg by its markPrice first, "
-        f"got {snap.funding_bps_8h}"
+        f"synthetic must normalize each leg by its markPrice first, got {snap.funding_bps_8h}"
     )
 
 
 def test_synthetic_funding_returns_none_when_either_markprice_missing(stream):
     s = DerivativesStream(pairs=["SOL/BTC"])
     snap = s._snapshots["SOL/BTC"]
-    sol = {"fundingRate": -0.0036}   # no markPrice
+    sol = {"fundingRate": -0.0036}  # no markPrice
     btc = {"fundingRate": -1.0, "markPrice": 50000.0}
     s._populate_synthetic(snap, sol, btc, time.time())
     assert snap.funding_bps_8h is None
@@ -301,19 +312,16 @@ def test_find_quarterly_returns_earliest(stream):
     All four FF_XBTUSD_* suffixes resolve to dates after the anchor;
     the earliest non-expired is 2030-03-28."""
     import datetime
-    now = datetime.datetime(
-        2030, 1, 1, tzinfo=datetime.timezone.utc
-    ).timestamp()
+
+    now = datetime.datetime(2030, 1, 1, tzinfo=datetime.timezone.utc).timestamp()
     by_symbol = {
         "PF_XBTUSD": {},
         "FF_XBTUSD_300927": {},
-        "FF_XBTUSD_300328": {},   # earliest non-expired
+        "FF_XBTUSD_300328": {},  # earliest non-expired
         "FF_XBTUSD_300627": {},
         "FF_SOLUSD_300328": {},
     }
-    assert stream._find_quarterly(
-        by_symbol, "FF_XBTUSD", now
-    ) == "FF_XBTUSD_300328"
+    assert stream._find_quarterly(by_symbol, "FF_XBTUSD", now) == "FF_XBTUSD_300328"
 
 
 def test_find_quarterly_returns_none_when_no_match(stream):
@@ -326,25 +334,21 @@ def test_find_quarterly_skips_expired_contracts(stream):
     be skipped; otherwise `_compute_basis` would annualize residual
     premium over a 1-day clamped tenor (garbage APR)."""
     import datetime
-    now = datetime.datetime(
-        2026, 6, 1, tzinfo=datetime.timezone.utc
-    ).timestamp()
+
+    now = datetime.datetime(2026, 6, 1, tzinfo=datetime.timezone.utc).timestamp()
     by_symbol = {
         "FF_XBTUSD_260101": {},  # expired — must be skipped
         "FF_XBTUSD_260424": {},  # expired — must be skipped
         "FF_XBTUSD_260927": {},  # first non-expired
         "FF_XBTUSD_261226": {},
     }
-    assert stream._find_quarterly(
-        by_symbol, "FF_XBTUSD", now
-    ) == "FF_XBTUSD_260927"
+    assert stream._find_quarterly(by_symbol, "FF_XBTUSD", now) == "FF_XBTUSD_260927"
 
 
 def test_find_quarterly_returns_none_when_all_expired(stream):
     import datetime
-    now = datetime.datetime(
-        2030, 1, 1, tzinfo=datetime.timezone.utc
-    ).timestamp()
+
+    now = datetime.datetime(2030, 1, 1, tzinfo=datetime.timezone.utc).timestamp()
     by_symbol = {
         "FF_XBTUSD_260101": {},
         "FF_XBTUSD_260424": {},
@@ -356,19 +360,16 @@ def test_find_quarterly_skips_malformed_suffix(stream):
     """Non-6-digit or non-numeric suffixes must not crash the parser
     and must be skipped in favor of a well-formed sibling."""
     import datetime
-    now = datetime.datetime(
-        2030, 1, 1, tzinfo=datetime.timezone.utc
-    ).timestamp()
+
+    now = datetime.datetime(2030, 1, 1, tzinfo=datetime.timezone.utc).timestamp()
     by_symbol = {
         "FF_XBTUSD_NEXTWK": {},  # non-numeric
-        "FF_XBTUSD_12345": {},   # 5 digits
-        "FF_XBTUSD_9999999": {}, # 7 digits
+        "FF_XBTUSD_12345": {},  # 5 digits
+        "FF_XBTUSD_9999999": {},  # 7 digits
         "FF_XBTUSD_301301": {},  # invalid month → ValueError
         "FF_XBTUSD_300927": {},  # only valid entry
     }
-    assert stream._find_quarterly(
-        by_symbol, "FF_XBTUSD", now
-    ) == "FF_XBTUSD_300927"
+    assert stream._find_quarterly(by_symbol, "FF_XBTUSD", now) == "FF_XBTUSD_300927"
 
 
 def test_compute_basis_annualizes_premium(stream):
@@ -381,6 +382,7 @@ def test_compute_basis_annualizes_premium(stream):
     across midnight / leap-second / clock-sync jitter)."""
     snap = stream._snapshots["BTC/USDC"]
     import datetime
+
     # Pick a fixed anchor we fully control — avoids any real-clock dependency.
     anchor = datetime.datetime(2026, 6, 1, 0, 0, 0, tzinfo=datetime.timezone.utc)
     expiry_dt = anchor + datetime.timedelta(days=30)
@@ -401,14 +403,12 @@ def test_module_contains_no_order_placement_calls():
     """Verifies the hard invariant: hydra_derivatives_stream.py must
     never place orders on Kraken Futures. We grep the source for any
     order-placement call patterns that would indicate a bug."""
-    path = os.path.join(
-        os.path.dirname(__file__), "..", "hydra_derivatives_stream.py"
-    )
+    path = os.path.join(os.path.dirname(__file__), "..", "hydra_derivatives_stream.py")
     src = open(path, encoding="utf-8").read()
     forbidden_patterns = [
         "sendOrder",
         "sendorder",
-        "api_key",           # no auth credentials belong here
+        "api_key",  # no auth credentials belong here
         "apiKey",
         "Authent",
         "editOrder",
@@ -536,9 +536,7 @@ def test_restore_handles_missing_and_malformed_inputs(stream):
     stream.restore({"oi_history": "not a dict", "price_history": None})
     stream.restore({"oi_history": {"PF_XBTUSD": [["bad", "values"]]}})
     # All no-ops; no exceptions, deques remain untouched
-    assert stream._oi_history == {} or all(
-        len(dq) == 0 for dq in stream._oi_history.values()
-    )
+    assert stream._oi_history == {} or all(len(dq) == 0 for dq in stream._oi_history.values())
 
 
 def test_snapshot_json_roundtrip_preserves_floats(stream):
@@ -570,7 +568,7 @@ def test_restore_salvages_partially_malformed_sample_list(stream):
         "oi_history": {
             sym: [
                 [now - 300, 1000.0],
-                ["not-a-number", 1050.0],   # malformed
+                ["not-a-number", 1050.0],  # malformed
                 [now - 60, 1100.0],
             ],
         },
@@ -606,6 +604,7 @@ def test_hourly_funding_is_scaled_to_the_8h_basis_r1_r2_use(stream):
     """Kraken PF funding settles hourly. An hourly 12 bps print is 96 bps/8h,
     past R1/R2's 80 bps/8h extreme; unscaled it read as 12 and never fired."""
     from hydra_quant_rules import FUNDING_EXTREME_BPS
+
     snap = DerivativesSnapshot(pair="BTC/USDC", perp_symbol="PF_XBTUSD")
     # 0.0012 relative per hour = 12 bps/hour
     tick = {"fundingRate": 60.0, "markPrice": 50000.0, "indexPrice": 50000.0}

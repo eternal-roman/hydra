@@ -5,12 +5,11 @@ signals, and edge cases. All tests use deterministic synthetic state dicts.
 """
 
 import math
-import sys
 import os
+import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from hydra_engine import CrossPairCoordinator, HydraEngine, Candle
-
+from hydra_engine import CrossPairCoordinator, HydraEngine
 
 # ═══════════════════════════════════════════════════════════════
 # HELPERS
@@ -33,6 +32,7 @@ def make_state(regime, signal_action="HOLD", confidence=0.5, position_size=0.0, 
 # ═══════════════════════════════════════════════════════════════
 # 1. INITIALIZATION TESTS
 # ═══════════════════════════════════════════════════════════════
+
 
 class TestInit:
     def test_creates_history_for_all_pairs(self):
@@ -97,6 +97,7 @@ class TestInit:
 # 2. REGIME HISTORY TRACKING
 # ═══════════════════════════════════════════════════════════════
 
+
 class TestRegimeHistory:
     def test_update_appends_regime(self):
         coord = CrossPairCoordinator(PAIRS)
@@ -121,6 +122,7 @@ class TestRegimeHistory:
 # ═══════════════════════════════════════════════════════════════
 # 3. RULE 1: BTC LEADS SOL DOWN
 # ═══════════════════════════════════════════════════════════════
+
 
 class TestRule1BtcLeadsDown:
     def test_btc_down_sol_up_triggers_override(self):
@@ -164,6 +166,7 @@ class TestRule1BtcLeadsDown:
 # 4. RULE 2: BTC RECOVERY BOOST
 # ═══════════════════════════════════════════════════════════════
 
+
 class TestRule2BtcRecovery:
     def test_btc_up_sol_down_boosts_confidence(self):
         coord = CrossPairCoordinator(PAIRS)
@@ -203,6 +206,7 @@ class TestRule2BtcRecovery:
 # ═══════════════════════════════════════════════════════════════
 # 5. RULE 3: COORDINATED SWAP
 # ═══════════════════════════════════════════════════════════════
+
 
 class TestRule3CoordinatedSwap:
     def test_sol_down_solbtc_up_with_position_triggers_swap(self):
@@ -250,6 +254,7 @@ class TestRule3CoordinatedSwap:
 # 6. NO OVERRIDE BASELINES
 # ═══════════════════════════════════════════════════════════════
 
+
 class TestNoOverride:
     def test_all_ranging_no_override(self):
         coord = CrossPairCoordinator(PAIRS)
@@ -290,6 +295,7 @@ class TestNoOverride:
 # 7. RULE PRIORITY (Rule 1 vs Rule 3 conflict)
 # ═══════════════════════════════════════════════════════════════
 
+
 class TestRulePriority:
     def test_rule1_fires_when_sol_up_and_btc_down(self):
         """Rule 1 fires when BTC is down and SOL is still up. Rule 3 cannot fire
@@ -324,6 +330,7 @@ class TestRulePriority:
 # 7b. RULE 4 — SIGNAL CONFLUENCE (v2.11.0)
 # ═══════════════════════════════════════════════════════════════
 
+
 def _co_move_prices(n=80, drift=0.0005, shared_noise_amp=0.015, rng_seed=11):
     """Two tightly co-moving price series (ρ ≈ 1 across log-returns).
     drift gives both a small upward trend; shared_noise_amp injects the
@@ -331,6 +338,7 @@ def _co_move_prices(n=80, drift=0.0005, shared_noise_amp=0.015, rng_seed=11):
     non-zero AND identical, driving ρ to exactly 1.
     """
     import random
+
     rng = random.Random(rng_seed)
     a = [100.0]
     b = [0.0012]
@@ -344,6 +352,7 @@ def _co_move_prices(n=80, drift=0.0005, shared_noise_amp=0.015, rng_seed=11):
 def _independent_prices(n=80, rng_seed_a=7, rng_seed_b=8):
     """Two independent walks — ρ should be near zero."""
     import random
+
     rng_a = random.Random(rng_seed_a)
     rng_b = random.Random(rng_seed_b)
     a = [100.0]
@@ -375,11 +384,12 @@ class TestRule4Confluence:
         states = {
             "BTC/USDC": make_state_with_signal("RANGING"),
             "SOL/USDC": make_state_with_signal("RANGING", action="BUY", confidence=0.68),
-            "SOL/BTC":  make_state_with_signal("RANGING", action="BUY", confidence=0.72),
+            "SOL/BTC": make_state_with_signal("RANGING", action="BUY", confidence=0.72),
         }
         prices_usdc, prices_btc = _co_move_prices()
         overrides = coord.get_overrides(
-            states, price_series={"SOL/USDC": prices_usdc, "SOL/BTC": prices_btc},
+            states,
+            price_series={"SOL/USDC": prices_usdc, "SOL/BTC": prices_btc},
         )
         assert "SOL/USDC" in overrides
         ov = overrides["SOL/USDC"]
@@ -398,11 +408,12 @@ class TestRule4Confluence:
         states = {
             "BTC/USDC": make_state_with_signal("RANGING"),
             "SOL/USDC": make_state_with_signal("RANGING", action="BUY", confidence=0.68),
-            "SOL/BTC":  make_state_with_signal("RANGING", action="BUY", confidence=0.72),
+            "SOL/BTC": make_state_with_signal("RANGING", action="BUY", confidence=0.72),
         }
         prices_usdc, prices_btc = _independent_prices()
         overrides = coord.get_overrides(
-            states, price_series={"SOL/USDC": prices_usdc, "SOL/BTC": prices_btc},
+            states,
+            price_series={"SOL/USDC": prices_usdc, "SOL/BTC": prices_btc},
         )
         # Either no override at all, or an override that did NOT come from Rule 4.
         ov = overrides.get("SOL/USDC")
@@ -416,11 +427,12 @@ class TestRule4Confluence:
         states = {
             "BTC/USDC": make_state_with_signal("RANGING"),
             "SOL/USDC": make_state_with_signal("RANGING", action="BUY", confidence=0.70),
-            "SOL/BTC":  make_state_with_signal("RANGING", action="SELL", confidence=0.70),
+            "SOL/BTC": make_state_with_signal("RANGING", action="SELL", confidence=0.70),
         }
         prices_usdc, prices_btc = _co_move_prices()
         overrides = coord.get_overrides(
-            states, price_series={"SOL/USDC": prices_usdc, "SOL/BTC": prices_btc},
+            states,
+            price_series={"SOL/USDC": prices_usdc, "SOL/BTC": prices_btc},
         )
         ov = overrides.get("SOL/USDC")
         assert ov is None or "confluence_source" not in ov
@@ -430,22 +442,27 @@ class TestRule4Confluence:
         coord = CrossPairCoordinator(PAIRS)
         states_no_pos = {
             "BTC/USDC": make_state_with_signal("RANGING"),
-            "SOL/USDC": make_state_with_signal("RANGING", action="SELL", confidence=0.70, position_size=0.0),
-            "SOL/BTC":  make_state_with_signal("RANGING", action="SELL", confidence=0.70),
+            "SOL/USDC": make_state_with_signal(
+                "RANGING", action="SELL", confidence=0.70, position_size=0.0
+            ),
+            "SOL/BTC": make_state_with_signal("RANGING", action="SELL", confidence=0.70),
         }
         prices_usdc, prices_btc = _co_move_prices()
         overrides_no = coord.get_overrides(
-            states_no_pos, price_series={"SOL/USDC": prices_usdc, "SOL/BTC": prices_btc},
+            states_no_pos,
+            price_series={"SOL/USDC": prices_usdc, "SOL/BTC": prices_btc},
         )
         ov_no = overrides_no.get("SOL/USDC")
         assert ov_no is None or "confluence_source" not in ov_no
 
         coord2 = CrossPairCoordinator(PAIRS)
         states_pos = dict(states_no_pos)
-        states_pos["SOL/USDC"] = make_state_with_signal("RANGING", action="SELL",
-                                                        confidence=0.70, position_size=5.0)
+        states_pos["SOL/USDC"] = make_state_with_signal(
+            "RANGING", action="SELL", confidence=0.70, position_size=5.0
+        )
         overrides_pos = coord2.get_overrides(
-            states_pos, price_series={"SOL/USDC": prices_usdc, "SOL/BTC": prices_btc},
+            states_pos,
+            price_series={"SOL/USDC": prices_usdc, "SOL/BTC": prices_btc},
         )
         ov_pos = overrides_pos.get("SOL/USDC")
         assert ov_pos is not None
@@ -458,7 +475,7 @@ class TestRule4Confluence:
         states = {
             "BTC/USDC": make_state_with_signal("RANGING"),
             "SOL/USDC": make_state_with_signal("RANGING", action="BUY", confidence=0.70),
-            "SOL/BTC":  make_state_with_signal("RANGING", action="BUY", confidence=0.70),
+            "SOL/BTC": make_state_with_signal("RANGING", action="BUY", confidence=0.70),
         }
         # No price_series argument at all (legacy callers).
         overrides = coord.get_overrides(states)
@@ -471,13 +488,15 @@ class TestRule4Confluence:
         # Rule 3 conditions: SOL/USDC TREND_DOWN + SOL/BTC TREND_UP + holds SOL.
         states = {
             "BTC/USDC": make_state_with_signal("RANGING"),
-            "SOL/USDC": make_state_with_signal("TREND_DOWN", action="SELL", confidence=0.70,
-                                                position_size=5.0),
-            "SOL/BTC":  make_state_with_signal("TREND_UP", action="BUY", confidence=0.70),
+            "SOL/USDC": make_state_with_signal(
+                "TREND_DOWN", action="SELL", confidence=0.70, position_size=5.0
+            ),
+            "SOL/BTC": make_state_with_signal("TREND_UP", action="BUY", confidence=0.70),
         }
         prices_usdc, prices_btc = _co_move_prices()
         overrides = coord.get_overrides(
-            states, price_series={"SOL/USDC": prices_usdc, "SOL/BTC": prices_btc},
+            states,
+            price_series={"SOL/USDC": prices_usdc, "SOL/BTC": prices_btc},
         )
         assert "SOL/USDC" in overrides
         # Rule 3 signature: OVERRIDE + swap dict.
@@ -488,6 +507,7 @@ class TestRule4Confluence:
 # ═══════════════════════════════════════════════════════════════
 # 8. SHARPE ANNUALIZATION FIX
 # ═══════════════════════════════════════════════════════════════
+
 
 class TestSharpeAnnualization:
     def test_5min_candle_different_from_1min(self):
@@ -509,7 +529,6 @@ class TestSharpeAnnualization:
 
     def test_1min_candle_uses_full_annualization(self):
         """With 1-min candles, periods_per_year = 525600."""
-        import math
         engine = HydraEngine(initial_balance=10000, asset="BTC/USD", candle_interval=1)
         engine.equity_history = [10000 + i for i in range(60)]
         sharpe = engine._calc_sharpe()
@@ -519,6 +538,7 @@ class TestSharpeAnnualization:
 # ═══════════════════════════════════════════════════════════════
 # TEST RUNNER
 # ═══════════════════════════════════════════════════════════════
+
 
 def run_tests():
     test_classes = [
@@ -557,9 +577,9 @@ def run_tests():
                 errors.append((cls.__name__, method_name, e))
                 print(f"  ERROR {cls.__name__}.{method_name}: {e}")
 
-    print(f"\n  {'='*60}")
+    print(f"\n  {'=' * 60}")
     print(f"  Cross-Pair Tests: {passed}/{total} passed, {failed} failed")
-    print(f"  {'='*60}")
+    print(f"  {'=' * 60}")
 
     if errors:
         print("\n  FAILURES:")

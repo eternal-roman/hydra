@@ -6,10 +6,11 @@ portfolio Sharpe from -0.63 to -0.99. Default policy is therefore
 signal-only with a drain path for existing inventory; HYDRA_BRIDGE_TRADING=1
 opts back in. Evidence: .hydra-flywheel/bridge_isolation.json.
 """
+
 from __future__ import annotations
 
-import sys
 import pathlib
+import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
@@ -23,14 +24,21 @@ def _uptrend_engine(**kw) -> HydraEngine:
     px = 0.0012
     for i in range(60):
         px *= 1.004
-        eng.ingest_candle({
-            "open": px * 0.999, "high": px * 1.002, "low": px * 0.997,
-            "close": px, "volume": 100.0, "timestamp": 1700000000 + i * 3600,
-        })
+        eng.ingest_candle(
+            {
+                "open": px * 0.999,
+                "high": px * 1.002,
+                "low": px * 0.997,
+                "close": px,
+                "volume": 100.0,
+                "timestamp": 1700000000 + i * 3600,
+            }
+        )
     return eng
 
 
 # ─── engine exit_only mechanics ────────────────────────────────
+
 
 def test_exit_only_refuses_buy():
     eng = _uptrend_engine(hold_through=False)
@@ -65,16 +73,22 @@ def test_exit_only_does_not_block_hold_through_flatten():
     px = eng.prices[-1]
     for i in range(60):
         px *= 0.994
-        eng.ingest_candle({
-            "open": px * 1.001, "high": px * 1.003, "low": px * 0.997,
-            "close": px, "volume": 100.0,
-            "timestamp": 1700300000 + i * 3600,
-        })
+        eng.ingest_candle(
+            {
+                "open": px * 1.001,
+                "high": px * 1.003,
+                "low": px * 0.997,
+                "close": px,
+                "volume": 100.0,
+                "timestamp": 1700300000 + i * 3600,
+            }
+        )
     state = eng.tick()
     assert eng.position.size == 0.0, state["signal"]
 
 
 # ─── agent bridge policy ───────────────────────────────────────
+
 
 def _agent_with_bridge(paper: bool, position: float = 0.0):
     agent = object.__new__(HydraAgent)
@@ -109,11 +123,16 @@ def test_bridge_with_position_drains_not_strands(monkeypatch):
     px = 0.0012
     for i in range(80):
         close = px * (1.0 + (0.002 if i % 2 else -0.002))
-        eng.ingest_candle({
-            "open": px, "high": px * 1.003, "low": px * 0.997,
-            "close": close, "volume": 100.0,
-            "timestamp": 1700300000 + i * 3600,
-        })
+        eng.ingest_candle(
+            {
+                "open": px,
+                "high": px * 1.003,
+                "low": px * 0.997,
+                "close": close,
+                "volume": 100.0,
+                "timestamp": 1700300000 + i * 3600,
+            }
+        )
     eng.position.size = 0.5
     eng.position.avg_entry = 0.001
     agent.engines = {"SOL/BTC": eng}

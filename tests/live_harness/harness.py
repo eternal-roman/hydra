@@ -32,7 +32,7 @@ import os
 import sys
 import time
 import traceback
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Callable, Optional
 
 _ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -40,14 +40,12 @@ if _ROOT not in sys.path:
     sys.path.insert(0, _ROOT)
 
 from hydra_agent import HydraAgent  # noqa: E402
-from hydra_kraken_cli import KrakenCLI
 from hydra_streams import FakeExecutionStream, FakeTickerStream
-from hydra_engine import HydraEngine  # noqa: E402
-
 
 # ─────────────────────────────────────────────────────────────────
 # Scenario dataclass
 # ─────────────────────────────────────────────────────────────────
+
 
 @dataclass
 class Scenario:
@@ -60,6 +58,7 @@ class Scenario:
     fn:     callable that takes a Harness instance and runs the test;
             raises on failure, returns quietly on success
     """
+
     code: str
     name: str
     category: str
@@ -79,6 +78,7 @@ class ScenarioResult:
 # ─────────────────────────────────────────────────────────────────
 # Harness
 # ─────────────────────────────────────────────────────────────────
+
 
 class Harness:
     """Owns the agent lifecycle, isolation guarantees, and scenario runner."""
@@ -178,6 +178,7 @@ class Harness:
             # Also patch hydra_agent's module-level time binding so anything
             # that did `from time import sleep` gets the fast version.
             import hydra_agent
+
             hydra_agent.time.sleep = lambda *_args, **_kwargs: None
 
     def restore_environment(self) -> None:
@@ -212,6 +213,7 @@ class Harness:
         if hasattr(self, "_original_time_sleep"):
             time.sleep = self._original_time_sleep
             import hydra_agent
+
             hydra_agent.time.sleep = self._original_time_sleep
             del self._original_time_sleep
         # Restore stashed state files; remove anything the harness wrote in
@@ -230,8 +232,10 @@ class Harness:
                 if os.path.exists(stash):
                     os.rename(stash, path)
             except OSError as e:
-                print(f"  [ISOLATE] WARNING: failed to restore {os.path.basename(path)}: {e}",
-                      file=sys.stderr)
+                print(
+                    f"  [ISOLATE] WARNING: failed to restore {os.path.basename(path)}: {e}",
+                    file=sys.stderr,
+                )
         self._stashed_state_files = []
 
     def isolate_tuner(self, agent: HydraAgent) -> None:
@@ -253,8 +257,9 @@ class Harness:
 
     # ───────── Agent factory ─────────
 
-    def new_agent(self, pairs: list[str] = None, paper: bool = False,
-                   initial_balance: float = 200.0) -> HydraAgent:
+    def new_agent(
+        self, pairs: list[str] = None, paper: bool = False, initial_balance: float = 200.0
+    ) -> HydraAgent:
         """Create a clean HydraAgent for a scenario with all isolation guarantees
         applied.
 
@@ -296,31 +301,36 @@ class Harness:
         assert agent.brain is None, "Brain should be None (env vars unset during isolation)"
         return agent
 
-    def seed_candles(self, agent: HydraAgent, pair: str, base_price: float = 100.0,
-                     n: int = 60) -> None:
+    def seed_candles(
+        self, agent: HydraAgent, pair: str, base_price: float = 100.0, n: int = 60
+    ) -> None:
         """Feed n synthetic uptrend candles into a pair's engine so it has
         enough history for signals and so `engine.prices` is non-empty (required
         by _maybe_execute at hydra_engine.py:914)."""
         engine = agent.engines[pair]
         for i in range(n):
             price = base_price * (1 + 0.001 * i)  # gentle uptrend
-            engine.ingest_candle({
-                "timestamp": float(1700000000 + i * 300),
-                "open": price * 0.999,
-                "high": price * 1.001,
-                "low": price * 0.998,
-                "close": price,
-                "volume": 100.0,
-            })
+            engine.ingest_candle(
+                {
+                    "timestamp": float(1700000000 + i * 300),
+                    "open": price * 0.999,
+                    "high": price * 1.001,
+                    "low": price * 0.998,
+                    "close": price,
+                    "volume": 100.0,
+                }
+            )
 
     # ───────── Scenario runner ─────────
 
-    def run_scenarios(self, scenarios: list[Scenario],
-                       scenario_filter: Optional[str] = None) -> list[ScenarioResult]:
+    def run_scenarios(
+        self, scenarios: list[Scenario], scenario_filter: Optional[str] = None
+    ) -> list[ScenarioResult]:
         """Run all scenarios that match the current mode (and optional filter)."""
         results: list[ScenarioResult] = []
         filtered = [
-            s for s in scenarios
+            s
+            for s in scenarios
             if self.mode in s.modes and (scenario_filter is None or s.code == scenario_filter)
         ]
         if not filtered:
@@ -346,13 +356,19 @@ class Harness:
             return ScenarioResult(scenario=scenario, passed=True, duration_s=time.time() - start)
         except AssertionError as e:
             return ScenarioResult(
-                scenario=scenario, passed=False, duration_s=time.time() - start,
-                error=str(e), traceback=traceback.format_exc(),
+                scenario=scenario,
+                passed=False,
+                duration_s=time.time() - start,
+                error=str(e),
+                traceback=traceback.format_exc(),
             )
         except Exception as e:
             return ScenarioResult(
-                scenario=scenario, passed=False, duration_s=time.time() - start,
-                error=f"{type(e).__name__}: {e}", traceback=traceback.format_exc(),
+                scenario=scenario,
+                passed=False,
+                duration_s=time.time() - start,
+                error=f"{type(e).__name__}: {e}",
+                traceback=traceback.format_exc(),
             )
 
     # ───────── Reporting ─────────
@@ -371,7 +387,7 @@ class Harness:
         print(f"  Live Harness: {passed}/{total} passed, {failed} failed")
         print(f"  {'=' * 70}")
         if failed:
-            print(f"\n  Failures:")
+            print("\n  Failures:")
             for r in results:
                 if not r.passed:
                     print(f"    [{r.scenario.code}] {r.scenario.name}")
@@ -406,9 +422,15 @@ class Harness:
 # Helper: execute wrapper that mirrors the tick-loop at hydra_agent.py:876-909
 # ─────────────────────────────────────────────────────────────────
 
-def harness_execute(agent: HydraAgent, pair: str, action: str,
-                    confidence: float, reason: str = "harness test",
-                    state_overrides: Optional[dict] = None) -> dict:
+
+def harness_execute(
+    agent: HydraAgent,
+    pair: str,
+    action: str,
+    confidence: float,
+    reason: str = "harness test",
+    state_overrides: Optional[dict] = None,
+) -> dict:
     """Reproduces the tick loop's place-order wrapper. Returns a report
     dict suitable for post-scenario assertions.
 
@@ -436,7 +458,10 @@ def harness_execute(agent: HydraAgent, pair: str, action: str,
     pre_snap = engine.snapshot_position()
 
     trade = engine.execute_signal(
-        action=action, confidence=confidence, reason=reason, strategy="MOMENTUM",
+        action=action,
+        confidence=confidence,
+        reason=reason,
+        strategy="MOMENTUM",
     )
     if trade is None:
         return {
@@ -493,21 +518,31 @@ def harness_execute(agent: HydraAgent, pair: str, action: str,
 # CLI entry point
 # ─────────────────────────────────────────────────────────────────
 
+
 def main() -> int:
     parser = argparse.ArgumentParser(
         description="Hydra live-execution test harness",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=__doc__,
     )
-    parser.add_argument("--mode", choices=sorted(Harness.VALID_MODES), default="mock",
-                        help="Run mode (default: mock)")
-    parser.add_argument("--scenario", default=None,
-                        help="Run only the scenario with this code (e.g. H3)")
-    parser.add_argument("--i-understand-this-places-real-orders", action="store_true",
-                        dest="live_confirmed",
-                        help="Required to run --mode live; acknowledges real-order risk")
-    parser.add_argument("--json", default=None, metavar="FILE",
-                        help="Write machine-readable JSON report to FILE")
+    parser.add_argument(
+        "--mode",
+        choices=sorted(Harness.VALID_MODES),
+        default="mock",
+        help="Run mode (default: mock)",
+    )
+    parser.add_argument(
+        "--scenario", default=None, help="Run only the scenario with this code (e.g. H3)"
+    )
+    parser.add_argument(
+        "--i-understand-this-places-real-orders",
+        action="store_true",
+        dest="live_confirmed",
+        help="Required to run --mode live; acknowledges real-order risk",
+    )
+    parser.add_argument(
+        "--json", default=None, metavar="FILE", help="Write machine-readable JSON report to FILE"
+    )
     parser.add_argument("-v", "--verbose", action="store_true")
     args = parser.parse_args()
 
@@ -547,7 +582,9 @@ def _run_modes(harness: "Harness", args) -> int:
             assert len(agent.order_journal) == 0
             assert hasattr(agent, "execution_stream")
             assert agent.execution_stream.healthy
-            print("  [SMOKE] Agent constructed, brain=None, engines ready, order_journal empty, stream healthy")
+            print(
+                "  [SMOKE] Agent constructed, brain=None, engines ready, order_journal empty, stream healthy"
+            )
             print("  [SMOKE] OK")
             return 0
         except Exception as e:
@@ -557,8 +594,8 @@ def _run_modes(harness: "Harness", args) -> int:
 
     # Import scenarios lazily so smoke mode doesn't pay the cost
     from tests.live_harness import scenarios as scenarios_module
-    results = harness.run_scenarios(scenarios_module.ALL_SCENARIOS,
-                                      scenario_filter=args.scenario)
+
+    results = harness.run_scenarios(scenarios_module.ALL_SCENARIOS, scenario_filter=args.scenario)
 
     Harness.print_summary(results)
 
@@ -578,8 +615,10 @@ def _run_modes(harness: "Harness", args) -> int:
         print("  [HARNESS] FATAL: zero scenarios ran — the gate verified nothing.")
         return 2
     if args.mode == "mock" and not args.scenario and len(results) < 30:
-        print(f"  [HARNESS] FATAL: only {len(results)} mock scenarios ran "
-              f"(expected >= 30) — scenarios have gone missing.")
+        print(
+            f"  [HARNESS] FATAL: only {len(results)} mock scenarios ran "
+            f"(expected >= 30) — scenarios have gone missing."
+        )
         return 2
 
     return 0 if failed == 0 else 1

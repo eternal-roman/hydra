@@ -12,6 +12,7 @@ loss. Each of them used to read as drawdown:
   re-armed on the recorded maximum), and at the engine level it re-halted
   on the next tick because a flattened book is cash under its old peak.
 """
+
 from __future__ import annotations
 
 import io
@@ -26,7 +27,7 @@ sys.path.insert(0, str(ROOT))
 
 import pytest
 
-from hydra_agent import HydraAgent, CrossPairCoordinator
+from hydra_agent import CrossPairCoordinator, HydraAgent
 from hydra_engine import HydraEngine
 
 CORES = ["BTC/USD", "ETH/USD", "ZEC/USD"]
@@ -43,9 +44,16 @@ class _NullBalanceStream:
 
 def _bars(engine: HydraEngine, price: float, n: int = 60, start: int = 0) -> None:
     for i in range(start, start + n):
-        engine.ingest_candle({"open": price, "high": price, "low": price,
-                              "close": price, "volume": 1.0,
-                              "timestamp": T0 + i * 3600})
+        engine.ingest_candle(
+            {
+                "open": price,
+                "high": price,
+                "low": price,
+                "close": price,
+                "volume": 1.0,
+                "timestamp": T0 + i * 3600,
+            }
+        )
 
 
 def _quiet(fn, *args, **kwargs):
@@ -85,8 +93,7 @@ def _agent(tmp_path, usd: float, pairs=CORES, paper: bool = False) -> HydraAgent
     return agent
 
 
-def _boot(tmp_path, usd: float, reset: bool = False, pairs=CORES,
-          monkeypatch=None) -> HydraAgent:
+def _boot(tmp_path, usd: float, reset: bool = False, pairs=CORES, monkeypatch=None) -> HydraAgent:
     """Resume the saved session the way run() does: load, then seed cash."""
     if monkeypatch is not None:
         if reset:
@@ -115,11 +122,20 @@ def _hold(engine: HydraEngine, units: float, price: float) -> None:
 
 def _mark(engine: HydraEngine, price: float) -> None:
     last = engine.candles[-1].timestamp
-    engine.ingest_candle({"open": price, "high": price, "low": price,
-                          "close": price, "volume": 1.0, "timestamp": last + 3600})
+    engine.ingest_candle(
+        {
+            "open": price,
+            "high": price,
+            "low": price,
+            "close": price,
+            "volume": 1.0,
+            "timestamp": last + 3600,
+        }
+    )
 
 
 # ── the portfolio halt ──────────────────────────────────────────────────
+
 
 def test_portfolio_halt_reset_survives_the_next_resume(tmp_path, monkeypatch):
     """One operator reset clears the halt for good, not for one boot.
@@ -130,15 +146,15 @@ def test_portfolio_halt_reset_survives_the_next_resume(tmp_path, monkeypatch):
     """
     first = _first_session(tmp_path, 3_000.0)
     btc = first.engines["BTC/USD"]
-    _hold(btc, 0.0125, 80_000.0)                       # the whole BTC slice
+    _hold(btc, 0.0125, 80_000.0)  # the whole BTC slice
     for eng in first.engines.values():
         if eng is not btc:
             _hold(eng, eng.balance / PRICES[eng.asset], PRICES[eng.asset])
     for pair, eng in first.engines.items():
-        _mark(eng, PRICES[pair] * 0.80)                # every book down 20%
+        _mark(eng, PRICES[pair] * 0.80)  # every book down 20%
     _quiet(first._arm_portfolio_before_orders)
     assert first._portfolio_buy_halted is True
-    for pair, eng in first.engines.items():            # sold at the low
+    for pair, eng in first.engines.items():  # sold at the low
         eng.balance += eng.position.size * eng.prices[-1]
         eng.position.size = 0.0
     _quiet(first._save_snapshot)
@@ -165,7 +181,7 @@ def test_portfolio_halt_stays_across_resume_until_the_operator_resets(tmp_path, 
     _quiet(first._arm_portfolio_before_orders)
     assert first._portfolio_buy_halted is True
     for pair, eng in first.engines.items():
-        _mark(eng, PRICES[pair] * 1.10)                # fully recovered
+        _mark(eng, PRICES[pair] * 1.10)  # fully recovered
     _quiet(first._arm_portfolio_before_orders)
     assert first._portfolio_buy_halted is True
     _quiet(first._save_snapshot)
@@ -192,11 +208,11 @@ def test_portfolio_reset_rearms_on_a_new_fifteen_percent_loss(tmp_path, monkeypa
     _quiet(second._arm_portfolio_before_orders)
     assert second._portfolio_buy_halted is False
     for eng in second.engines.values():
-        _mark(eng, eng.prices[-1] * 0.90)              # 10% down: under the line
+        _mark(eng, eng.prices[-1] * 0.90)  # 10% down: under the line
     _quiet(second._arm_portfolio_before_orders)
     assert second._portfolio_buy_halted is False
     for eng in second.engines.values():
-        _mark(eng, eng.prices[-1] * 0.93)              # 16.3% from the reset point
+        _mark(eng, eng.prices[-1] * 0.93)  # 16.3% from the reset point
     _quiet(second._arm_portfolio_before_orders)
     assert second._portfolio_buy_halted is True
 
@@ -205,7 +221,7 @@ def test_withdrawal_between_sessions_is_not_a_portfolio_drawdown(tmp_path, monke
     first = _first_session(tmp_path, 3_000.0)
     _quiet(first._save_snapshot)
 
-    second = _boot(tmp_path, 2_400.0, monkeypatch=monkeypatch)   # $600 withdrawn
+    second = _boot(tmp_path, 2_400.0, monkeypatch=monkeypatch)  # $600 withdrawn
     _quiet(second._arm_portfolio_before_orders)
     assert second._portfolio_buy_halted is False
     assert second._portfolio_current_drawdown_pct == pytest.approx(0.0, abs=1e-6)
@@ -217,13 +233,13 @@ def test_capital_flows_keep_a_real_portfolio_drawdown(tmp_path, monkeypatch):
     first = _first_session(tmp_path, 3_000.0)
     for pair, eng in first.engines.items():
         _hold(eng, eng.balance / PRICES[pair], PRICES[pair])
-        _mark(eng, PRICES[pair] * 0.90)                # books down 10%
+        _mark(eng, PRICES[pair] * 0.90)  # books down 10%
     _quiet(first._arm_portfolio_before_orders)
     assert first._portfolio_current_drawdown_pct == pytest.approx(10.0, abs=1e-6)
     for eng in first.engines.values():
         eng.balance += eng.position.size * eng.prices[-1]
         eng.position.size = 0.0
-    _quiet(first._save_snapshot)                        # $2,700 on the books
+    _quiet(first._save_snapshot)  # $2,700 on the books
 
     deposit = _boot(tmp_path, 5_400.0, monkeypatch=monkeypatch)
     _quiet(deposit._arm_portfolio_before_orders)
@@ -263,7 +279,8 @@ def test_loss_on_engine_books_arms_the_portfolio_breaker(tmp_path):
 
 
 def test_whole_account_peak_from_an_older_snapshot_is_not_compared_to_engine_books(
-        tmp_path, monkeypatch):
+    tmp_path, monkeypatch
+):
     """Snapshots written before the basis changed hold a whole-account peak.
     Read against engine books it is an instant false breach."""
     first = _first_session(tmp_path, 6_800.0)
@@ -308,11 +325,12 @@ def test_unpriced_position_does_not_arm_the_portfolio_breaker(tmp_path):
 
 # ── the per-engine breaker ──────────────────────────────────────────────
 
+
 def test_withdrawal_between_sessions_does_not_halt_a_flat_engine(tmp_path, monkeypatch):
     first = _first_session(tmp_path, 3_000.0)
     _quiet(first._save_snapshot)
 
-    second = _boot(tmp_path, 2_400.0, monkeypatch=monkeypatch)   # 20% withdrawn
+    second = _boot(tmp_path, 2_400.0, monkeypatch=monkeypatch)  # 20% withdrawn
     for eng in second.engines.values():
         assert eng.balance == pytest.approx(800.0)
         _quiet(eng.tick)
@@ -324,7 +342,7 @@ def test_reseed_keeps_an_engines_drawdown_fraction(tmp_path, monkeypatch):
     """A restart with more or less cash neither erases nor invents a loss."""
     first = _first_session(tmp_path, 3_000.0)
     for eng in first.engines.values():
-        eng.balance = 900.0                             # each lost 10% trading
+        eng.balance = 900.0  # each lost 10% trading
     _quiet(first._save_snapshot)
 
     for pool in (2_700.0, 5_400.0, 1_350.0):
@@ -342,7 +360,7 @@ def test_resplit_does_not_halt_the_winner_or_forgive_the_loser(tmp_path, monkeyp
     first = _first_session(tmp_path, 3_000.0)
     winner, loser, flat = (first.engines[p] for p in CORES)
     winner.balance, winner.peak_equity = 1_500.0, 1_500.0
-    loser.balance = 880.0                               # 12% under its 1,000 peak
+    loser.balance = 880.0  # 12% under its 1,000 peak
     _quiet(first._save_snapshot)
 
     second = _boot(tmp_path, 3_380.0, monkeypatch=monkeypatch)
@@ -397,9 +415,9 @@ def test_reset_engine_rearms_on_a_new_fifteen_percent_loss(monkeypatch):
     _quiet(revived.restore_runtime, tripped.snapshot_runtime())
     monkeypatch.delenv("HYDRA_RESET_CIRCUIT_BREAKER")
     _mark(revived, 50_000.0)
-    _quiet(revived.tick, True)                          # the epoch starts here
+    _quiet(revived.tick, True)  # the epoch starts here
 
-    _hold(revived, 0.1682, 50_000.0)                    # all cash into BTC
+    _hold(revived, 0.1682, 50_000.0)  # all cash into BTC
     _mark(revived, 50_000.0 * 0.90)
     _quiet(revived.tick, True)
     assert revived.halted is False
@@ -425,7 +443,7 @@ def test_new_epoch_starts_at_the_first_live_price_not_the_snapshot_price(monkeyp
     monkeypatch.delenv("HYDRA_RESET_CIRCUIT_BREAKER")
     assert revived.peak_equity == pytest.approx(2_000.0 + 0.128 * 50_000.0)
 
-    _mark(revived, 40_000.0)                            # 20% lower at boot
+    _mark(revived, 40_000.0)  # 20% lower at boot
     _quiet(revived.tick, True)
     assert revived.halted is False, revived.halt_reason
     assert revived.peak_equity == pytest.approx(2_000.0 + 0.128 * 40_000.0)
@@ -441,7 +459,7 @@ def test_rollback_to_a_snapshot_from_before_the_reset_keeps_the_new_peak(monkeyp
     tripped.position.size, tripped.position.avg_entry = 0.128, 60_000.0
     tripped.halted = True
     tripped.halt_reason = "CIRCUIT BREAKER: drawdown 16.0% >= 15.0% limit"
-    before_reset = tripped.snapshot_position()          # e.g. the flatten order
+    before_reset = tripped.snapshot_position()  # e.g. the flatten order
     assert before_reset["peak_equity"] == 10_000.0
 
     monkeypatch.setenv("HYDRA_RESET_CIRCUIT_BREAKER", "1")
@@ -451,7 +469,7 @@ def test_rollback_to_a_snapshot_from_before_the_reset_keeps_the_new_peak(monkeyp
     _mark(revived, 50_000.0)
     _quiet(revived.tick, True)
 
-    revived.restore_position(before_reset)              # that order is cancelled
+    revived.restore_position(before_reset)  # that order is cancelled
     assert revived.peak_equity == pytest.approx(8_400.0)
     _mark(revived, 50_000.0)
     _quiet(revived.tick, True)
@@ -514,8 +532,12 @@ def test_unreadable_peak_does_not_drop_a_saved_portfolio_halt(tmp_path, monkeypa
     _quiet(first._save_snapshot)
     path = os.path.join(str(tmp_path), "hydra_session_snapshot.json")
     snap = json.load(open(path))
-    snap["portfolio_drawdown"] = {"peak_usd": "n/a", "max_pct": None,
-                                  "buy_halted": True, "basis": "engine_books"}
+    snap["portfolio_drawdown"] = {
+        "peak_usd": "n/a",
+        "max_pct": None,
+        "buy_halted": True,
+        "basis": "engine_books",
+    }
     json.dump(snap, open(path, "w"))
 
     second = _boot(tmp_path, 3_000.0, monkeypatch=monkeypatch)

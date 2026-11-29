@@ -58,21 +58,35 @@ def main() -> int:
                 c[3] = price
                 c[4] += qty
     if not candles:
-        print("no rows parsed"); return 1
+        print("no rows parsed")
+        return 1
     last_hour = max(candles)
     candles.pop(last_hour, None)  # possibly-partial final hour of the dump
 
     store = HistoryStore(args.db)
-    out = [CandleRow(pair=args.pair, grain_sec=GRAIN, ts=h, open=o, high=hi,
-                     low=lo, close=c, volume=v, source="kraken_archive")
-           for h, (o, hi, lo, c, v) in sorted(candles.items())]
+    out = [
+        CandleRow(
+            pair=args.pair,
+            grain_sec=GRAIN,
+            ts=h,
+            open=o,
+            high=hi,
+            low=lo,
+            close=c,
+            volume=v,
+            source="kraken_archive",
+        )
+        for h, (o, hi, lo, c, v) in sorted(candles.items())
+    ]
     written = 0
     for i in range(0, len(out), 5000):
-        written += store.upsert_candles(out[i:i + 5000])
+        written += store.upsert_candles(out[i : i + 5000])
     span_d = (max(candles) - min(candles)) / 86400
-    print(f"{args.pair}: {rows_read:,} csv trades -> {len(out):,} hourly "
-          f"candles ({span_d:.0f} days), {written:,} upserted "
-          f"({time.time() - t0:.0f}s)")
+    print(
+        f"{args.pair}: {rows_read:,} csv trades -> {len(out):,} hourly "
+        f"candles ({span_d:.0f} days), {written:,} upserted "
+        f"({time.time() - t0:.0f}s)"
+    )
     return 0
 
 

@@ -11,24 +11,31 @@ Coverage:
   - bootstrap_from_kraken merges precision without dropping fields
   - resolve() raises on unknown; get() returns None
 """
+
 import pytest
 
 from hydra_pair_registry import (
-    Pair,
-    PairRegistry,
     STABLE_QUOTES,
+    Pair,
     default_registry,
     normalize_asset,
 )
 
-
 # ─── Pair value object ───
+
 
 def test_pair_is_frozen():
     p = Pair(
-        cli_format="SOL/USD", api_format="SOLUSD", ws_format="SOL/USD",
-        base="SOL", quote="USD", price_decimals=2, ordermin=0.02,
-        costmin=0.5, lot_decimals=8, tick_size=None,
+        cli_format="SOL/USD",
+        api_format="SOLUSD",
+        ws_format="SOL/USD",
+        base="SOL",
+        quote="USD",
+        price_decimals=2,
+        ordermin=0.02,
+        costmin=0.5,
+        lot_decimals=8,
+        tick_size=None,
     )
     with pytest.raises((AttributeError, Exception)):
         p.quote = "USDC"  # frozen dataclass
@@ -62,11 +69,23 @@ def test_stable_quotes_membership():
 
 # ─── Registry resolution ───
 
+
 def test_default_registry_includes_core_pairs():
     reg = default_registry()
-    for sym in ("SOL/USD", "SOL/USDC", "SOL/USDT", "BTC/USD", "BTC/USDC",
-                "BTC/USDT", "ETH/USD", "ETH/USDC", "ETH/USDT", "ZEC/USD",
-                "ZEC/USDC", "SOL/BTC"):
+    for sym in (
+        "SOL/USD",
+        "SOL/USDC",
+        "SOL/USDT",
+        "BTC/USD",
+        "BTC/USDC",
+        "BTC/USDT",
+        "ETH/USD",
+        "ETH/USDC",
+        "ETH/USDT",
+        "ZEC/USD",
+        "ZEC/USDC",
+        "SOL/BTC",
+    ):
         assert reg.get(sym) is not None, f"missing {sym}"
 
 
@@ -154,6 +173,7 @@ def test_alias_variants_data_driven():
     alias to ASSET_ALIASES at runtime should extend every pair's
     resolution surface."""
     from hydra_pair_registry import _alias_variants
+
     btc_variants = _alias_variants("BTC")
     assert "BTC" in btc_variants
     assert "XBT" in btc_variants
@@ -169,6 +189,7 @@ def test_alias_variants_data_driven():
 def test_alias_variants_unknown_canonical():
     """An asset with no aliases returns just itself."""
     from hydra_pair_registry import _alias_variants
+
     assert _alias_variants("DOGE") == {"DOGE"}
     assert _alias_variants("") == set()
 
@@ -191,6 +212,7 @@ def test_get_accepts_none_safely():
 
 
 # ─── Quote filtering ───
+
 
 def test_pairs_by_quote_usd():
     reg = default_registry()
@@ -218,6 +240,7 @@ def test_pairs_by_quote_btc():
 
 
 # ─── Asset normalization ───
+
 
 def test_normalize_asset_xxbt_to_btc():
     assert normalize_asset("XXBT") == "BTC"
@@ -253,6 +276,7 @@ def test_normalize_asset_passthrough_unknown():
 
 # ─── Bootstrap from kraken pairs ───
 
+
 def test_bootstrap_updates_precision_in_place():
     reg = default_registry()
     before = reg.resolve("SOL/USD")
@@ -260,7 +284,7 @@ def test_bootstrap_updates_precision_in_place():
     loaded = {
         "SOL/USD": {
             "price_decimals": 4,  # changed from 2
-            "ordermin": 0.05,     # changed
+            "ordermin": 0.05,  # changed
             "costmin": 0.6,
             "base": "SOL",
             "quote": "USD",
@@ -304,8 +328,13 @@ def test_bootstrap_idempotent():
     reg = default_registry()
     loaded = {
         "SOL/USD": {
-            "price_decimals": 2, "ordermin": 0.02, "costmin": 0.5,
-            "base": "SOL", "quote": "USD", "lot_decimals": 8, "tick_size": None,
+            "price_decimals": 2,
+            "ordermin": 0.02,
+            "costmin": 0.5,
+            "base": "SOL",
+            "quote": "USD",
+            "lot_decimals": 8,
+            "tick_size": None,
         }
     }
     reg.bootstrap_from_kraken(loaded)
@@ -322,6 +351,7 @@ def test_bootstrap_empty_dict_is_noop():
 
 
 # ─── Format helpers ───
+
 
 def test_pair_format_price_at_native_precision():
     reg = default_registry()

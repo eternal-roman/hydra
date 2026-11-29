@@ -7,6 +7,7 @@ research/data/abi/mc_bootstrap_calibration.json.
 
 Usage: python tools/mc_bootstrap_calibration.py [--trials 400]
 """
+
 import argparse
 import json
 import random
@@ -27,7 +28,7 @@ def _old_noncircular(profits, block_len, rng):
     out = []
     while len(out) < n:
         start = rng.randint(0, n - block_len)
-        out.extend(profits[start:start + block_len])
+        out.extend(profits[start : start + block_len])
     return out[:n]
 
 
@@ -55,13 +56,20 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--trials", type=int, default=400)
     args = ap.parse_args()
-    out = {"target_rate": 0.025, "statistic": "sum of resampled trade profits",
-           "null": "iid N(0,1) trade profits", "trials": args.trials, "by_n": {}}
+    out = {
+        "target_rate": 0.025,
+        "statistic": "sum of resampled trade profits",
+        "null": "iid N(0,1) trade profits",
+        "trials": args.trials,
+        "by_n": {},
+    }
     for n in (25, 40, 60, 100):
         out["by_n"][str(n)] = {
             "old_noncircular_L20": _rate(n, lambda p, g: _old_noncircular(p, 20, g), args.trials),
             "circular_L20": _rate(n, lambda p, g: _circular(p, 20, g), args.trials),
-            "current_sampler_block_len20": _rate(n, lambda p, g: _block_bootstrap_sample(p, 20, g), args.trials),
+            "current_sampler_block_len20": _rate(
+                n, lambda p, g: _block_bootstrap_sample(p, 20, g), args.trials
+            ),
             "iid": _rate(n, lambda p, g: [g.choice(p) for _ in p], args.trials),
         }
         print(n, out["by_n"][str(n)])

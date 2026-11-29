@@ -52,7 +52,6 @@ USDT entries here).
 
 import json
 import math
-import os
 import subprocess
 import sys
 import threading
@@ -68,8 +67,8 @@ from typing import Deque, Dict, List, Optional, Tuple
 # universe is deliberate (adding USDT means adding USDT rows below).
 SPOT_TO_DERIVATIVES: Dict[str, Dict[str, object]] = {
     # USD-quoted spot pairs (v2.19+ default)
-    "BTC/USD":  {"perp": "PF_XBTUSD", "quarterly_prefix": "FF_XBTUSD"},
-    "SOL/USD":  {"perp": "PF_SOLUSD", "quarterly_prefix": "FF_SOLUSD"},
+    "BTC/USD": {"perp": "PF_XBTUSD", "quarterly_prefix": "FF_XBTUSD"},
+    "SOL/USD": {"perp": "PF_SOLUSD", "quarterly_prefix": "FF_SOLUSD"},
     # USDC-quoted spot pairs (pre-v2.19 default; still supported as opt-in)
     "BTC/USDC": {"perp": "PF_XBTUSD", "quarterly_prefix": "FF_XBTUSD"},
     "SOL/USDC": {"perp": "PF_SOLUSD", "quarterly_prefix": "FF_SOLUSD"},
@@ -77,7 +76,7 @@ SPOT_TO_DERIVATIVES: Dict[str, Dict[str, object]] = {
     "BTC/USDT": {"perp": "PF_XBTUSD", "quarterly_prefix": "FF_XBTUSD"},
     "SOL/USDT": {"perp": "PF_SOLUSD", "quarterly_prefix": "FF_SOLUSD"},
     # ETH — full coverage: PF perp + FF quarterlies exist on Kraken Futures
-    "ETH/USD":  {"perp": "PF_ETHUSD", "quarterly_prefix": "FF_ETHUSD"},
+    "ETH/USD": {"perp": "PF_ETHUSD", "quarterly_prefix": "FF_ETHUSD"},
     "ETH/USDC": {"perp": "PF_ETHUSD", "quarterly_prefix": "FF_ETHUSD"},
     "ETH/USDT": {"perp": "PF_ETHUSD", "quarterly_prefix": "FF_ETHUSD"},
     # ZEC — perp-only: PF_ZECUSD exists but Kraken lists NO quarterlies, so
@@ -85,9 +84,9 @@ SPOT_TO_DERIVATIVES: Dict[str, Dict[str, object]] = {
     # basis_available=False flag tells R10 to track 4 fields instead of 5;
     # without it ZEC would sit permanently at 1 stale field and any transient
     # miss would trip the R10 blackout.
-    "ZEC/USD":  {"perp": "PF_ZECUSD", "quarterly_prefix": None},
+    "ZEC/USD": {"perp": "PF_ZECUSD", "quarterly_prefix": None},
     # Bridge — no direct perp, synthetic from SOL/USD ÷ BTC/USD
-    "SOL/BTC":  {"perp": None, "quarterly_prefix": None, "synthetic": True},
+    "SOL/BTC": {"perp": None, "quarterly_prefix": None, "synthetic": True},
 }
 
 
@@ -115,8 +114,10 @@ FUNDING_PERIODS_PER_8H = 8.0 / FUNDING_PERIOD_HOURS
 
 
 def _absolute_to_relative_bps(
-    fr: Optional[float], mark_price: Optional[float],
-    pair: str, source: str,
+    fr: Optional[float],
+    mark_price: Optional[float],
+    pair: str,
+    source: str,
 ) -> Optional[float]:
     """Convert Kraken Futures absolute fundingRate to relative bps.
     Returns None if either input is missing/zero/non-finite, or if the
@@ -146,8 +147,10 @@ def _absolute_to_relative_bps(
 
 
 def _funding_bps_8h(
-    fr: Optional[float], mark_price: Optional[float],
-    pair: str, source: str,
+    fr: Optional[float],
+    mark_price: Optional[float],
+    pair: str,
+    source: str,
 ) -> Optional[float]:
     """Kraken absolute fundingRate -> markPrice-relative bps per 8h.
 
@@ -174,6 +177,7 @@ class DerivativesSnapshot:
     None means "data not yet fetched" or "stale". Consumers must handle
     nulls; the Quant prompt treats null as 'data_stale' which can
     contribute to R10 force_hold if enough fields are missing."""
+
     pair: str
     perp_symbol: Optional[str] = None
     funding_bps_8h: Optional[float] = None
@@ -285,18 +289,14 @@ class DerivativesStream:
         with self._lock:
             return {
                 "oi_history": {
-                    sym: [[t, v] for (t, v) in dq]
-                    for sym, dq in self._oi_history.items()
+                    sym: [[t, v] for (t, v) in dq] for sym, dq in self._oi_history.items()
                 },
                 "price_history": {
-                    sym: [[t, v] for (t, v) in dq]
-                    for sym, dq in self._price_history.items()
+                    sym: [[t, v] for (t, v) in dq] for sym, dq in self._price_history.items()
                 },
             }
 
-    def restore(
-        self, snapshot: Optional[Dict], now: Optional[float] = None
-    ) -> None:
+    def restore(self, snapshot: Optional[Dict], now: Optional[float] = None) -> None:
         """Rehydrate OI + price history from a snapshot dict.
 
         Safety gates applied per symbol, independently:
@@ -342,10 +342,7 @@ class DerivativesStream:
                     if now - newest > self.MAX_RESTORE_GAP_S:
                         continue
                     existing = target.setdefault(sym, deque())
-                    merged = sorted(
-                        list(existing)
-                        + [(t, v) for t, v in parsed if t >= cutoff]
-                    )
+                    merged = sorted(list(existing) + [(t, v) for t, v in parsed if t >= cutoff])
                     seen: set = set()
                     deduped: List[Tuple[float, float]] = []
                     for t, v in merged:
@@ -367,9 +364,7 @@ class DerivativesStream:
                 return None
             now = time.time()
             # Return a fresh copy with updated staleness
-            return DerivativesSnapshot(
-                **{**snap.__dict__, "staleness_s": snap.freshness_s(now)}
-            )
+            return DerivativesSnapshot(**{**snap.__dict__, "staleness_s": snap.freshness_s(now)})
 
     # ─── Polling thread ──────────────────────────────────────────
 
@@ -397,9 +392,7 @@ class DerivativesStream:
             return False
 
         now = time.time()
-        by_symbol: Dict[str, Dict] = {
-            t.get("symbol", ""): t for t in tickers if t.get("symbol")
-        }
+        by_symbol: Dict[str, Dict] = {t.get("symbol", ""): t for t in tickers if t.get("symbol")}
 
         updated = False
         with self._lock:
@@ -442,8 +435,9 @@ class DerivativesStream:
     # ─── CLI bridge (SPOT-ONLY: uses only public `futures tickers`) ──
 
     def _fetch_tickers(self) -> List[Dict]:
-        """Invoke `kraken -o json futures tickers` via WSL and return
-        the tickers array. Returns [] on any error — caller treats an
+        """Invoke `kraken -o json futures tickers` and return
+        the tickers array. Windows uses WSL; Linux and macOS use PATH.
+        Returns [] on any error — caller treats an
         empty list as 'no update this cycle' (fetch_error_streak increments,
         staleness grows). NEVER calls any authenticated subcommand.
 
@@ -451,23 +445,28 @@ class DerivativesStream:
         Prior behavior swallowed exceptions silently; staleness would
         grow without any operator-visible cause.
         """
-        cmd_str = "source ~/.cargo/env && kraken -o json futures tickers 2>/dev/null"
-        cmd = ["wsl", "-d", os.environ.get("HYDRA_WSL_DISTRO", "Ubuntu"), "--", "bash", "-c", cmd_str]
+        from hydra_kraken_cli import KrakenCLI
+
+        cmd, env = KrakenCLI.wrap_shell(
+            "source ~/.cargo/env && kraken -o json futures tickers 2>/dev/null"
+        )
         try:
             result = subprocess.run(
-                cmd, capture_output=True, text=True, timeout=self.HTTP_TIMEOUT_S
+                cmd,
+                capture_output=True,
+                text=True,
+                timeout=self.HTTP_TIMEOUT_S,
+                env=env,
             )
         except subprocess.TimeoutExpired:
             print(
-                f"  [DerivativesStream] kraken CLI timeout after "
-                f"{self.HTTP_TIMEOUT_S}s — WSL bridge may be stuck",
+                f"  [DerivativesStream] kraken CLI timeout after {self.HTTP_TIMEOUT_S}s",
                 file=sys.stderr,
             )
             return []
         except OSError as e:
             print(
-                f"  [DerivativesStream] OSError invoking WSL/kraken: {e} "
-                f"— check `wsl -l -v` for distro 'Ubuntu'",
+                f"  [DerivativesStream] OSError invoking kraken: {e}",
                 file=sys.stderr,
             )
             return []
@@ -491,9 +490,7 @@ class DerivativesStream:
 
     # ─── Per-pair populate ───────────────────────────────────────
 
-    def _populate_from_ticker(
-        self, snap: DerivativesSnapshot, tick: Dict, now: float
-    ) -> None:
+    def _populate_from_ticker(self, snap: DerivativesSnapshot, tick: Dict, now: float) -> None:
         mark = _maybe_float(tick.get("markPrice"))
         fr = _maybe_float(tick.get("fundingRate"))
         fr_pred = _maybe_float(tick.get("fundingRatePrediction"))
@@ -508,9 +505,7 @@ class DerivativesStream:
         # (helper may return None). Reason: a stale funding bps anchored to a
         # markPrice that didn't refresh this tick would silently mislead R1/R2.
         # Nulling forces R10 to flag staleness via its missing-field count.
-        snap.funding_bps_8h = _funding_bps_8h(
-            fr, mark, snap.pair, "fundingRate"
-        )
+        snap.funding_bps_8h = _funding_bps_8h(fr, mark, snap.pair, "fundingRate")
         snap.funding_predicted_bps = _funding_bps_8h(
             fr_pred, mark, snap.pair, "fundingRatePrediction"
         )
@@ -533,15 +528,11 @@ class DerivativesStream:
         _prune_before(self._oi_history[sym], cutoff)
         _prune_before(self._price_history[sym], cutoff)
 
-        snap.oi_delta_1h_pct = _delta_pct(
-            self._oi_history[sym], now - 3600, snap.open_interest
-        )
+        snap.oi_delta_1h_pct = _delta_pct(self._oi_history[sym], now - 3600, snap.open_interest)
         snap.oi_delta_24h_pct = _delta_pct(
             self._oi_history[sym], now - 24 * 3600, snap.open_interest
         )
-        price_delta_1h_pct = _delta_pct(
-            self._price_history[sym], now - 3600, snap.mark_price
-        )
+        price_delta_1h_pct = _delta_pct(self._price_history[sym], now - 3600, snap.mark_price)
         snap.oi_price_regime = self._classify_oi_price_regime(
             snap.oi_delta_1h_pct, price_delta_1h_pct
         )
@@ -569,12 +560,8 @@ class DerivativesStream:
         # share a denominator. Normalize each by its own markPrice before the
         # subtraction. If either leg lacks markPrice, the synthetic signal is
         # undefined; null it rather than emit garbage.
-        sol_rel = _funding_bps_8h(
-            sol_fr, sol_mark, snap.pair, "synthetic.sol"
-        )
-        btc_rel = _funding_bps_8h(
-            btc_fr, btc_mark, snap.pair, "synthetic.btc"
-        )
+        sol_rel = _funding_bps_8h(sol_fr, sol_mark, snap.pair, "synthetic.sol")
+        btc_rel = _funding_bps_8h(btc_fr, btc_mark, snap.pair, "synthetic.btc")
         if sol_rel is not None and btc_rel is not None:
             diff = round(sol_rel - btc_rel, 2)
             # Re-clamp the diff: per-leg clamp bounds each input to ±500, so the
@@ -610,13 +597,17 @@ class DerivativesStream:
         if oi_delta_pct is None or price_delta_pct is None:
             return "unknown"
         oi_dir = (
-            1 if oi_delta_pct > self.OI_REGIME_OI_THRESHOLD_PCT
-            else -1 if oi_delta_pct < -self.OI_REGIME_OI_THRESHOLD_PCT
+            1
+            if oi_delta_pct > self.OI_REGIME_OI_THRESHOLD_PCT
+            else -1
+            if oi_delta_pct < -self.OI_REGIME_OI_THRESHOLD_PCT
             else 0
         )
         px_dir = (
-            1 if price_delta_pct > self.OI_REGIME_PX_THRESHOLD_PCT
-            else -1 if price_delta_pct < -self.OI_REGIME_PX_THRESHOLD_PCT
+            1
+            if price_delta_pct > self.OI_REGIME_PX_THRESHOLD_PCT
+            else -1
+            if price_delta_pct < -self.OI_REGIME_PX_THRESHOLD_PCT
             else 0
         )
         if oi_dir == 0 or px_dir == 0:
@@ -632,7 +623,9 @@ class DerivativesStream:
     # ─── Basis (quarterly) ───────────────────────────────────────
 
     def _find_quarterly(
-        self, by_symbol: Dict[str, Dict], prefix: Optional[str],
+        self,
+        by_symbol: Dict[str, Dict],
+        prefix: Optional[str],
         now: Optional[float] = None,
     ) -> Optional[str]:
         """Return earliest-dated NOT-YET-EXPIRED dated contract with the
@@ -647,11 +640,10 @@ class DerivativesStream:
         if not prefix:
             return None
         import datetime
+
         if now is None:
             now = time.time()
-        today = datetime.datetime.fromtimestamp(
-            now, tz=datetime.timezone.utc
-        ).date()
+        today = datetime.datetime.fromtimestamp(now, tz=datetime.timezone.utc).date()
         candidates: List[str] = []
         for s in by_symbol:
             if not s.startswith(prefix + "_"):
@@ -694,17 +686,19 @@ class DerivativesStream:
             mo = int(suffix[2:4])
             dy = int(suffix[4:6])
             import datetime
-            expiry = datetime.datetime(
-                yr, mo, dy, tzinfo=datetime.timezone.utc
-            ).timestamp()
+
+            expiry = datetime.datetime(yr, mo, dy, tzinfo=datetime.timezone.utc).timestamp()
             days = max(1.0, (expiry - now) / 86400)
             premium = (q_mark - perp_mark) / perp_mark
             snap.basis_apr_pct = round(premium * (365.0 / days) * 100.0, 2)
         except (ValueError, IndexError) as e:
-            import logging; logging.warning(f"Ignored exception: {e}")
+            import logging
+
+            logging.warning(f"Ignored exception: {e}")
 
 
 # ─── Helpers (module-private) ───────────────────────────────────
+
 
 def _maybe_float(v) -> Optional[float]:
     if v is None:

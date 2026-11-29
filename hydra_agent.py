@@ -18,23 +18,23 @@ Usage:
     python hydra_agent.py --pairs SOL/USD,SOL/BTC,BTC/USD --interval 60   # legacy SOL triangle
 """
 
+import argparse
 import copy
 import json
 import math
-import threading
-import time
-import sys
 import os
 import random
-import argparse
 import signal as sig
+import sys
 import textwrap
+import threading
+import time
 import traceback
+from collections import deque
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
-from collections import deque
 from types import SimpleNamespace
-from typing import Dict, List, Optional, Any
+from typing import Any, Dict, List, Optional
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -44,45 +44,59 @@ for _stream in (sys.stdout, sys.stderr):
     try:
         _stream.reconfigure(encoding="utf-8", errors="replace")
     except (AttributeError, OSError) as e:
-        import logging; logging.warning(f"Ignored exception: {e}")
+        import logging
 
-# Load .env file if present (no dependency needed)
-_env_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env")
-if os.path.exists(_env_path):
-    with open(_env_path) as _f:
-        for _line in _f:
-            _line = _line.strip()
-            if _line and not _line.startswith("#") and "=" in _line:
-                _k, _v = _line.split("=", 1)
-                _v = _v.strip()
-                # Strip surrounding quotes (single or double)
-                if len(_v) >= 2 and _v[0] == _v[-1] and _v[0] in ('"', "'"):
-                    _v = _v[1:-1]
-                if _v and _k.strip() not in os.environ:
-                    os.environ[_k.strip()] = _v
+        logging.warning(f"Ignored exception: {e}")
+
+# Secret paths before any import that binds hydra_auth.DB_PATH.
+# `python hydra_agent.py` and the launchers resolve the per-user runtime
+# directory when the repo file is absent. A library import (tests) only
+# reads a repo `.env` that is already there, and does not open the
+# operator profile.
+import hydra_platform
+
+if __name__ == "__main__":
+    hydra_platform.apply_runtime_secret_env()
+    hydra_platform.load_dotenv_file()
+else:
+    _repo_env = hydra_platform.repo_root() / ".env"
+    if _repo_env.is_file():
+        hydra_platform.load_dotenv_file(_repo_env)
 
 from hydra_engine import (
-    HydraEngine, CrossPairCoordinator, OrderBookAnalyzer, PositionSizer,
-    SIZING_CONSERVATIVE, SIZING_COMPETITION,
-    is_entry_veto, is_protected_flatten_reason, session_confidence_delta,
+    SIZING_COMPETITION,
+    SIZING_CONSERVATIVE,
+    CrossPairCoordinator,
+    HydraEngine,
+    OrderBookAnalyzer,
+    PositionSizer,
+    is_entry_veto,
+    is_protected_flatten_reason,
+    session_confidence_delta,
 )
-from hydra_tuner import ParameterTracker
 from hydra_journal_migrator import migrate_legacy_trade_log_file
+from hydra_tuner import ParameterTracker
 
 try:
     from hydra_brain import HydraBrain
+
     HAS_BRAIN = True
 except ImportError:
     HAS_BRAIN = False
 
+from hydra_config import TradingTriangle, add_config_args
 from hydra_kraken_cli import KrakenCLI, describe_error
 from hydra_pair_registry import STABLE_QUOTES
-from hydra_config import TradingTriangle, add_config_args
-from hydra_ws_server import DashboardBroadcaster
 from hydra_streams import (
-    CandleStream, TickerStream, BalanceStream, BookStream, ExecutionStream,
-    _is_fully_filled, candle_open_epoch,
+    BalanceStream,
+    BookStream,
+    CandleStream,
+    ExecutionStream,
+    TickerStream,
+    _is_fully_filled,
+    candle_open_epoch,
 )
+from hydra_ws_server import DashboardBroadcaster
 
 # Kraken REST minimum interval (seconds) between distinct REST calls.
 # Below this Kraken throttles or bans. Authoritative floor for the agent's
@@ -94,10 +108,16 @@ KRAKEN_REST_FLOOR_S = 2.0
 # request can have been sent and accepted before the response was lost. A
 # retry here double-places, so the row stays PLACED (blocking the pair) until
 # the execution stream names the order or proves it never existed.
-_AMBIGUOUS_PLACEMENT_CATEGORIES = frozenset({
-    "transport_timeout", "transport_empty", "transport_exit", "transport_parse",
-    "network", "parse",
-})
+_AMBIGUOUS_PLACEMENT_CATEGORIES = frozenset(
+    {
+        "transport_timeout",
+        "transport_empty",
+        "transport_exit",
+        "transport_parse",
+        "network",
+        "parse",
+    }
+)
 # An unconfirmed placement is declared never-accepted only after the
 # execution stream has been connected, without a restart, for this long since
 # the send and has reported nothing for its userref.
@@ -267,10 +287,10 @@ _BUY_LIMIT_OFFSET_BPS: Dict[tuple, int] = {
     # at close — capital lock + false inventory. Cap offsets so post-only
     # fill probability remains material (~15–25 bps).
     # BTC on stable quote: NO offset (fills already at local floor).
-    ("SOL", "BTC",    "VOLATILE"):    10,
-    ("SOL", "BTC",    "TREND_DOWN"):  15,
-    ("SOL", "STABLE", "VOLATILE"):    15,
-    ("SOL", "STABLE", "TREND_DOWN"):  20,
+    ("SOL", "BTC", "VOLATILE"): 10,
+    ("SOL", "BTC", "TREND_DOWN"): 15,
+    ("SOL", "STABLE", "VOLATILE"): 15,
+    ("SOL", "STABLE", "TREND_DOWN"): 20,
 }
 
 
@@ -350,9 +370,8 @@ def _is_halt_flatten(state: dict) -> bool:
     sig = state.get("signal") if isinstance(state, dict) else None
     if not isinstance(sig, dict):
         return False
-    return (
-        str(sig.get("action") or "") == "SELL"
-        and str(sig.get("reason") or "").startswith("HALT FLATTEN")
+    return str(sig.get("action") or "") == "SELL" and str(sig.get("reason") or "").startswith(
+        "HALT FLATTEN"
     )
 
 
@@ -369,6 +388,7 @@ class _BrainPublish:
 # HYDRA AGENT (Main Loop)
 # ═══════════════════════════════════════════════════════════════
 
+
 class HydraAgent:
     """
     Main agent loop. Fetches live data from Kraken CLI, feeds it to the
@@ -379,8 +399,8 @@ class HydraAgent:
     # ("SOL/USDC", "BTC/USDC"); they're now derived per-instance from
     # the active TradingTriangle (`self.triangle.stable_sol`, .stable_btc,
     # .bridge) so a quote-currency change is a one-line config flip.
-    ORDER_JOURNAL_CAP = 2000        # Bound in-memory order journal
-    SNAPSHOT_EVERY_N_TICKS = 120    # ~10h at 300s ticks (also triggers immediately on journal writes)
+    ORDER_JOURNAL_CAP = 2000  # Bound in-memory order journal
+    SNAPSHOT_EVERY_N_TICKS = 120  # ~10h at 300s ticks (also triggers immediately on journal writes)
 
     def __init__(
         self,
@@ -395,6 +415,7 @@ class HydraAgent:
         reset_params: bool = False,
         resume: bool = False,
         demo: bool = False,
+        broadcaster: Optional[DashboardBroadcaster] = None,
     ):
         self.pairs = pairs
         # Derive the active TradingTriangle from the pair list. None when
@@ -427,6 +448,7 @@ class HydraAgent:
         self.demo = bool(demo)
         self.paper = True if self.demo else paper
         self.candle_interval = candle_interval
+        print(hydra_platform.platform_boot_line())
         self.running = True
         self.start_time = None
         self.order_journal: List[Dict[str, Any]] = []
@@ -451,7 +473,9 @@ class HydraAgent:
         # --resume then restored the paper books over real positions.
         self._snapshot_dir = state_dir_for_mode(self.paper)
         self._completed_trades_since_update = 0  # Counter for tuner update cadence
-        self._last_brain_candle_ts: Dict[str, float] = {}  # Per-pair: last candle timestamp brain evaluated
+        self._last_brain_candle_ts: Dict[
+            str, float
+        ] = {}  # Per-pair: last candle timestamp brain evaluated
         # Demo RNG + last synthetic mid per pair (seeded once; deterministic enough for smoke).
         self._demo_rng = random.Random(42)
         self._demo_prices: Dict[str, float] = {}
@@ -460,12 +484,14 @@ class HydraAgent:
                 self._demo_prices[p] = float(
                     _DEMO_SEED_PRICES.get(p) or _DEMO_SEED_PRICES.get(p.upper(), 100.0)
                 )
-        self._last_ai_decision: Dict[str, Dict] = {}         # Per-pair: last brain decision for dashboard persistence
+        self._last_ai_decision: Dict[
+            str, Dict
+        ] = {}  # Per-pair: last brain decision for dashboard persistence
         # Portfolio-level awareness
         self._current_portfolio_summary: Dict[str, Any] = {}  # Aggregate stats computed each tick
-        self._portfolio_guidance: Optional[str] = None         # Latest Grok portfolio assessment text
-        self._portfolio_candle_epoch: Dict[str, float] = {}    # Per-pair candle ts for epoch tracking
-        self._portfolio_epoch_count: int = 0                   # Epochs since last portfolio review
+        self._portfolio_guidance: Optional[str] = None  # Latest Grok portfolio assessment text
+        self._portfolio_candle_epoch: Dict[str, float] = {}  # Per-pair candle ts for epoch tracking
+        self._portfolio_epoch_count: int = 0  # Epochs since last portfolio review
         self._last_portfolio_review_regimes: Dict[str, str] = {}  # Regimes at last review
         # Monotonic client tag seeded from wall-clock to avoid collisions
         # across restarts; flows into Kraken as --userref and comes back on
@@ -502,6 +528,7 @@ class HydraAgent:
         # keeps every pair on the current engine.
         try:
             from hydra_strategy_gate import resolve_trend_sleeve
+
             self.sleeve_decisions = resolve_trend_sleeve(pairs)
         except Exception as e:
             # No re-import here: if the module itself failed to import, a
@@ -533,7 +560,9 @@ class HydraAgent:
             tuned = self.trackers[pair].get_tunable_params()
             self.engines[pair].apply_tuned_params(tuned)
             if self.trackers[pair].update_count > 0:
-                print(f"  [TUNER] {pair}: loaded tuned params (update #{self.trackers[pair].update_count})")
+                print(
+                    f"  [TUNER] {pair}: loaded tuned params (update #{self.trackers[pair].update_count})"
+                )
 
         # ─── S3 bounce signal surface (s3bounce package via hydra_s3) ───
         # Read-only signal input + env-gated shadow strategy; any init
@@ -542,10 +571,10 @@ class HydraAgent:
         self.s3 = None
         try:
             from hydra_s3 import S3Adapter
+
             self.s3 = S3Adapter(list(pairs), interval_min=candle_interval)
             if self.s3.asset_by_pair:
-                print(f"  [S3] signal surface active for "
-                      f"{sorted(self.s3.asset_by_pair)}")
+                print(f"  [S3] signal surface active for {sorted(self.s3.asset_by_pair)}")
         except Exception as e:
             print(f"  [WARN] S3 surface unavailable: {e}")
 
@@ -554,14 +583,18 @@ class HydraAgent:
         self.heartbeat_surface = None
         try:
             from hydra_heartbeat_surface import HeartbeatSurface
+
             self.heartbeat_surface = HeartbeatSurface(list(pairs))
-            print(f"  [HEARTBEAT] status surface on for {list(pairs)} "
-                  f"(run `heartbeat run --pair …` for live P(up))")
+            print(
+                f"  [HEARTBEAT] status surface on for {list(pairs)} "
+                f"(run `heartbeat run --pair …` for live P(up))"
+            )
         except Exception as e:
             print(f"  [WARN] Heartbeat surface unavailable: {e}")
 
-        # Dashboard broadcaster
-        self.broadcaster = DashboardBroadcaster(port=ws_port)
+        # Dashboard broadcaster. main() may already be listening so a
+        # Kraken failure during pair discovery cannot take sign-in down.
+        self.broadcaster = broadcaster or DashboardBroadcaster(port=ws_port)
 
         # ─── Backtest subsystem (v2.10.0, Phase 6) ─────────────────────
         # Strictly additive. Kill-switchable via HYDRA_BACKTEST_DISABLED=1
@@ -573,10 +606,12 @@ class HydraAgent:
         if os.environ.get("HYDRA_BACKTEST_DISABLED") != "1":
             try:
                 from hydra_backtest_server import (
-                    BacktestWorkerPool, mount_backtest_routes,
+                    BacktestWorkerPool,
+                    mount_backtest_routes,
                 )
                 from hydra_backtest_tool import BacktestToolDispatcher
                 from hydra_experiments import ExperimentStore
+
                 bt_store = ExperimentStore()
                 self.backtest_pool = BacktestWorkerPool(
                     max_workers=2,
@@ -584,10 +619,12 @@ class HydraAgent:
                     broadcaster=self.broadcaster,
                 )
                 self.backtest_dispatcher = BacktestToolDispatcher(
-                    store=bt_store, pool=self.backtest_pool,
+                    store=bt_store,
+                    pool=self.backtest_pool,
                 )
                 mount_backtest_routes(
-                    self.broadcaster, self.backtest_pool,
+                    self.broadcaster,
+                    self.backtest_pool,
                     dispatcher=self.backtest_dispatcher,
                 )
                 print("  [BACKTEST] subsystem mounted (max_workers=2)")
@@ -605,7 +642,8 @@ class HydraAgent:
             if anthropic_key or openai_key or xai_key:
                 try:
                     self.brain = HydraBrain(
-                        anthropic_key=anthropic_key, openai_key=openai_key,
+                        anthropic_key=anthropic_key,
+                        openai_key=openai_key,
                         xai_key=xai_key,
                         tool_dispatcher=self.backtest_dispatcher,
                         # Gating stays env-driven (HYDRA_BRAIN_TOOLS_ENABLED=1)
@@ -628,11 +666,16 @@ class HydraAgent:
         elif os.environ.get("HYDRA_QUANT_INDICATORS_DISABLED") != "1":
             try:
                 from hydra_derivatives_stream import DerivativesStream
+
                 self.derivatives_stream = DerivativesStream(pairs=list(self.pairs))
                 self.derivatives_stream.start()
-                print(f"  [QUANT] DerivativesStream started for {len(self.pairs)} pairs (signal input only — SPOT-ONLY execution)")
+                print(
+                    f"  [QUANT] DerivativesStream started for {len(self.pairs)} pairs (signal input only — SPOT-ONLY execution)"
+                )
             except Exception as e:
-                print(f"  [QUANT] DerivativesStream init failed ({type(e).__name__}: {e}); quant indicators disabled")
+                print(
+                    f"  [QUANT] DerivativesStream init failed ({type(e).__name__}: {e}); quant indicators disabled"
+                )
                 self.derivatives_stream = None
 
         # State the guardrail posture out loud at boot. Running without an LLM
@@ -644,9 +687,11 @@ class HydraAgent:
         if os.environ.get("HYDRA_QUANT_INDICATORS_DISABLED") == "1":
             print("  [QUANT] R1-R11 + QFE DISABLED via HYDRA_QUANT_INDICATORS_DISABLED=1")
         elif not self.brain:
-            print("  [QUANT] R1-R11 + QFE active (deterministic guardrails only — "
-                  "no LLM configured; R8 contrarian boost needs positioning_bias "
-                  "and will not fire)")
+            print(
+                "  [QUANT] R1-R11 + QFE active (deterministic guardrails only — "
+                "no LLM configured; R8 contrarian boost needs positioning_bias "
+                "and will not fire)"
+            )
 
         # ─── Companion subsystem (v2.10.3+) ────────────────────────────
         # Strictly additive. On by default (hydra_companions.config.is_enabled).
@@ -655,9 +700,11 @@ class HydraAgent:
         self.companion_coordinator = None
         try:
             from hydra_companions.config import is_enabled as _comp_enabled
+
             if _comp_enabled():
                 from hydra_companions.coordinator import CompanionCoordinator
                 from hydra_companions.ws_handlers import mount_companion_routes
+
                 self.companion_coordinator = CompanionCoordinator(self)
                 mount_companion_routes(self.broadcaster, self.companion_coordinator)
                 print("  [COMPANION] subsystem mounted (Athena, Apex, Broski)")
@@ -697,6 +744,7 @@ class HydraAgent:
             try:
                 from hydra_history_store import HistoryStore
                 from hydra_tape_capture import TapeCapture
+
                 _tape_db = os.environ.get("HYDRA_HISTORY_DB", "hydra_history.sqlite")
                 self._tape_store = HistoryStore(_tape_db)
                 self._tape_capture = TapeCapture(self._tape_store)
@@ -736,14 +784,19 @@ class HydraAgent:
         # the .tmp is just orphan garbage and could mislead future debugging.
         try:
             import glob as _glob
+
             for stale in _glob.glob(os.path.join(self._snapshot_dir, "*.json.tmp")):
                 try:
                     os.remove(stale)
                     print(f"  [STARTUP] removed stale tmp: {os.path.basename(stale)}")
                 except OSError as e:
-                    import logging; logging.warning(f"Ignored exception: {e}")
+                    import logging
+
+                    logging.warning(f"Ignored exception: {e}")
         except Exception as e:
-            import logging; logging.warning(f"Ignored exception: {e}")
+            import logging
+
+            logging.warning(f"Ignored exception: {e}")
 
         # Run the one-shot legacy trade_log -> order_journal migration
         # before touching any on-disk state. Idempotent; no-op after the
@@ -869,18 +922,24 @@ class HydraAgent:
                     return list(raw)
                 # Otherwise treat as list of Candle-like objects
                 return [
-                    {"ts": float(getattr(c, "timestamp", getattr(c, "ts", 0))),
-                     "close": float(getattr(c, "close"))}
+                    {
+                        "ts": float(getattr(c, "timestamp", getattr(c, "ts", 0))),
+                        "close": float(getattr(c, "close")),
+                    }
                     for c in raw
                 ]
             except Exception as e:
-                import logging; logging.warning(f"Ignored exception: {e}")
+                import logging
+
+                logging.warning(f"Ignored exception: {e}")
         # Fall back to the real engine attribute
         try:
             raw = getattr(engine, "candles", []) or []
             return [
-                {"ts": float(getattr(c, "timestamp", getattr(c, "ts", 0))),
-                 "close": float(getattr(c, "close"))}
+                {
+                    "ts": float(getattr(c, "timestamp", getattr(c, "ts", 0))),
+                    "close": float(getattr(c, "close")),
+                }
                 for c in raw
             ]
         except Exception:
@@ -901,25 +960,26 @@ class HydraAgent:
             ts_raw = entry.get("interval_begin") or entry.get("timestamp")
             if isinstance(ts_raw, str):
                 try:
-                    ts = datetime.fromisoformat(
-                        ts_raw.replace("Z", "+00:00")
-                    ).timestamp()
+                    ts = datetime.fromisoformat(ts_raw.replace("Z", "+00:00")).timestamp()
                 except Exception:
                     ts = time.time()
             elif isinstance(ts_raw, (int, float)):
                 ts = float(ts_raw)
             else:
                 ts = time.time()
-            broadcaster.broadcast_message("candle_update", {
-                "pair": pair,
-                "candle": {
-                    "o": float(entry.get("open") or 0.0),
-                    "h": float(entry.get("high") or 0.0),
-                    "l": float(entry.get("low") or 0.0),
-                    "c": float(entry.get("close") or 0.0),
-                    "t": ts,
+            broadcaster.broadcast_message(
+                "candle_update",
+                {
+                    "pair": pair,
+                    "candle": {
+                        "o": float(entry.get("open") or 0.0),
+                        "h": float(entry.get("high") or 0.0),
+                        "l": float(entry.get("low") or 0.0),
+                        "c": float(entry.get("close") or 0.0),
+                        "t": ts,
+                    },
                 },
-            })
+            )
         except Exception:
             pass  # chart relay is best-effort by design
 
@@ -934,9 +994,8 @@ class HydraAgent:
         # Structural coverage: is this pair in the Kraken Futures map at all?
         # (Not "snapshot present" — a covered pair with a warming-up stream
         # must still hit R10's staleness blackout, fail-safe.)
-        derivatives_covered = (
-            self.derivatives_stream is not None
-            and pair in getattr(self.derivatives_stream, "pairs", [])
+        derivatives_covered = self.derivatives_stream is not None and pair in getattr(
+            self.derivatives_stream, "pairs", []
         )
         if self.derivatives_stream is not None:
             try:
@@ -963,7 +1022,9 @@ class HydraAgent:
                         "basis_available": getattr(snap, "basis_available", True),
                     }
             except Exception as e:
-                import logging; logging.warning(f"Ignored exception: {e}")
+                import logging
+
+                logging.warning(f"Ignored exception: {e}")
         if not derivatives_covered:
             # Portfolio satellites (no Kraken Futures mapping) declare
             # themselves so R10 tracks only the fields that can exist —
@@ -976,7 +1037,9 @@ class HydraAgent:
             try:
                 quant_indicators["cvd_divergence_sigma"] = engine.cvd_divergence_sigma()
             except Exception as e:
-                import logging; logging.warning(f"Ignored exception: {e}")
+                import logging
+
+                logging.warning(f"Ignored exception: {e}")
 
         # v2.16.0: RM engine-internal features. Kill switch read live.
         if os.environ.get("HYDRA_RM_FEATURES_DISABLED") != "1":
@@ -1001,24 +1064,29 @@ class HydraAgent:
                     quant_indicators["heartbeat"] = hb_block
             except Exception as e:
                 import logging
+
                 logging.warning("heartbeat surface inert: %r", e)
 
         if quant_indicators:
             state["quant_indicators"] = quant_indicators
 
     def _add_rm_features(
-        self, pair: str, engine: Optional[object], qi: Dict[str, Any],
+        self,
+        pair: str,
+        engine: Optional[object],
+        qi: Dict[str, Any],
     ) -> None:
         """Compute and attach the six engine-internal RM features. Every
         call site is defensively guarded: a single broken feature cannot
         take down the indicator block."""
         from hydra_rm_features import (
-            realized_vol_pct,
+            avg_slippage_bps_24h,
             drawdown_velocity_pct_per_hr,
             fill_rate_24h,
-            avg_slippage_bps_24h,
             minutes_since_last_trade,
+            realized_vol_pct,
         )
+
         now = time.time()
         candles = self._engine_candles_as_dicts(engine)
 
@@ -1031,7 +1099,8 @@ class HydraAgent:
 
         try:
             qi["drawdown_velocity_pct_per_hr"] = drawdown_velocity_pct_per_hr(
-                list(self._balance_history), now=now,
+                list(self._balance_history),
+                now=now,
             )
         except Exception:
             qi["drawdown_velocity_pct_per_hr"] = None
@@ -1062,7 +1131,9 @@ class HydraAgent:
         or insufficient samples (also when self.triangle is None — partial
         triangles can't compute cross-pair stats)."""
         import math
+
         from hydra_rm_features import cross_pair_corr
+
         triangle = getattr(self, "triangle", None)
         if triangle is None:
             return None
@@ -1094,7 +1165,8 @@ class HydraAgent:
 
     @staticmethod
     def _should_block_buy_for_portfolio_dd(
-        portfolio_buy_halted: bool, action: str,
+        portfolio_buy_halted: bool,
+        action: str,
     ) -> bool:
         """PR-B / B4: portfolio circuit breaker blocks BUY only."""
         return bool(portfolio_buy_halted) and str(action).upper() == "BUY"
@@ -1112,7 +1184,10 @@ class HydraAgent:
         return None
 
     def _hold_for_resting_order(
-        self, pair: str, desired_action: str, reason: str = "",
+        self,
+        pair: str,
+        desired_action: str,
+        reason: str = "",
     ) -> bool:
         """True when this tick must not call execute_signal for `pair`."""
         resting = self._resting_entry(pair)
@@ -1123,7 +1198,8 @@ class HydraAgent:
             halt_on and str(resting.get("side") or "").upper() == "BUY"
         ) or self._should_block_buy_for_portfolio_dd(halt_on, desired_action)
         decision = resting_order_decision(
-            resting.get("side"), desired_action,
+            resting.get("side"),
+            desired_action,
             buy_blocked=blocked,
             entry_veto=is_entry_veto(desired_action, reason),
         )
@@ -1132,8 +1208,10 @@ class HydraAgent:
         if decision == "cancel":
             self._cancel_resting_for_opposite(resting, desired_action)
         else:
-            print(f"  [INFLIGHT] {pair}: {desired_action} held — "
-                  f"{resting.get('side')} order still PLACED")
+            print(
+                f"  [INFLIGHT] {pair}: {desired_action} held — "
+                f"{resting.get('side')} order still PLACED"
+            )
         return True
 
     def _cancel_resting_for_opposite(self, entry: Dict[str, Any], desired: str) -> None:
@@ -1167,16 +1245,18 @@ class HydraAgent:
             lifecycle["terminal_reason"] = f"cancelled_for_opposite_{desired}"
             lifecycle["final_at"] = datetime.now(timezone.utc).isoformat()
             self._books_dirty = True
-            print(f"  [INFLIGHT] {pair}: cancelled resting {side} "
-                  f"so {desired} can run next tick")
+            print(f"  [INFLIGHT] {pair}: cancelled resting {side} so {desired} can run next tick")
             return
         if key in sent:
             return
         if not oid or oid == "unknown":
             # An unconfirmed placement may have been named by the stream since.
             stream = getattr(self, "execution_stream", None)
-            learned = (stream.learned_order_id((entry.get("order_ref") or {}).get("order_userref"))
-                       if stream is not None else None)
+            learned = (
+                stream.learned_order_id((entry.get("order_ref") or {}).get("order_userref"))
+                if stream is not None
+                else None
+            )
             if learned:
                 entry.setdefault("order_ref", {})["order_id"] = learned
                 (entry.get("lifecycle") or {}).pop("unconfirmed", None)
@@ -1187,8 +1267,10 @@ class HydraAgent:
                     warned = self._cancel_no_id_warned = set()
                 if key not in warned:
                     warned.add(key)
-                    print(f"  [INFLIGHT] {pair}: resting {side} has no order id — "
-                          f"cannot cancel until the exchange names it")
+                    print(
+                        f"  [INFLIGHT] {pair}: resting {side} has no order id — "
+                        f"cannot cancel until the exchange names it"
+                    )
                 return
         time.sleep(KRAKEN_REST_FLOOR_S)
         result = KrakenCLI.cancel_order(oid)
@@ -1197,8 +1279,9 @@ class HydraAgent:
             # "Unknown order": Kraken already finalized it (filled, or
             # cancelled by the dead man's switch) and the terminal event was
             # missed. Re-query instead of retrying the cancel forever.
-            text = " ".join(str(result.get(k) or "") for k in
-                            ("error", "error_message", "message")).lower()
+            text = " ".join(
+                str(result.get(k) or "") for k in ("error", "error_message", "message")
+            ).lower()
             if "unknown order" in text:
                 flagged = getattr(self, "_requery_ids", None)
                 if flagged is None:
@@ -1206,8 +1289,7 @@ class HydraAgent:
                 flagged.add(oid)
             return
         sent.add(key)
-        print(f"  [INFLIGHT] {pair}: cancel sent for resting {side} {oid} "
-              f"(wanted {desired})")
+        print(f"  [INFLIGHT] {pair}: cancel sent for resting {side} {oid} (wanted {desired})")
 
     def _journal_for_dashboard(self, limit: int = 20) -> List[Dict[str, Any]]:
         """Recent journal rows, always including working orders.
@@ -1219,9 +1301,9 @@ class HydraAgent:
         if limit < 1:
             limit = 1
         placed = [
-            e for e in self.order_journal
-            if isinstance(e, dict)
-            and (e.get("lifecycle") or {}).get("state") == "PLACED"
+            e
+            for e in self.order_journal
+            if isinstance(e, dict) and (e.get("lifecycle") or {}).get("state") == "PLACED"
         ]
         tail = [e for e in self.order_journal if isinstance(e, dict)][-limit:]
         out: List[Dict[str, Any]] = []
@@ -1254,7 +1336,9 @@ class HydraAgent:
                 break
             kept = []
             for entry in journal:
-                state = (entry.get("lifecycle") or {}).get("state") if isinstance(entry, dict) else None
+                state = (
+                    (entry.get("lifecycle") or {}).get("state") if isinstance(entry, dict) else None
+                )
                 droppable = (state == "PLACEMENT_FAILED") if drop_state else (state != "PLACED")
                 if excess > 0 and droppable:
                     excess -= 1
@@ -1289,8 +1373,7 @@ class HydraAgent:
         """
         self._persist_rolling_journal()
         journal_grew = len(self.order_journal) > journal_size_start
-        if (journal_grew or self._books_dirty
-                or tick % self.SNAPSHOT_EVERY_N_TICKS == 0):
+        if journal_grew or self._books_dirty or tick % self.SNAPSHOT_EVERY_N_TICKS == 0:
             self._save_snapshot()
             self._books_dirty = False
 
@@ -1380,7 +1463,8 @@ class HydraAgent:
             # (same getattr/object.__new__ guard pattern).
             "derivatives_history": (
                 getattr(self, "derivatives_stream", None).snapshot()
-                if getattr(self, "derivatives_stream", None) else {}
+                if getattr(self, "derivatives_stream", None)
+                else {}
             ),
         }
         path = self._snapshot_path()
@@ -1436,9 +1520,12 @@ class HydraAgent:
                 btc_stable = p
             elif p.base == "SOL" and p.quote == "BTC":
                 bridge = p
-        if (sol_stable is not None and btc_stable is not None
-                and bridge is not None
-                and sol_stable.quote == btc_stable.quote):
+        if (
+            sol_stable is not None
+            and btc_stable is not None
+            and bridge is not None
+            and sol_stable.quote == btc_stable.quote
+        ):
             try:
                 return TradingTriangle(
                     stable_sol=sol_stable,
@@ -1520,9 +1607,11 @@ class HydraAgent:
             if isinstance(snap_paper, bool) and snap_paper != running_paper:
                 written = "paper" if snap_paper else "live"
                 running = "paper" if running_paper else "live"
-                print(f"  [SNAPSHOT] REFUSED {path}: written by a {written} session, "
-                      f"this is a {running} session. Starting fresh — verify "
-                      f"exchange positions before trading.")
+                print(
+                    f"  [SNAPSHOT] REFUSED {path}: written by a {written} session, "
+                    f"this is a {running} session. Starting fresh — verify "
+                    f"exchange positions before trading."
+                )
                 return
             # v2.19: quote-currency migration. If the snapshot's recorded
             # pairs use a different stable quote than the active triangle
@@ -1545,7 +1634,9 @@ class HydraAgent:
                 source_quote = self._detect_snapshot_stable_quote(snapshot)
                 if source_quote and source_quote != target_quote:
                     import copy as _copy
+
                     from hydra_state_migrator import migrate_snapshot
+
                     candidate = _copy.deepcopy(snapshot)
                     migrate_snapshot(
                         candidate,
@@ -1560,28 +1651,33 @@ class HydraAgent:
                         os.replace(tmp, path)
                         persist_ok = True
                     except OSError as e:
-                        print(f"  [SNAPSHOT] Post-migration write failed: {e}; "
-                              f"in-memory state will be used this session "
-                              f"and disk will reconcile on next save tick.")
+                        print(
+                            f"  [SNAPSHOT] Post-migration write failed: {e}; "
+                            f"in-memory state will be used this session "
+                            f"and disk will reconcile on next save tick."
+                        )
                     snapshot = candidate
                     if persist_ok:
-                        print(f"  [SNAPSHOT] Migrated pair keys "
-                              f"{source_quote} → {target_quote} "
-                              f"(engine state preserved).")
+                        print(
+                            f"  [SNAPSHOT] Migrated pair keys "
+                            f"{source_quote} → {target_quote} "
+                            f"(engine state preserved)."
+                        )
             # Timeframe guard: candle history recorded at a different
             # interval must not seed this session's indicators (a 15m RSI
             # is not a 60m RSI). Positions/balances/journal still restore;
             # candles re-warm from the REST OHLC seed at the live interval.
             snap_interval = snapshot.get("candle_interval")
-            drop_candles = (
-                snap_interval is not None
-                and int(snap_interval) != int(self.candle_interval)
+            drop_candles = snap_interval is not None and int(snap_interval) != int(
+                self.candle_interval
             )
             if drop_candles:
-                print(f"  [SNAPSHOT] candle_interval changed "
-                      f"({snap_interval}m → {self.candle_interval}m) — "
-                      f"dropping snapshot candle history; positions and "
-                      f"journal restore normally.")
+                print(
+                    f"  [SNAPSHOT] candle_interval changed "
+                    f"({snap_interval}m → {self.candle_interval}m) — "
+                    f"dropping snapshot candle history; positions and "
+                    f"journal restore normally."
+                )
             # Normalize legacy XBT pair names in engine keys, then restore
             # by live engine identity. Exact key wins; otherwise a unique
             # same-base other-stable key (BTC/USD snap → BTC/USDC engine).
@@ -1600,8 +1696,7 @@ class HydraAgent:
                     continue
                 eng_snap = engines[src_key]
                 if src_key != pair:
-                    print(f"  [SNAPSHOT] {pair}: restored from {src_key} "
-                          f"(same-base stable remap)")
+                    print(f"  [SNAPSHOT] {pair}: restored from {src_key} (same-base stable remap)")
                 if drop_candles:
                     eng_snap = dict(eng_snap)
                     eng_snap.pop("candles", None)
@@ -1615,9 +1710,7 @@ class HydraAgent:
                     self.engines[pair].position.asset = pair
             # Coordinator regime history: same exact-then-same-base lookup
             coord_raw = snapshot.get("coordinator_regime_history", {})
-            coord_norm = {
-                self._normalize_pair_name(k): v for k, v in coord_raw.items()
-            }
+            coord_norm = {self._normalize_pair_name(k): v for k, v in coord_raw.items()}
             for pair in list(self.coordinator.regime_history.keys()):
                 src_key = self._same_base_stable_key(coord_norm, pair)
                 if src_key is None:
@@ -1644,9 +1737,11 @@ class HydraAgent:
 
             reset_asked = os.environ.get("HYDRA_RESET_CIRCUIT_BREAKER") == "1"
             if reset_asked:
-                print("  [HYDRA] HYDRA_RESET_CIRCUIT_BREAKER=1 is set: every saved "
-                      "halt is cleared on this start AND on each later start while "
-                      "it stays set. Unset it once this start has cleared the halt.")
+                print(
+                    "  [HYDRA] HYDRA_RESET_CIRCUIT_BREAKER=1 is set: every saved "
+                    "halt is cleared on this start AND on each later start while "
+                    "it stays set. Unset it once this start has cleared the halt."
+                )
             cb = float(getattr(self, "PORTFOLIO_CIRCUIT_BREAKER_PCT", 15.0))
             self._portfolio_max_drawdown_pct = _pdd_number("max_pct")
             if pdd.get("basis") == PORTFOLIO_DD_BASIS:
@@ -1665,22 +1760,26 @@ class HydraAgent:
             # re-halted every later start after a reset, even at a new
             # equity peak; the saved flag is what carries the halt now.
             if halted and reset_asked:
-                print(f"  [HYDRA] Portfolio circuit breaker CLEARED by "
-                      f"HYDRA_RESET_CIRCUIT_BREAKER=1 (recorded max DD "
-                      f"{self._portfolio_max_drawdown_pct:.2f}%). New drawdown "
-                      f"epoch: the peak restarts at current engine-book equity; "
-                      f"the recorded max stays. BUYs are blocked again 15% "
-                      f"below the new peak.")
+                print(
+                    f"  [HYDRA] Portfolio circuit breaker CLEARED by "
+                    f"HYDRA_RESET_CIRCUIT_BREAKER=1 (recorded max DD "
+                    f"{self._portfolio_max_drawdown_pct:.2f}%). New drawdown "
+                    f"epoch: the peak restarts at current engine-book equity; "
+                    f"the recorded max stays. BUYs are blocked again 15% "
+                    f"below the new peak."
+                )
                 halted = False
                 # Kept, the old peak re-armed on the first tick: the books
                 # are still 15% under it and blocked BUYs cannot recover.
                 self._portfolio_peak_usd = 0.0
             elif halted:
-                print(f"  [HYDRA] RESUMED WITH PORTFOLIO BUY HALT ACTIVE — "
-                      f"recorded max DD {self._portfolio_max_drawdown_pct:.2f}%. "
-                      f"New BUYs blocked portfolio-wide; SELL "
-                      f"still allowed. Set HYDRA_RESET_CIRCUIT_BREAKER=1 to "
-                      f"clear once reviewed.")
+                print(
+                    f"  [HYDRA] RESUMED WITH PORTFOLIO BUY HALT ACTIVE — "
+                    f"recorded max DD {self._portfolio_max_drawdown_pct:.2f}%. "
+                    f"New BUYs blocked portfolio-wide; SELL "
+                    f"still allowed. Set HYDRA_RESET_CIRCUIT_BREAKER=1 to "
+                    f"clear once reviewed."
+                )
             self._portfolio_buy_halted = halted
             # Carry the persisted userref floor into _userref_counter. The
             # _reseed_userref_from_history() call in __init__ will raise it
@@ -1699,11 +1798,14 @@ class HydraAgent:
                 try:
                     deriv_attr.restore(snapshot.get("derivatives_history") or {})
                 except Exception as e:
-                    print(f"  [SNAPSHOT] derivatives_history restore skipped: "
-                          f"{type(e).__name__}: {e}")
+                    print(
+                        f"  [SNAPSHOT] derivatives_history restore skipped: {type(e).__name__}: {e}"
+                    )
             print(f"  [SNAPSHOT] Restored session from {snapshot.get('timestamp', '?')}")
         except Exception as e:
-            print(f"  [SNAPSHOT] Restore failed for {path}: {type(e).__name__}: {e} — starting fresh.")
+            print(
+                f"  [SNAPSHOT] Restore failed for {path}: {type(e).__name__}: {e} — starting fresh."
+            )
 
     def _merge_order_journal(self):
         """Merge on-disk journal files into self.order_journal.
@@ -1724,6 +1826,7 @@ class HydraAgent:
         After the merge, the next _save_snapshot rewrites the snapshot
         to match.
         """
+
         def _key(entry):
             t = entry.get("placed_at", "")
             ref = entry.get("order_ref") or {}
@@ -1731,12 +1834,15 @@ class HydraAgent:
             if order_id:
                 return (t, order_id)
             intent = entry.get("intent") or {}
-            return (t, entry.get("pair", ""), entry.get("side", ""),
-                    intent.get("amount", 0) if isinstance(intent, dict) else 0)
+            return (
+                t,
+                entry.get("pair", ""),
+                entry.get("side", ""),
+                intent.get("amount", 0) if isinstance(intent, dict) else 0,
+            )
 
         paper = bool(getattr(self, "paper", False))
-        seen = {_key(e): e for e in self.order_journal
-                if journal_row_matches_mode(e, paper)}
+        seen = {_key(e): e for e in self.order_journal if journal_row_matches_mode(e, paper)}
         merged_count = 0
         overwritten_count = 0
         foreign_count = len(self.order_journal) - len(seen)
@@ -1784,9 +1890,11 @@ class HydraAgent:
         if backfill_consumed:
             try:
                 os.remove(backfill_file)
-                print(f"  [JOURNAL] Consumed and removed backfill file")
+                print("  [JOURNAL] Consumed and removed backfill file")
             except OSError as e:
-                import logging; logging.warning(f"Ignored exception: {e}")
+                import logging
+
+                logging.warning(f"Ignored exception: {e}")
 
         if merged_count or overwritten_count or foreign_count:
             parts = []
@@ -1797,8 +1905,7 @@ class HydraAgent:
             if foreign_count:
                 other = "live" if paper else "paper"
                 parts.append(f"dropped {foreign_count} {other}-mode rows")
-            print(f"  [JOURNAL] {' + '.join(parts)}; "
-                  f"total = {len(self.order_journal)}")
+            print(f"  [JOURNAL] {' + '.join(parts)}; total = {len(self.order_journal)}")
 
     def run(self):
         """Main agent loop."""
@@ -1854,15 +1961,19 @@ class HydraAgent:
                 if daily:
                     self.engines[pair].seed_daily_closes(daily)
                     score = self.engines[pair].daily_trend_score()
-                    print(f"  [HYDRA] {pair}: {len(daily)} daily bars seeded "
-                          f"(trend score: {score if score is not None else 'warming'})")
+                    print(
+                        f"  [HYDRA] {pair}: {len(daily)} daily bars seeded "
+                        f"(trend score: {score if score is not None else 'warming'})"
+                    )
                 time.sleep(2)  # Respect rate limits
                 candles = KrakenCLI.ohlc(pair, interval=self.candle_interval)
                 if candles:
                     for c in candles[-200:]:
                         self.engines[pair].ingest_candle(c)
                     price = candles[-1]["close"]
-                    print(f"  [HYDRA] {pair}: {min(len(candles), 200)} candles loaded, last price: ${price:,.4f}")
+                    print(
+                        f"  [HYDRA] {pair}: {min(len(candles), 200)} candles loaded, last price: ${price:,.4f}"
+                    )
                 else:
                     print(f"  [WARN] {pair}: no historical data")
                 if self.s3 is not None:
@@ -1872,8 +1983,7 @@ class HydraAgent:
             # S3 breadth universe: seed members with no running engine
             # (their daily bars feed the breadth feature only).
             if self.s3 is not None:
-                self.s3.seed_absent_members(
-                    lambda a: KrakenCLI.ohlc(a, interval=1440))
+                self.s3.seed_absent_members(lambda a: KrakenCLI.ohlc(a, interval=1440))
 
             # Reconcile stale PLACED journal entries from previous sessions
             # BEFORE seeding balances. Shutdown cancel-all (or the dead man's
@@ -1911,8 +2021,10 @@ class HydraAgent:
                             if bal.get(a, 0.0) - self._cached_free_balance.get(a, 0.0) > 0
                         }
                         if held:
-                            print(f"  [HYDRA]   held in open orders: "
-                                  + ", ".join(f"{a} {v:.8f}" for a, v in held.items()))
+                            print(
+                                "  [HYDRA]   held in open orders: "
+                                + ", ".join(f"{a} {v:.8f}" for a, v in held.items())
+                            )
 
                 if not self.paper:
                     # Compute tradable USD balance (excludes staked/bonded assets)
@@ -1920,7 +2032,9 @@ class HydraAgent:
                     tradable = breakdown["tradable_usd"]
                     staked = breakdown["staked_usd"]
                     total = breakdown["total_usd"]
-                    print(f"  [HYDRA] Portfolio: ${total:,.2f} total | ${tradable:,.2f} tradable | ${staked:,.2f} staked")
+                    print(
+                        f"  [HYDRA] Portfolio: ${total:,.2f} total | ${tradable:,.2f} tradable | ${staked:,.2f} staked"
+                    )
 
                     if tradable > 0:
                         per_pair_usd = tradable / len(self.pairs)
@@ -1934,11 +2048,17 @@ class HydraAgent:
                         # on --resume, preserve the original so cumulative P&L is correct.
                         if self._competition_start_balance is None:
                             self._competition_start_balance = tradable
-                        print(f"  [HYDRA] Engine balance set from exchange: ${per_pair_usd:,.2f} per pair")
+                        print(
+                            f"  [HYDRA] Engine balance set from exchange: ${per_pair_usd:,.2f} per pair"
+                        )
                     else:
-                        print(f"  [WARN] No tradable balance — using --balance fallback: ${self.initial_balance:,.2f}")
+                        print(
+                            f"  [WARN] No tradable balance — using --balance fallback: ${self.initial_balance:,.2f}"
+                        )
             else:
-                print(f"  [WARN] Balance check failed: {bal} — using --balance fallback: ${self.initial_balance:,.2f}")
+                print(
+                    f"  [WARN] Balance check failed: {bal} — using --balance fallback: ${self.initial_balance:,.2f}"
+                )
 
         # Convert engine balances from USD to quote currency for non-USD pairs
         # (e.g. SOL/BTC engine needs balance in BTC, not USD).
@@ -1967,7 +2087,7 @@ class HydraAgent:
                 print("  [WARN] CandleStream failed to start — falling back to kraken CLI ohlc")
             if not self.ticker_stream.start():
                 print("  [WARN] TickerStream failed to start — falling back to REST ticker")
-            
+
             time.sleep(1.5)  # Rate limit: allow execution_stream token request to settle
             if not self.balance_stream.start():
                 print("  [WARN] BalanceStream failed to start — falling back to REST balance")
@@ -1978,10 +2098,12 @@ class HydraAgent:
         print(f"\n  [HYDRA] Starting {loop_label} trading loop")
         print(f"  [HYDRA] Pairs: {', '.join(self.pairs)}")
         print(f"  [HYDRA] Interval: {self.interval}s | Duration: {self.duration}s")
-        print(f"  {'='*80}")
+        print(f"  {'=' * 80}")
 
         tick = 0
-        while self.running and (self.duration == 0 or (time.time() - self.start_time) < self.duration):
+        while self.running and (
+            self.duration == 0 or (time.time() - self.start_time) < self.duration
+        ):
             # HF-004 fix: wrap the tick body in try/except so an unhandled
             # exception does not kill the run() loop. When start_hydra.bat
             # restarts the agent after a crash, in-memory order_journal
@@ -1994,7 +2116,9 @@ class HydraAgent:
                 remaining = "∞" if self.duration == 0 else f"{self.duration - elapsed:.0f}s"
 
                 ts = datetime.now(timezone.utc).strftime("%H:%M:%S UTC")
-                print(f"\n  === Tick {tick} | {ts} | Elapsed: {elapsed:.0f}s | Remaining: {remaining} ===")
+                print(
+                    f"\n  === Tick {tick} | {ts} | Elapsed: {elapsed:.0f}s | Remaining: {remaining} ==="
+                )
 
                 # Phase 0: System status gate — skip tick during maintenance.
                 # post_only is fine (we only place post-only orders). API failure
@@ -2065,14 +2189,14 @@ class HydraAgent:
 
                 # Rule 4 confluence needs price histories — pull from the
                 # engines rather than bloating the broadcast state dicts.
-                price_series = {
-                    p: list(self.engines[p].prices) for p in self.pairs
-                }
+                price_series = {p: list(self.engines[p].prices) for p in self.pairs}
                 cross_overrides = self.coordinator.get_overrides(
-                    engine_states, price_series=price_series,
+                    engine_states,
+                    price_series=price_series,
                 )
                 pending_swaps = self._apply_cross_pair_overrides(
-                    engine_states, cross_overrides,
+                    engine_states,
+                    cross_overrides,
                 )
 
                 # If coordinator changed signal direction, reset baseline for cap
@@ -2094,15 +2218,19 @@ class HydraAgent:
                         state["order_book"] = book_analysis
                         # Apply modifier to signal confidence
                         old_conf = state["signal"]["confidence"]
-                        new_conf = max(0.0, min(1.0, old_conf + book_analysis["confidence_modifier"]))
+                        new_conf = max(
+                            0.0, min(1.0, old_conf + book_analysis["confidence_modifier"])
+                        )
                         if book_analysis["confidence_modifier"] != 0:
                             state["signal"]["confidence"] = new_conf
-                            print(f"  [BOOK] {pair}: imbalance {book_analysis['imbalance_ratio']:.2f}, "
-                                  f"spread {book_analysis['spread_bps']:.1f}bps, "
-                                  f"conf {old_conf:.2f} → {new_conf:.2f} "
-                                  f"(mod {book_analysis['confidence_modifier']:+.2f})"
-                                  f"{' [BID WALL]' if book_analysis['bid_wall'] else ''}"
-                                  f"{' [ASK WALL]' if book_analysis['ask_wall'] else ''}")
+                            print(
+                                f"  [BOOK] {pair}: imbalance {book_analysis['imbalance_ratio']:.2f}, "
+                                f"spread {book_analysis['spread_bps']:.1f}bps, "
+                                f"conf {old_conf:.2f} → {new_conf:.2f} "
+                                f"(mod {book_analysis['confidence_modifier']:+.2f})"
+                                f"{' [BID WALL]' if book_analysis['bid_wall'] else ''}"
+                                f"{' [ASK WALL]' if book_analysis['ask_wall'] else ''}"
+                            )
 
                 # Phase 1.8: FOREX session-aware confidence weighting
                 # Crypto volume clusters around traditional FX sessions.
@@ -2130,8 +2258,10 @@ class HydraAgent:
                     if old_conf != new_conf and state["signal"]["action"] != "HOLD":
                         state["signal"]["confidence"] = new_conf
                         if abs(session_mod) >= 0.03:  # Only log notable adjustments
-                            print(f"  [SESSION] {pair}: {session_label} ({utc_hour:02d}:xx UTC), "
-                                  f"conf {old_conf:.2f} → {new_conf:.2f} ({session_mod:+.2f})")
+                            print(
+                                f"  [SESSION] {pair}: {session_label} ({utc_hour:02d}:xx UTC), "
+                                f"conf {old_conf:.2f} → {new_conf:.2f} ({session_mod:+.2f})"
+                            )
 
                 # ── Total modifier cap ──────────────────────────────────
                 # External modifiers (cross-pair + order book + session) can reduce confidence
@@ -2150,10 +2280,14 @@ class HydraAgent:
                     if state["signal"]["confidence"] < 0.0:
                         state["signal"]["confidence"] = 0.0
                     eng = self.engines.get(pair)
-                    floor = float(getattr(getattr(eng, "sizer", None), "min_confidence", 0.65) or 0.65)
+                    floor = float(
+                        getattr(getattr(eng, "sizer", None), "min_confidence", 0.65) or 0.65
+                    )
                     sig = state["signal"]
-                    if (str(sig.get("action") or "") == "BUY"
-                            and float(sig.get("confidence") or 0.0) < floor):
+                    if (
+                        str(sig.get("action") or "") == "BUY"
+                        and float(sig.get("confidence") or 0.0) < floor
+                    ):
                         sig["action"] = "HOLD"
                         sig["reason"] = (
                             "[CONFIDENCE] below execution floor after book/session"
@@ -2177,6 +2311,7 @@ class HydraAgent:
                             self._build_quant_indicators(pair, state)
                         except Exception as e:
                             import logging
+
                             logging.warning("quant indicators inert %s: %r", pair, e)
 
                 # v2.16.0: feed RM drawdown-velocity buffer with the
@@ -2186,7 +2321,9 @@ class HydraAgent:
                     if equity is not None:
                         self._record_balance_sample(time.time(), equity)
                 except Exception as e:
-                    import logging; logging.warning(f"Ignored exception: {e}")
+                    import logging
+
+                    logging.warning(f"Ignored exception: {e}")
 
                 # Phase 1.95: Periodic portfolio strategist review (Grok)
                 # Track candle epoch — advances when ALL pairs have new timestamps
@@ -2221,7 +2358,8 @@ class HydraAgent:
 
                 should_review = (
                     (self._portfolio_epoch_count >= 3 or force_portfolio_review)
-                    and self.brain and self.brain.has_strategist
+                    and self.brain
+                    and self.brain.has_strategist
                 )
                 if should_review:
                     review_state = self._build_portfolio_review_state(engine_states)
@@ -2234,16 +2372,18 @@ class HydraAgent:
                         # the surrounding [BRAIN] / [SWAP] / [COMPANION] lines.
                         _prefix = "  [PORTFOLIO] New guidance: "
                         _cont = " " * len(_prefix)
-                        for _line in textwrap.wrap(guidance, width=100,
-                                                   initial_indent=_prefix,
-                                                   subsequent_indent=_cont,
-                                                   break_long_words=False,
-                                                   break_on_hyphens=False):
+                        for _line in textwrap.wrap(
+                            guidance,
+                            width=100,
+                            initial_indent=_prefix,
+                            subsequent_indent=_cont,
+                            break_long_words=False,
+                            break_on_hyphens=False,
+                        ):
                             print(_line)
                     self._portfolio_epoch_count = 0
                     self._last_portfolio_review_regimes = {
-                        p: (engine_states.get(p) or {}).get("regime", "RANGING")
-                        for p in self.pairs
+                        p: (engine_states.get(p) or {}).get("regime", "RANGING") for p in self.pairs
                     }
 
                 # Phase 2: Run brain with full cross-pair context (parallel across pairs)
@@ -2267,7 +2407,10 @@ class HydraAgent:
                     try:
                         futures = {
                             executor.submit(
-                                self._apply_brain, pair, state, engine_states,
+                                self._apply_brain,
+                                pair,
+                                state,
+                                engine_states,
                                 publishes[pair],
                             ): pair
                             for pair, state in brain_pairs
@@ -2282,7 +2425,10 @@ class HydraAgent:
                                 except Exception as e:
                                     print(f"  [WARN] Brain failed for {pair}: {e}")
                                     self._brain_fallback_state(
-                                        pair, snapshots, engine_states, all_states,
+                                        pair,
+                                        snapshots,
+                                        engine_states,
+                                        all_states,
                                     )
                         except TimeoutError:
                             print("  [WARN] Brain timed out — remaining pairs use guardrails only")
@@ -2295,14 +2441,20 @@ class HydraAgent:
                                 except Exception as e:
                                     print(f"  [WARN] Brain failed for {pair}: {e}")
                                     self._brain_fallback_state(
-                                        pair, snapshots, engine_states, all_states,
+                                        pair,
+                                        snapshots,
+                                        engine_states,
+                                        all_states,
                                     )
                             for pair, _state in brain_pairs:
                                 if pair in done_pairs:
                                     continue
                                 self._abandon_brain_publish(pair, publishes[pair])
                                 self._brain_fallback_state(
-                                    pair, snapshots, engine_states, all_states,
+                                    pair,
+                                    snapshots,
+                                    engine_states,
+                                    all_states,
                                 )
                     finally:
                         executor.shutdown(wait=False, cancel_futures=True)
@@ -2339,8 +2491,11 @@ class HydraAgent:
                         _brain_mult = 1.0 if _sm is None else float(_sm)
                     except (TypeError, ValueError):
                         _brain_mult = 1.0
-                    if (_brain_mult != _brain_mult or _brain_mult == float("inf")
-                            or _brain_mult == float("-inf")):
+                    if (
+                        _brain_mult != _brain_mult
+                        or _brain_mult == float("inf")
+                        or _brain_mult == float("-inf")
+                    ):
                         _brain_mult = 1.0
                     _final_mult = max(0.0, min(1.5, _brain_mult))
                     _action = sig.get("action", "HOLD")
@@ -2375,12 +2530,16 @@ class HydraAgent:
                             decision_cost_usd=float(ai.get("decision_cost_usd") or 0.0),
                         )
                     if trade is None and sig.get("action") in ("BUY", "SELL") and ai:
-                        print(f"  [BRAIN] {pair}: {sig['action']} signal did not execute "
-                              f"(conf={sig.get('confidence', 0):.2f}, "
-                              f"size_mult={ai.get('size_multiplier', 1.0):.2f}, "
-                              f"brain={ai.get('action', '?')})")
+                        print(
+                            f"  [BRAIN] {pair}: {sig['action']} signal did not execute "
+                            f"(conf={sig.get('confidence', 0):.2f}, "
+                            f"size_mult={ai.get('size_multiplier', 1.0):.2f}, "
+                            f"brain={ai.get('action', '?')})"
+                        )
                     if trade:
-                        is_usd_pair = (pair.split("/")[1].upper() if "/" in pair else "") in STABLE_QUOTES
+                        is_usd_pair = (
+                            pair.split("/")[1].upper() if "/" in pair else ""
+                        ) in STABLE_QUOTES
                         value_decimals = 2 if is_usd_pair else 8
                         state["last_trade"] = {
                             "action": trade.action,
@@ -2389,7 +2548,9 @@ class HydraAgent:
                             "value": round(trade.value, value_decimals),
                             "reason": trade.reason,
                             "confidence": round(trade.confidence, 4),
-                            "profit": round(trade.profit, value_decimals) if trade.profit is not None else None,
+                            "profit": round(trade.profit, value_decimals)
+                            if trade.profit is not None
+                            else None,
                             "params_at_entry": trade.params_at_entry,
                         }
                         state["_pre_trade_snapshot"] = pre_trade_snap
@@ -2408,7 +2569,9 @@ class HydraAgent:
                                 if state.pop("_resolve_unsellable", False):
                                     self._settle_unsellable_base(pair, engine)
                                 else:
-                                    print(f"  [ROLLBACK] {pair}: engine state rolled back after failed placement")
+                                    print(
+                                        f"  [ROLLBACK] {pair}: engine state rolled back after failed placement"
+                                    )
 
                 # Phase 2.6: S3 shadow strategy (HYDRA_S3_STRATEGY=1).
                 # Paper proposals + per-arm shadow position marking only —
@@ -2419,8 +2582,8 @@ class HydraAgent:
                 if s3 is not None:
                     try:
                         s3.refresh_absent_members(
-                            lambda a: KrakenCLI.ohlc(a, interval=1440),
-                            time.time())
+                            lambda a: KrakenCLI.ohlc(a, interval=1440), time.time()
+                        )
                         for pair in self.pairs:
                             state = all_states.get(pair)
                             mark = state.get("price", 0.0) if state else 0.0
@@ -2471,16 +2634,23 @@ class HydraAgent:
                 # Cap order journal to prevent unbounded memory growth
                 self._trim_journal()
 
-
             except Exception as e:
                 print(f"  [ERROR] Tick {tick} crashed: {type(e).__name__}: {e}")
                 try:
-                    err_file = os.path.join(os.path.dirname(os.path.abspath(__file__)), "hydra_errors.log")
+                    err_file = os.path.join(
+                        os.path.dirname(os.path.abspath(__file__)), "hydra_errors.log"
+                    )
                     with open(err_file, "a", encoding="utf-8") as f:
-                        f.write(f"\n=== Tick {tick} @ {datetime.now(timezone.utc).isoformat()} ===\n")
+                        f.write(
+                            f"\n=== Tick {tick} @ {datetime.now(timezone.utc).isoformat()} ===\n"
+                        )
                         f.write(traceback.format_exc())
                 except Exception as e:
-                    import logging; logging.warning(f"Ignored exception: {e}")  # if error log write fails, at least we printed to stdout
+                    import logging
+
+                    logging.warning(
+                        f"Ignored exception: {e}"
+                    )  # if error log write fails, at least we printed to stdout
 
             finally:
                 # Stream health MUST run in `finally`. Recovery used to sit
@@ -2509,16 +2679,24 @@ class HydraAgent:
                         for term in _es.drain_events():
                             self._apply_execution_event(term)
                 except Exception as _se:
-                    print(f"  [WARN] execution_stream recover/drain failed: "
-                          f"{type(_se).__name__}: {_se}")
+                    print(
+                        f"  [WARN] execution_stream recover/drain failed: "
+                        f"{type(_se).__name__}: {_se}"
+                    )
                 if not self.paper:
-                    for _stream_name in ("candle_stream", "ticker_stream",
-                                         "balance_stream", "book_stream"):
+                    for _stream_name in (
+                        "candle_stream",
+                        "ticker_stream",
+                        "balance_stream",
+                        "book_stream",
+                    ):
                         try:
                             getattr(self, _stream_name).ensure_healthy()
                         except Exception as _se:
-                            print(f"  [WARN] {_stream_name}.ensure_healthy() failed: "
-                                  f"{type(_se).__name__}: {_se}")
+                            print(
+                                f"  [WARN] {_stream_name}.ensure_healthy() failed: "
+                                f"{type(_se).__name__}: {_se}"
+                            )
 
             # After the finally drain, so a fill applied there is on disk.
             self._checkpoint_tick(journal_size_start, tick)
@@ -2568,8 +2746,10 @@ class HydraAgent:
                     try:
                         self._apply_quant_guardrails(pair, state)
                     except Exception as e:
-                        print(f"  [QUANT RULES] guardrail pass failed for "
-                              f"{pair}: {type(e).__name__}: {e}")
+                        print(
+                            f"  [QUANT RULES] guardrail pass failed for "
+                            f"{pair}: {type(e).__name__}: {e}"
+                        )
                 else:
                     # Inject cached brain decision for dashboard persistence.
                     # v2.14.1: tag the replay with cached_at_tick so the
@@ -2595,8 +2775,9 @@ class HydraAgent:
         return all_states, brain_pairs
 
     @staticmethod
-    def _apply_cross_pair_overrides(engine_states: Dict[str, Any],
-                                    cross_overrides: Dict[str, Any]) -> List[dict]:
+    def _apply_cross_pair_overrides(
+        engine_states: Dict[str, Any], cross_overrides: Dict[str, Any]
+    ) -> List[dict]:
         """Phase 1.5: write coordinator overrides onto the tick states.
 
         A protected flatten (circuit-breaker HALT FLATTEN, hold-through trend
@@ -2611,13 +2792,14 @@ class HydraAgent:
                 continue
             sig = state.get("signal") or {}
             if _is_halt_flatten(state) or (
-                sig.get("action") == "SELL"
-                and is_protected_flatten_reason(sig.get("reason"))
+                sig.get("action") == "SELL" and is_protected_flatten_reason(sig.get("reason"))
             ):
                 print(f"  [CROSS] {pair}: protected flatten kept — override skipped")
                 continue
-            print(f"  [CROSS] {pair}: {override['action']} → {override['signal']} "
-                  f"(conf {override['confidence_adj']:.2f}) — {override['reason']}")
+            print(
+                f"  [CROSS] {pair}: {override['action']} → {override['signal']} "
+                f"(conf {override['confidence_adj']:.2f}) — {override['reason']}"
+            )
             state["signal"]["action"] = override["signal"]
             state["signal"]["confidence"] = override["confidence_adj"]
             state["signal"]["reason"] = f"[CROSS-PAIR] {override['reason']}"
@@ -2697,8 +2879,8 @@ class HydraAgent:
         """
         engine = self.engines[pair]
         candle_ingested = False
-        fed_candle = None          # same dict the engine saw, for the S3 feed
-        fed_closed = None          # previous bar's final state, when known
+        fed_candle = None  # same dict the engine saw, for the S3 feed
+        fed_closed = None  # previous bar's final state, when known
 
         # Offline demo: always synthesize a fresh bar (no exchange I/O).
         if getattr(self, "demo", False):
@@ -2708,9 +2890,7 @@ class HydraAgent:
         else:
             # Try WS candle stream first (no API call, no rate-limit sleep)
             ws_candle = (
-                self.candle_stream.latest_candle(pair)
-                if self.candle_stream.healthy
-                else None
+                self.candle_stream.latest_candle(pair) if self.candle_stream.healthy else None
             )
             if ws_candle:
                 # The previous bar's final push first: same open time as the
@@ -2785,8 +2965,9 @@ class HydraAgent:
         try:
             self._apply_quant_guardrails(pair, restored)
         except Exception as e:
-            print(f"  [WARN] Guardrails failed for {pair} after brain miss: "
-                  f"{type(e).__name__}: {e}")
+            print(
+                f"  [WARN] Guardrails failed for {pair} after brain miss: {type(e).__name__}: {e}"
+            )
 
     def _brain_lock(self) -> threading.Lock:
         lock = getattr(self, "_brain_publish_lock", None)
@@ -2813,7 +2994,11 @@ class HydraAgent:
                 ts_owners.pop(pair, None)
 
     def _publish_brain_decision(
-        self, pair: str, decision: dict, candle_ts, publish,
+        self,
+        pair: str,
+        decision: dict,
+        candle_ts,
+        publish,
     ) -> None:
         """Cache the finished decision unless this tick already moved on."""
         with self._brain_lock():
@@ -2886,7 +3071,11 @@ class HydraAgent:
                 brain_size = float(1.0 if raw is None else raw)
             except (TypeError, ValueError):
                 brain_size = 1.0
-            if brain_size != brain_size or brain_size == float("inf") or brain_size == float("-inf"):
+            if (
+                brain_size != brain_size
+                or brain_size == float("inf")
+                or brain_size == float("-inf")
+            ):
                 brain_size = 1.0
             brain_size = max(0.0, min(1.5, brain_size))
 
@@ -2899,14 +3088,20 @@ class HydraAgent:
         if not rules_disabled:
             try:
                 from hydra_quant_rules import apply_rules as _apply_quant_rules
+
                 rule_result = _apply_quant_rules(
                     engine_action=engine_action,
                     quant_output={"positioning_bias": "", "force_hold": False},
                     quant_indicators=state.get("quant_indicators") or None,
                 )
                 rules_triggered = [
-                    {"rule_id": f.rule_id, "name": f.name, "effect": f.effect,
-                     "size_mult": f.size_mult, "reason": f.reason}
+                    {
+                        "rule_id": f.rule_id,
+                        "name": f.name,
+                        "effect": f.effect,
+                        "size_mult": f.size_mult,
+                        "reason": f.reason,
+                    }
                     for f in rule_result.triggered
                 ]
                 rules_force_hold = rule_result.force_hold
@@ -2916,21 +3111,19 @@ class HydraAgent:
                 print(f"  [QUANT RULES] apply_rules error ({type(re).__name__}: {re})")
                 return state
 
-        final_size_multiplier = max(0.0, min(1.5, rules_size_mult * (brain_size if keep_brain else 1.0)))
+        final_size_multiplier = max(
+            0.0, min(1.5, rules_size_mult * (brain_size if keep_brain else 1.0))
+        )
         if rules_force_hold and not (
-            _is_halt_flatten(state) or is_protected_flatten_reason(
-                (state.get("signal") or {}).get("reason")
-            )
+            _is_halt_flatten(state)
+            or is_protected_flatten_reason((state.get("signal") or {}).get("reason"))
         ):
             final_size_multiplier = 0.0
             state["signal"]["action"] = "HOLD"
-            state["signal"]["reason"] = (
-                f"[QUANT RULES FORCE_HOLD] {rules_force_hold_reason}"
-            )
+            state["signal"]["reason"] = f"[QUANT RULES FORCE_HOLD] {rules_force_hold_reason}"
             print(f"  [QUANT RULES] {pair}: force_hold — {rules_force_hold_reason}")
         elif rules_force_hold:
-            print(f"  [QUANT RULES] {pair}: {rules_force_hold_reason} "
-                  f"— HALT FLATTEN still sells")
+            print(f"  [QUANT RULES] {pair}: {rules_force_hold_reason} — HALT FLATTEN still sells")
 
         # Same-candle replay of the LLM verdict, by the same rule as the fresh
         # deliberation (merge_llm_verdict): it may veto or turn an entry into
@@ -2938,7 +3131,8 @@ class HydraAgent:
         # a profitable exit the cached verdict vetoed. Never on a protected
         # flatten — the breaker and trend exits are already the decision.
         protected = _is_halt_flatten(state) or is_protected_flatten_reason(
-            (state.get("signal") or {}).get("reason"))
+            (state.get("signal") or {}).get("reason")
+        )
         if keep_brain and cached is not None and not protected:
             current = str(state["signal"]["action"] or "HOLD").upper()
             merged_action = merge_llm_verdict(current, cached.get("final_signal"))
@@ -2949,7 +3143,7 @@ class HydraAgent:
                 )
                 if merged_action == "HOLD":
                     final_size_multiplier = 0.0
-            elif (current == "SELL" and brain_size <= 0.0):
+            elif current == "SELL" and brain_size <= 0.0:
                 state["signal"]["action"] = "HOLD"
                 state["signal"]["reason"] = "[BRAIN CACHE] exit sized 0"
                 final_size_multiplier = 0.0
@@ -2961,8 +3155,7 @@ class HydraAgent:
         qfe_active = False
         qfe_reason = ""
         qfe_trigger_values: dict = {}
-        if (engine_action == "SELL" and state["signal"]["action"] == "HOLD"
-                and not rules_disabled):
+        if engine_action == "SELL" and state["signal"]["action"] == "HOLD" and not rules_disabled:
             pos = state.get("position", {}) or {}
             pos_size = pos.get("size", 0)
             avg_entry = pos.get("avg_entry", 0)
@@ -2971,6 +3164,7 @@ class HydraAgent:
                 pnl_pct = (current_price - avg_entry) / avg_entry * 100
                 try:
                     from hydra_quant_rules import evaluate_qfe as _evaluate_qfe
+
                     qfe_result = _evaluate_qfe(
                         position_size=pos_size,
                         unrealized_pnl_pct=pnl_pct,
@@ -2984,8 +3178,10 @@ class HydraAgent:
                         state["signal"]["action"] = "SELL"
                         state["signal"]["reason"] = f"[QFE PROFIT EXIT] {qfe_reason}"
                         final_size_multiplier = 1.0
-                        print(f"  [QFE] {pair}: force_exit overrides force_hold — "
-                              f"P&L {pnl_pct:+.2f}%, no squeeze catalyst")
+                        print(
+                            f"  [QFE] {pair}: force_exit overrides force_hold — "
+                            f"P&L {pnl_pct:+.2f}%, no squeeze catalyst"
+                        )
                 except Exception as qe:
                     print(f"  [QFE] evaluate_qfe error ({type(qe).__name__}: {qe})")
 
@@ -3024,8 +3220,13 @@ class HydraAgent:
             }
         return state
 
-    def _apply_brain(self, pair: str, state: dict, all_engine_states: dict,
-                     publish: Optional[_BrainPublish] = None) -> dict:
+    def _apply_brain(
+        self,
+        pair: str,
+        state: dict,
+        all_engine_states: dict,
+        publish: Optional[_BrainPublish] = None,
+    ) -> dict:
         """Phase 2: Run brain with full cross-pair context. Mutates state in place."""
         if not self.brain or state["signal"]["action"] == "HOLD":
             # Inject cached decision for dashboard persistence (brain didn't fire)
@@ -3056,7 +3257,10 @@ class HydraAgent:
         if state["signal"]["action"] == "BUY":
             engine = self.engines[pair]
             test_size = engine.sizer.calculate(
-                state["signal"]["confidence"], engine.balance, state["price"], pair,
+                state["signal"]["confidence"],
+                engine.balance,
+                state["price"],
+                pair,
             )
             if test_size == 0:
                 # Kelly under the lot is not "no order". Conviction sizing
@@ -3101,7 +3305,9 @@ class HydraAgent:
                 spread_bps = round((ask - bid) / mid * 10000, 1) if mid > 0 else 0
                 state["spread"] = {"bid": bid, "ask": ask, "spread_bps": spread_bps}
         except Exception as e:
-            import logging; logging.warning(f"Ignored exception: {e}")
+            import logging
+
+            logging.warning(f"Ignored exception: {e}")
 
         # v2.14: inject QUANT INDICATORS block — DerivativesStream values
         # plus engine's CVD divergence. Absent stream / stale data surface
@@ -3133,17 +3339,21 @@ class HydraAgent:
                     f"(retry_at_tick={self.brain.retry_at_tick}). Original: {original_reason}"
                 )
                 try:
-                    self.brain._log_jsonl({
-                        "event": "api_down_block",
-                        "pair": pair,
-                        "tick": state.get("tick", 0),
-                        "blocked_action": "BUY",
-                        "original_reason": original_reason,
-                        "consecutive_failures": self.brain.consecutive_failures,
-                        "retry_at_tick": self.brain.retry_at_tick,
-                    })
+                    self.brain._log_jsonl(
+                        {
+                            "event": "api_down_block",
+                            "pair": pair,
+                            "tick": state.get("tick", 0),
+                            "blocked_action": "BUY",
+                            "original_reason": original_reason,
+                            "consecutive_failures": self.brain.consecutive_failures,
+                            "retry_at_tick": self.brain.retry_at_tick,
+                        }
+                    )
                 except Exception as e:
-                    import logging; logging.warning(f"Ignored exception: {e}")
+                    import logging
+
+                    logging.warning(f"Ignored exception: {e}")
 
             # v2.14 W1f: deterministic rule stack. Apply R1-R10 on the
             # SAME engine signal + quant context the LLMs saw, producing a
@@ -3166,25 +3376,30 @@ class HydraAgent:
             engine_action_for_rules = state["signal"]["action"]
             quant_out_for_rules = {
                 "positioning_bias": getattr(decision, "positioning_bias", None)
-                    or state.get("ai_positioning_bias") or "",
+                or state.get("ai_positioning_bias")
+                or "",
                 "force_hold": False,
             }
             # PR-E / E1: kill switch must skip rules entirely (not just the
             # derivatives stream). Otherwise null indicators R10-blackout.
-            _quant_rules_disabled = (
-                os.environ.get("HYDRA_QUANT_INDICATORS_DISABLED") == "1"
-            )
+            _quant_rules_disabled = os.environ.get("HYDRA_QUANT_INDICATORS_DISABLED") == "1"
             try:
                 if not _quant_rules_disabled:
                     from hydra_quant_rules import apply_rules as _apply_quant_rules
+
                     rule_result = _apply_quant_rules(
                         engine_action=engine_action_for_rules,
                         quant_output=quant_out_for_rules,
                         quant_indicators=state.get("quant_indicators") or None,
                     )
                     rules_triggered = [
-                        {"rule_id": f.rule_id, "name": f.name, "effect": f.effect,
-                         "size_mult": f.size_mult, "reason": f.reason}
+                        {
+                            "rule_id": f.rule_id,
+                            "name": f.name,
+                            "effect": f.effect,
+                            "size_mult": f.size_mult,
+                            "reason": f.reason,
+                        }
                         for f in rule_result.triggered
                     ]
                     rules_force_hold = rule_result.force_hold
@@ -3197,7 +3412,9 @@ class HydraAgent:
             # v2.14.1: record the unclamped product so the dashboard can
             # tell the operator when the [0, 1.5] ceiling was actually
             # binding vs. merely a defensive guard.
-            brain_size = float(1.0 if decision.size_multiplier is None else decision.size_multiplier)
+            brain_size = float(
+                1.0 if decision.size_multiplier is None else decision.size_multiplier
+            )
             pre_clamp_product = brain_size * rules_size_mult
             final_size_multiplier = max(0.0, min(1.5, pre_clamp_product))
             size_clamp_applied = pre_clamp_product != final_size_multiplier
@@ -3222,9 +3439,11 @@ class HydraAgent:
                 "confidence_adj": decision.confidence_adj,
                 # v2.14: three-layer size disclosure for auditability.
                 "size_multiplier": final_size_multiplier,
-                "decision_cost_usd": round(float(getattr(decision, "decision_cost_usd", 0.0) or 0.0), 6),
-                "size_multiplier_brain": brain_size,           # quant × rm
-                "size_multiplier_rules": rules_size_mult,      # R1-R10 stack
+                "decision_cost_usd": round(
+                    float(getattr(decision, "decision_cost_usd", 0.0) or 0.0), 6
+                ),
+                "size_multiplier_brain": brain_size,  # quant × rm
+                "size_multiplier_rules": rules_size_mult,  # R1-R10 stack
                 # v2.14.1: unclamped product and clamp-applied flag so the
                 # dashboard can distinguish "hit the ceiling" from "under".
                 "size_multiplier_unclamped": round(pre_clamp_product, 4),
@@ -3279,17 +3498,23 @@ class HydraAgent:
                 # HOLD and surface which rule, so audit is unambiguous.
                 state["signal"]["action"] = "HOLD"
                 state["signal"]["reason"] = f"[QUANT RULES FORCE_HOLD] {rules_force_hold_reason}"
-            elif merge_llm_verdict(engine_action_for_rules, decision.final_signal) != engine_action_for_rules:
+            elif (
+                merge_llm_verdict(engine_action_for_rules, decision.final_signal)
+                != engine_action_for_rules
+            ):
                 merged_action = merge_llm_verdict(engine_action_for_rules, decision.final_signal)
                 state["signal"]["action"] = merged_action
                 state["signal"]["reason"] = f"[AI OVERRIDE] {decision.combined_summary}"
                 # PR-E / E2: re-run rules on FINAL action so a direction
                 # change cannot skip R1 (or any direction-sensitive rule).
-                if (not _quant_rules_disabled
-                        and merged_action in ("BUY", "SELL")
-                        and merged_action != engine_action_for_rules):
+                if (
+                    not _quant_rules_disabled
+                    and merged_action in ("BUY", "SELL")
+                    and merged_action != engine_action_for_rules
+                ):
                     try:
                         from hydra_quant_rules import apply_rules as _apply_quant_rules
+
                         rr2 = _apply_quant_rules(
                             engine_action=merged_action,
                             quant_output=quant_out_for_rules,
@@ -3306,13 +3531,17 @@ class HydraAgent:
                         # euphoric contango — 3.3x the size the rules mandate,
                         # buying into exactly the setup they were guarding.
                         rules_size_mult = rr2.size_multiplier
-                        rules_triggered = [{
-                            "rule_id": f.rule_id, "name": f.name,
-                            "effect": f.effect, "size_mult": f.size_mult,
-                            "reason": f.reason,
-                        } for f in rr2.triggered]
-                        final_size_multiplier = max(
-                            0.0, min(1.5, brain_size * rules_size_mult))
+                        rules_triggered = [
+                            {
+                                "rule_id": f.rule_id,
+                                "name": f.name,
+                                "effect": f.effect,
+                                "size_mult": f.size_mult,
+                                "reason": f.reason,
+                            }
+                            for f in rr2.triggered
+                        ]
+                        final_size_multiplier = max(0.0, min(1.5, brain_size * rules_size_mult))
                         state["ai_decision"]["size_multiplier"] = final_size_multiplier
                         state["ai_decision"]["size_multiplier_rules"] = rules_size_mult
                         state["ai_decision"]["rules_triggered"] = rules_triggered
@@ -3322,17 +3551,16 @@ class HydraAgent:
                             final_size_multiplier = 0.0
                             state["signal"]["action"] = "HOLD"
                             state["signal"]["reason"] = (
-                                f"[QUANT RULES FORCE_HOLD post-OVERRIDE] "
-                                f"{rr2.force_hold_reason}"
+                                f"[QUANT RULES FORCE_HOLD post-OVERRIDE] {rr2.force_hold_reason}"
                             )
                             state["ai_decision"]["rules_force_hold"] = True
-                            state["ai_decision"]["rules_force_hold_reason"] = (
-                                rr2.force_hold_reason
-                            )
+                            state["ai_decision"]["rules_force_hold_reason"] = rr2.force_hold_reason
                             state["ai_decision"]["size_multiplier"] = 0.0
                     except Exception as re2:
-                        print(f"  [QUANT RULES] post-OVERRIDE re-apply error "
-                              f"({type(re2).__name__}: {re2})")
+                        print(
+                            f"  [QUANT RULES] post-OVERRIDE re-apply error "
+                            f"({type(re2).__name__}: {re2})"
+                        )
             elif decision.action == "ADJUST":
                 # Keep the engine reason: the hold-through rail re-reads it in
                 # execute_signal, and replacing it erased the "extreme
@@ -3347,10 +3575,12 @@ class HydraAgent:
             # Make it an explicit HOLD so QFE below can still rescue a
             # profitable exit (it only looks at HOLDs); left as SELL x0 the
             # engine silently refused it and QFE never saw it.
-            if (state["signal"]["action"] == "SELL"
-                    and final_size_multiplier <= 0.0
-                    and not _is_halt_flatten(state)
-                    and not is_protected_flatten_reason(state["signal"].get("reason"))):
+            if (
+                state["signal"]["action"] == "SELL"
+                and final_size_multiplier <= 0.0
+                and not _is_halt_flatten(state)
+                and not is_protected_flatten_reason(state["signal"].get("reason"))
+            ):
                 state["signal"]["action"] = "HOLD"
                 state["signal"]["reason"] = (
                     f"[AI OVERRIDE] exit sized 0 — {decision.combined_summary}"
@@ -3363,10 +3593,12 @@ class HydraAgent:
             qfe_active = False
             qfe_reason = ""
             qfe_trigger_values: dict = {}
-            if (engine_action_for_rules == "SELL"
-                    and state["signal"]["action"] == "HOLD"
-                    and not blocked_by_api_down
-                    and not _quant_rules_disabled):
+            if (
+                engine_action_for_rules == "SELL"
+                and state["signal"]["action"] == "HOLD"
+                and not blocked_by_api_down
+                and not _quant_rules_disabled
+            ):
                 pos = state.get("position", {})
                 pos_size = pos.get("size", 0)
                 avg_entry = pos.get("avg_entry", 0)
@@ -3375,9 +3607,11 @@ class HydraAgent:
                     pnl_pct = (current_price - avg_entry) / avg_entry * 100
                     try:
                         from hydra_quant_rules import evaluate_qfe as _evaluate_qfe
+
                         positioning = (
                             getattr(decision, "positioning_bias", None)
-                            or state.get("ai_positioning_bias") or ""
+                            or state.get("ai_positioning_bias")
+                            or ""
                         )
                         qfe_result = _evaluate_qfe(
                             position_size=pos_size,
@@ -3390,9 +3624,7 @@ class HydraAgent:
                             qfe_reason = qfe_result.force_exit_reason
                             qfe_trigger_values = qfe_result.trigger_values
                             state["signal"]["action"] = "SELL"
-                            state["signal"]["reason"] = (
-                                f"[QFE PROFIT EXIT] {qfe_reason}"
-                            )
+                            state["signal"]["reason"] = f"[QFE PROFIT EXIT] {qfe_reason}"
                             final_size_multiplier = 1.0
                             state["ai_decision"]["size_multiplier"] = 1.0
                             print(
@@ -3415,15 +3647,20 @@ class HydraAgent:
             try:
                 self._apply_quant_guardrails(pair, state)
             except Exception as ge:
-                print(f"  [QUANT RULES] {pair}: guardrails after brain error failed "
-                      f"({type(ge).__name__}: {ge})")
+                print(
+                    f"  [QUANT RULES] {pair}: guardrails after brain error failed "
+                    f"({type(ge).__name__}: {ge})"
+                )
 
         # Cache only a finished decision. A timeout sets publish.abandoned
         # first, so a late return cannot become the next tick's order.
         # Fallback leaves the candle unmarked and the next tick retries.
         if brain_finished:
             self._publish_brain_decision(
-                pair, state["ai_decision"], replay_candle, publish,
+                pair,
+                state["ai_decision"],
+                replay_candle,
+                publish,
             )
         return state
 
@@ -3497,8 +3734,11 @@ class HydraAgent:
 
             # P&L
             realized = self._compute_pair_realized_pnl(pair)
-            unrealized = (engine.position.size * (price - engine.position.avg_entry)
-                          if engine.position.size > 0 else 0)
+            unrealized = (
+                engine.position.size * (price - engine.position.avg_entry)
+                if engine.position.size > 0
+                else 0
+            )
             total_realized_usd += realized * quote_usd
             total_unrealized_usd += unrealized * quote_usd
             total_equity_usd += equity * quote_usd
@@ -3534,13 +3774,17 @@ class HydraAgent:
             lc = entry.get("lifecycle") or {}
             if lc.get("state") not in FILL_STATES:
                 continue
-            recent_trades.append({
-                "pair": entry.get("pair", "?"),
-                "side": entry.get("side", "?"),
-                "price": lc.get("avg_fill_price") or (entry.get("intent") or {}).get("limit_price") or 0,
-                "vol": lc.get("vol_exec") or 0,
-                "time": (entry.get("placed_at") or "")[:16],
-            })
+            recent_trades.append(
+                {
+                    "pair": entry.get("pair", "?"),
+                    "side": entry.get("side", "?"),
+                    "price": lc.get("avg_fill_price")
+                    or (entry.get("intent") or {}).get("limit_price")
+                    or 0,
+                    "vol": lc.get("vol_exec") or 0,
+                    "time": (entry.get("placed_at") or "")[:16],
+                }
+            )
             if len(recent_trades) >= 10:
                 break
         recent_trades.reverse()  # chronological order
@@ -3581,17 +3825,19 @@ class HydraAgent:
             state = engine_states.get(pair) or {}
             if not engine:
                 continue
-            pair_details.append({
-                "pair": pair,
-                "regime": state.get("regime", "UNKNOWN"),
-                "signal": state.get("signal", {}).get("action", "HOLD"),
-                "confidence": state.get("signal", {}).get("confidence", 0),
-                "position": engine.position.size,
-                "pnl_usd": ps.get("per_pair_pnl_usd", {}).get(pair, 0),
-                "drawdown": engine.max_drawdown,
-                "wins": engine.win_count,
-                "losses": engine.loss_count,
-            })
+            pair_details.append(
+                {
+                    "pair": pair,
+                    "regime": state.get("regime", "UNKNOWN"),
+                    "signal": state.get("signal", {}).get("action", "HOLD"),
+                    "confidence": state.get("signal", {}).get("confidence", 0),
+                    "position": engine.position.size,
+                    "pnl_usd": ps.get("per_pair_pnl_usd", {}).get(pair, 0),
+                    "drawdown": engine.max_drawdown,
+                    "wins": engine.win_count,
+                    "losses": engine.loss_count,
+                }
+            )
         ps["pair_details"] = pair_details
         return ps
 
@@ -3689,14 +3935,17 @@ class HydraAgent:
                 "reason": trade.get("reason"),
                 "confidence": float(confidence) if isinstance(confidence, (int, float)) else None,
                 "params_at_entry": trade.get("params_at_entry"),
-                "cross_pair_override": state.get("cross_pair_override") if isinstance(state, dict) else None,
+                "cross_pair_override": state.get("cross_pair_override")
+                if isinstance(state, dict)
+                else None,
                 # Lifted from cross_pair_override when a Rule 4 confluence
                 # boost drove the trade. Surfaces {source_pair, rho, bonus,
                 # other_conf, window} at the top level for dashboard/analytics
                 # consumers that don't want to unwrap the override dict.
                 "confluence_source": (
                     (state.get("cross_pair_override") or {}).get("confluence_source")
-                    if isinstance(state, dict) else None
+                    if isinstance(state, dict)
+                    else None
                 ),
                 "book_confidence_modifier": book_mod,
                 "brain_verdict": brain_verdict,
@@ -3734,8 +3983,9 @@ class HydraAgent:
             # future caller) must not stack a second live order. Do not
             # journal PLACEMENT_FAILED — that row would bury the working
             # order in the dashboard's short tail.
-            print(f"  [INFLIGHT] {pair}: refusing {trade.get('action')} — "
-                  f"an order is already PLACED")
+            print(
+                f"  [INFLIGHT] {pair}: refusing {trade.get('action')} — an order is already PLACED"
+            )
             return False
 
         if self.paper:
@@ -3774,15 +4024,24 @@ class HydraAgent:
                     # against a phantom balance. If we're here with
                     # tradable=True, it's a race with BalanceStream or a
                     # regression; surface sharply so it's easy to spot.
-                    if engine is not None and getattr(engine, "tradable", True) and quote not in STABLE_QUOTES:
-                        print(f"  [TRADE] Unexpected insufficient {quote} balance on "
-                              f"tradable=True engine {pair} — likely BalanceStream race "
-                              f"or regression. real={fmt} cost={cost_fmt}")
+                    if (
+                        engine is not None
+                        and getattr(engine, "tradable", True)
+                        and quote not in STABLE_QUOTES
+                    ):
+                        print(
+                            f"  [TRADE] Unexpected insufficient {quote} balance on "
+                            f"tradable=True engine {pair} — likely BalanceStream race "
+                            f"or regression. real={fmt} cost={cost_fmt}"
+                        )
                     else:
-                        print(f"  [TRADE] Insufficient {quote} balance ({fmt}) for {pair} "
-                              f"BUY cost ~{cost_fmt} — skipping")
+                        print(
+                            f"  [TRADE] Insufficient {quote} balance ({fmt}) for {pair} "
+                            f"BUY cost ~{cost_fmt} — skipping"
+                        )
                     self._finalize_failed_entry(
-                        entry, terminal_reason=f"insufficient_{quote}_balance",
+                        entry,
+                        terminal_reason=f"insufficient_{quote}_balance",
                     )
                     return False
         elif action == "sell":
@@ -3791,16 +4050,18 @@ class HydraAgent:
             if real_base_bal is not None:
                 eng_for_min = self.engines.get(pair)
                 min_size = (
-                    eng_for_min.sizer.min_order_size(pair)
-                    if eng_for_min is not None else None
+                    eng_for_min.sizer.min_order_size(pair) if eng_for_min is not None else None
                 )
                 if min_size is None:
                     min_size = PositionSizer.MIN_ORDER_SIZE.get(base)
                 if min_size is None:
-                    print(f"  [TRADE] {pair} SELL: unknown ordermin for {base} "
-                          f"— not treating the book as dust")
+                    print(
+                        f"  [TRADE] {pair} SELL: unknown ordermin for {base} "
+                        f"— not treating the book as dust"
+                    )
                     self._finalize_failed_entry(
-                        entry, terminal_reason=f"unknown_ordermin_{base}",
+                        entry,
+                        terminal_reason=f"unknown_ordermin_{base}",
                     )
                     return False
                 if real_base_bal < min_size:
@@ -3829,27 +4090,34 @@ class HydraAgent:
                     eng = self.engines.get(pair)
                     staked_bal = self._get_staked_balance(base)
                     if staked_bal > 0:
-                        print(f"  [TRADE] {pair} SELL: spendable {base} "
-                              f"({real_base_bal:.8f}) below ordermin "
-                              f"({min_size}) but {staked_bal:.8f} {base} is "
-                              f"STAKED — not dust. Unstake to trade it; "
-                              f"engine position left intact.")
+                        print(
+                            f"  [TRADE] {pair} SELL: spendable {base} "
+                            f"({real_base_bal:.8f}) below ordermin "
+                            f"({min_size}) but {staked_bal:.8f} {base} is "
+                            f"STAKED — not dust. Unstake to trade it; "
+                            f"engine position left intact."
+                        )
                     else:
                         # The optimistic sell already zeroed the book, so a
                         # write-off here cannot see the position. The caller
                         # restores the snapshot and then settles from gross.
                         state["_resolve_unsellable"] = True
-                        print(f"  [TRADE] Insufficient {base} balance "
-                              f"({real_base_bal:.8f}) for {pair} SELL — "
-                              f"below ordermin ({min_size}) — skipping")
+                        print(
+                            f"  [TRADE] Insufficient {base} balance "
+                            f"({real_base_bal:.8f}) for {pair} SELL — "
+                            f"below ordermin ({min_size}) — skipping"
+                        )
                     self._finalize_failed_entry(
-                        entry, terminal_reason=f"insufficient_{base}_balance",
+                        entry,
+                        terminal_reason=f"insufficient_{base}_balance",
                     )
                     return False
                 if real_base_bal < amount:
-                    print(f"  [TRADE] {pair} SELL: exchange {base} balance "
-                          f"({real_base_bal:.8f}) < engine amount "
-                          f"({amount:.8f}) — clamping to exchange balance")
+                    print(
+                        f"  [TRADE] {pair} SELL: exchange {base} balance "
+                        f"({real_base_bal:.8f}) < engine amount "
+                        f"({amount:.8f}) — clamping to exchange balance"
+                    )
                     # PR-C / C3: engine already sold full size optimistically —
                     # true-up to clamped amount at last close before place.
                     eng = self.engines.get(pair)
@@ -3865,7 +4133,8 @@ class HydraAgent:
                                 reason="SELL clamp to exchange base before place",
                             )
                             eng.set_base_remainder(
-                                self._gross_asset_balance(base), float(real_base_bal),
+                                self._gross_asset_balance(base),
+                                float(real_base_bal),
                             )
                     amount = real_base_bal
                     trade["amount"] = amount
@@ -3876,7 +4145,8 @@ class HydraAgent:
         if not ticker or "bid" not in ticker:
             print(f"  [TRADE] TickerStream has no bid/ask for {pair} — refusing to trade")
             self._finalize_failed_entry(
-                entry, terminal_reason="ticker_stream_unavailable",
+                entry,
+                terminal_reason="ticker_stream_unavailable",
             )
             return False
 
@@ -3893,7 +4163,9 @@ class HydraAgent:
 
         # ─── Validate ───
         time.sleep(KRAKEN_REST_FLOOR_S)
-        print(f"  [TRADE] Validating {action_upper} {amount:.8f} {pair} @ {limit_price} (post-only limit)...")
+        print(
+            f"  [TRADE] Validating {action_upper} {amount:.8f} {pair} @ {limit_price} (post-only limit)..."
+        )
         if action == "buy":
             val_result = KrakenCLI.order_buy(pair, amount, price=limit_price, validate=True)
         else:
@@ -3901,7 +4173,8 @@ class HydraAgent:
         if "error" in val_result:
             print(f"  [TRADE] Validation failed: {val_result['error']}")
             self._finalize_failed_entry(
-                entry, terminal_reason=f"validation_failed:{val_result['error']}",
+                entry,
+                terminal_reason=f"validation_failed:{val_result['error']}",
             )
             return False
 
@@ -3922,8 +4195,10 @@ class HydraAgent:
         # (Mock-mode harness patches time.sleep to a no-op, so this is free in CI.)
         time.sleep(KRAKEN_REST_FLOOR_S)
         userref = self._next_userref()
-        print(f"  [TRADE] Placing {action_upper} {amount:.8f} {pair} @ {limit_price} "
-              f"(limit post-only, userref={userref})...")
+        print(
+            f"  [TRADE] Placing {action_upper} {amount:.8f} {pair} @ {limit_price} "
+            f"(limit post-only, userref={userref})..."
+        )
         if action == "buy":
             result = KrakenCLI.order_buy(pair, amount, price=limit_price, userref=userref)
         else:
@@ -3932,13 +4207,18 @@ class HydraAgent:
         if "error" in result:
             if placement_outcome_unknown(result):
                 return self._track_unconfirmed_placement(
-                    pair, entry, userref=userref, amount=amount,
-                    side=action_upper, pre_trade_snap=pre_trade_snap,
+                    pair,
+                    entry,
+                    userref=userref,
+                    amount=amount,
+                    side=action_upper,
+                    pre_trade_snap=pre_trade_snap,
                     result=result,
                 )
             print(f"  [TRADE] FAILED: {result['error']}")
             self._finalize_failed_entry(
-                entry, terminal_reason=f"placement_error:{result['error']}",
+                entry,
+                terminal_reason=f"placement_error:{result['error']}",
             )
             return False
 
@@ -3949,8 +4229,7 @@ class HydraAgent:
         print(f"  [TRADE] PLACED: {action_upper} {amount:.8f} {pair} | order_id: {order_id}")
 
         no_txid = not order_id or order_id == "unknown"
-        entry["order_ref"] = {"order_userref": userref,
-                              "order_id": None if no_txid else order_id}
+        entry["order_ref"] = {"order_userref": userref, "order_id": None if no_txid else order_id}
         if no_txid:
             # Accepted, but unaddressable until the execution stream names it
             # by userref. Never auto-declared "not accepted" — Kraken said yes.
@@ -3967,8 +4246,12 @@ class HydraAgent:
         # order's lifecycle on subsequent ticks. With no txid the stream
         # tracks the userref and adopts the txid from the first event.
         self.execution_stream.register(
-            order_id=order_id, userref=userref, journal_index=journal_index,
-            pair=pair, side=action_upper, placed_amount=amount,
+            order_id=order_id,
+            userref=userref,
+            journal_index=journal_index,
+            pair=pair,
+            side=action_upper,
+            placed_amount=amount,
             engine_ref=self.engines[pair],
             pre_trade_snapshot=pre_trade_snap,
         )
@@ -3997,16 +4280,15 @@ class HydraAgent:
             time.sleep(KRAKEN_REST_FLOOR_S)
             print(f"  [PAPER] Placing {action_upper} {amount:.8f} {pair} (paper limit)...")
             if action == "buy":
-                result = KrakenCLI.paper_buy(pair, amount, order_type="limit",
-                                             price=limit_price)
+                result = KrakenCLI.paper_buy(pair, amount, order_type="limit", price=limit_price)
             else:
-                result = KrakenCLI.paper_sell(pair, amount, order_type="limit",
-                                              price=limit_price)
+                result = KrakenCLI.paper_sell(pair, amount, order_type="limit", price=limit_price)
             if "error" in result:
                 detail = describe_error(result) or str(result.get("error"))
                 print(f"  [PAPER] FAILED: {detail}")
                 self._finalize_failed_entry(
-                    entry, terminal_reason=f"paper_failed:{result['error']}",
+                    entry,
+                    terminal_reason=f"paper_failed:{result['error']}",
                 )
                 return False
 
@@ -4023,10 +4305,16 @@ class HydraAgent:
         journal_index = len(self.order_journal) - 1
         self._books_dirty = True
         self.execution_stream.register(
-            order_id=paper_order_id, userref=paper_userref, journal_index=journal_index,
-            pair=pair, side=action_upper, placed_amount=amount,
+            order_id=paper_order_id,
+            userref=paper_userref,
+            journal_index=journal_index,
+            pair=pair,
+            side=action_upper,
+            placed_amount=amount,
             engine_ref=self.engines[pair],
-            pre_trade_snapshot=state.get("_pre_trade_snapshot") if isinstance(state, dict) else None,
+            pre_trade_snapshot=state.get("_pre_trade_snapshot")
+            if isinstance(state, dict)
+            else None,
         )
         # Paper fee-true (v2.27): inject Kraken base maker tier (16 bps) so
         # paper PnL matches live/backtest accounting instead of fee-free fills.
@@ -4065,9 +4353,17 @@ class HydraAgent:
 
     # ───────── unconfirmed placements, stuck rows, stale working orders ─────────
 
-    def _track_unconfirmed_placement(self, pair: str, entry: Dict[str, Any], *,
-                                     userref: int, amount: float, side: str,
-                                     pre_trade_snap: Any, result: dict) -> bool:
+    def _track_unconfirmed_placement(
+        self,
+        pair: str,
+        entry: Dict[str, Any],
+        *,
+        userref: int,
+        amount: float,
+        side: str,
+        pre_trade_snap: Any,
+        result: dict,
+    ) -> bool:
         """Keep a placement whose outcome is unknown as a blocking PLACED row.
 
         The CLI failed after the order may have reached Kraken (timeout,
@@ -4080,8 +4376,10 @@ class HydraAgent:
         Kraken never took it (`_resolve_unconfirmed_placements`).
         """
         why = describe_error(result) or str(result.get("error"))
-        print(f"  [TRADE] {pair} {side}: placement outcome UNKNOWN ({why}) — "
-              f"holding {pair} until userref {userref} is resolved")
+        print(
+            f"  [TRADE] {pair} {side}: placement outcome UNKNOWN ({why}) — "
+            f"holding {pair} until userref {userref} is resolved"
+        )
         entry["order_ref"] = {"order_userref": userref, "order_id": None}
         lifecycle = entry.setdefault("lifecycle", {})
         lifecycle["state"] = "PLACED"
@@ -4095,18 +4393,29 @@ class HydraAgent:
         since[int(userref)] = time.monotonic()
         self._books_dirty = True
         self.execution_stream.register(
-            order_id=None, userref=userref, journal_index=journal_index,
-            pair=pair, side=side, placed_amount=amount,
-            engine_ref=self.engines[pair], pre_trade_snapshot=pre_trade_snap,
+            order_id=None,
+            userref=userref,
+            journal_index=journal_index,
+            pair=pair,
+            side=side,
+            placed_amount=amount,
+            engine_ref=self.engines[pair],
+            pre_trade_snapshot=pre_trade_snap,
         )
         return True
 
-    def _terminal_event_for(self, entry: Dict[str, Any], *, state: str,
-                            vol_exec: float = 0.0,
-                            avg_fill_price: Optional[float] = None,
-                            fee_quote: float = 0.0, reason: str = "",
-                            order_id: Optional[str] = None,
-                            timestamp: Any = None) -> Dict[str, Any]:
+    def _terminal_event_for(
+        self,
+        entry: Dict[str, Any],
+        *,
+        state: str,
+        vol_exec: float = 0.0,
+        avg_fill_price: Optional[float] = None,
+        fee_quote: float = 0.0,
+        reason: str = "",
+        order_id: Optional[str] = None,
+        timestamp: Any = None,
+    ) -> Dict[str, Any]:
         """Build the stream's terminal-event shape for a journal row so every
         finalization path shares `_apply_execution_event`."""
         ref = entry.get("order_ref") or {}
@@ -4161,7 +4470,8 @@ class HydraAgent:
             # rows carried the unconfirmed flag.
             legacy_unknown = ref.get("order_id") == "unknown"
             if lifecycle.get("state") != "PLACED" or not (
-                    lifecycle.get("unconfirmed") or legacy_unknown):
+                lifecycle.get("unconfirmed") or legacy_unknown
+            ):
                 continue
             userref = ref.get("order_userref")
             if userref is None:
@@ -4175,8 +4485,10 @@ class HydraAgent:
                 lifecycle.pop("accepted_without_txid", None)
                 since.pop(int(userref), None)
                 self._books_dirty = True
-                print(f"  [EXEC] {pair} {side}: unconfirmed placement "
-                      f"userref={userref} is live as {learned}")
+                print(
+                    f"  [EXEC] {pair} {side}: unconfirmed placement "
+                    f"userref={userref} is live as {learned}"
+                )
                 continue
             # Kraken acknowledged it: silence never proves it was not placed.
             accepted = bool(lifecycle.get("accepted_without_txid")) or legacy_unknown
@@ -4187,27 +4499,38 @@ class HydraAgent:
                     warned = self._unconfirmed_warned = set()
                 if int(userref) not in warned:
                     warned.add(int(userref))
-                    why = ("accepted without a txid" if accepted
-                           else "carried over from an earlier session")
-                    print(f"  [WARN] {pair} {side}: working order userref={userref} "
-                          f"is {why} — {pair} stays held until the execution "
-                          f"stream names it; verify on the exchange and clear "
-                          f"the row with journal_maintenance if it is not there")
+                    why = (
+                        "accepted without a txid"
+                        if accepted
+                        else "carried over from an earlier session"
+                    )
+                    print(
+                        f"  [WARN] {pair} {side}: working order userref={userref} "
+                        f"is {why} — {pair} stays held until the execution "
+                        f"stream names it; verify on the exchange and clear "
+                        f"the row with journal_maintenance if it is not there"
+                    )
                 continue
             started = float(getattr(stream, "_started_at", 0.0) or 0.0)
-            connected_throughout = (bool(getattr(stream, "healthy", False))
-                                    and 0.0 < started <= sent_at)
+            connected_throughout = (
+                bool(getattr(stream, "healthy", False)) and 0.0 < started <= sent_at
+            )
             if now - sent_at < UNCONFIRMED_PLACEMENT_GRACE_S or not connected_throughout:
                 continue
             stream.forget(userref=userref)
             since.pop(int(userref), None)
-            print(f"  [EXEC] {pair} {side}: userref={userref} never appeared on "
-                  f"the execution stream in {UNCONFIRMED_PLACEMENT_GRACE_S:.0f}s "
-                  f"— treating the placement as not accepted")
-            self._apply_execution_event(self._terminal_event_for(
-                entry, state="REJECTED",
-                reason="placement_unconfirmed: no exchange record after grace window",
-            ))
+            print(
+                f"  [EXEC] {pair} {side}: userref={userref} never appeared on "
+                f"the execution stream in {UNCONFIRMED_PLACEMENT_GRACE_S:.0f}s "
+                f"— treating the placement as not accepted"
+            )
+            self._apply_execution_event(
+                self._terminal_event_for(
+                    entry,
+                    state="REJECTED",
+                    reason="placement_unconfirmed: no exchange record after grace window",
+                )
+            )
 
     def _requery_stale_placed(self, tick: int) -> None:
         """Re-query working orders whose terminal event may never arrive.
@@ -4245,11 +4568,13 @@ class HydraAgent:
             return
         ids = list(targets)
         for i in range(0, len(ids), 20):
-            batch = ids[i:i + 20]
+            batch = ids[i : i + 20]
             time.sleep(KRAKEN_REST_FLOOR_S)
             resp = KrakenCLI.query_orders(*batch, trades=True)
             if not isinstance(resp, dict) or "error" in resp:
-                print(f"  [WARN] working-order re-query failed: {describe_error(resp) if isinstance(resp, dict) else resp}")
+                print(
+                    f"  [WARN] working-order re-query failed: {describe_error(resp) if isinstance(resp, dict) else resp}"
+                )
                 continue
             for txid in batch:
                 info = resp.get(txid)
@@ -4267,8 +4592,11 @@ class HydraAgent:
                                 order_id=txid,
                                 userref=(entry.get("order_ref") or {}).get("order_userref"),
                                 journal_index=self.order_journal.index(entry),
-                                pair=pair, side=entry.get("side", ""),
-                                placed_amount=float((entry.get("intent") or {}).get("amount") or 0.0),
+                                pair=pair,
+                                side=entry.get("side", ""),
+                                placed_amount=float(
+                                    (entry.get("intent") or {}).get("amount") or 0.0
+                                ),
                                 engine_ref=engine,
                                 pre_trade_snapshot=entry.get("pre_trade_snapshot"),
                             )
@@ -4286,13 +4614,18 @@ class HydraAgent:
                     state = "CANCELLED_UNFILLED"
                 if stream is not None:
                     stream.forget(order_id=txid)
-                self._apply_execution_event(self._terminal_event_for(
-                    entry, state=state, vol_exec=vol_exec,
-                    avg_fill_price=raw_price if raw_price > 0 else None,
-                    fee_quote=float(info.get("fee") or 0.0),
-                    reason=f"re-queried in session ({status})",
-                    order_id=txid, timestamp=info.get("closetm"),
-                ))
+                self._apply_execution_event(
+                    self._terminal_event_for(
+                        entry,
+                        state=state,
+                        vol_exec=vol_exec,
+                        avg_fill_price=raw_price if raw_price > 0 else None,
+                        fee_quote=float(info.get("fee") or 0.0),
+                        reason=f"re-queried in session ({status})",
+                        order_id=txid,
+                        timestamp=info.get("closetm"),
+                    )
+                )
 
     def _reprice_stale_resting(self) -> None:
         """Cancel a working order the market has moved away from.
@@ -4323,8 +4656,11 @@ class HydraAgent:
                 limit = float((entry.get("intent") or {}).get("limit_price") or 0.0)
             except (TypeError, ValueError):
                 continue
-            ticker = (ticker_stream.latest_ticker(pair)
-                      if ticker_stream is not None and ticker_stream.healthy else None)
+            ticker = (
+                ticker_stream.latest_ticker(pair)
+                if ticker_stream is not None and ticker_stream.healthy
+                else None
+            )
             if limit <= 0 or not isinstance(ticker, dict):
                 continue
             side = str(entry.get("side") or "").upper()
@@ -4338,9 +4674,11 @@ class HydraAgent:
             except (KeyError, TypeError, ValueError):
                 continue
             if away_bps >= min_bps:
-                print(f"  [REPRICE] {pair}: {side} @ {limit} rested {age:.0f}s with "
-                      f"the market {away_bps:.0f} bps away — cancelling so the "
-                      f"engine re-decides at the touch")
+                print(
+                    f"  [REPRICE] {pair}: {side} @ {limit} rested {age:.0f}s with "
+                    f"the market {away_bps:.0f} bps away — cancelling so the "
+                    f"engine re-decides at the touch"
+                )
                 self._cancel_resting_for_opposite(entry, "REPRICE")
 
     def _reconcile_stale_placed(self):
@@ -4369,8 +4707,11 @@ class HydraAgent:
                 engine = self.engines.get(entry.get("pair", ""))
                 if userref is not None and engine:
                     self.execution_stream.register(
-                        order_id=None, userref=userref, journal_index=idx,
-                        pair=entry.get("pair", ""), side=entry.get("side", ""),
+                        order_id=None,
+                        userref=userref,
+                        journal_index=idx,
+                        pair=entry.get("pair", ""),
+                        side=entry.get("side", ""),
                         placed_amount=float((entry.get("intent") or {}).get("amount") or 0.0),
                         engine_ref=engine,
                         pre_trade_snapshot=entry.get("pre_trade_snapshot"),
@@ -4400,7 +4741,7 @@ class HydraAgent:
         reconciled = 0
         registered = 0
         for i in range(0, len(order_ids), BATCH):
-            batch = order_ids[i:i + BATCH]
+            batch = order_ids[i : i + BATCH]
             time.sleep(2)  # Rate limit
             resp = KrakenCLI.query_orders(*batch, trades=True)
             if not isinstance(resp, dict) or "error" in resp:
@@ -4425,9 +4766,7 @@ class HydraAgent:
 
                     if status == "closed":
                         state = (
-                            "FILLED"
-                            if _is_fully_filled(vol_exec, placed)
-                            else "PARTIALLY_FILLED"
+                            "FILLED" if _is_fully_filled(vol_exec, placed) else "PARTIALLY_FILLED"
                         )
                     elif vol_exec > 0:
                         state = "PARTIALLY_FILLED"
@@ -4439,14 +4778,17 @@ class HydraAgent:
                         "vol_exec": vol_exec,
                         "avg_fill_price": avg_price,
                         "fee_quote": fee,
-                        "final_at": order_info.get("closetm") or datetime.now(timezone.utc).isoformat(),
+                        "final_at": order_info.get("closetm")
+                        or datetime.now(timezone.utc).isoformat(),
                         "terminal_reason": f"reconciled on resume ({status})",
                         "exec_ids": [],
                     }
                     pair = entry.get("pair", "?")
                     side = entry.get("side", "?")
-                    print(f"  [HYDRA] {pair} {side} {txid}: {state} "
-                          f"(vol={vol_exec:.8f}, reconciled on resume)")
+                    print(
+                        f"  [HYDRA] {pair} {side} {txid}: {state} "
+                        f"(vol={vol_exec:.8f}, reconciled on resume)"
+                    )
                     # PR-C/C2: `pre_trade_snapshot` IS persisted — _place_order
                     # writes it onto the journal entry and
                     # _journal_for_persistence does not strip it — so a
@@ -4470,8 +4812,13 @@ class HydraAgent:
                         # avg_price is None when Kraken reports price 0;
                         # `None > 0` raised before the loop and the watchdog
                         # crash-looped on boot.
-                        if (engine and snap is not None and avg_price is not None
-                                and avg_price > 0 and fill_amt > 0):
+                        if (
+                            engine
+                            and snap is not None
+                            and avg_price is not None
+                            and avg_price > 0
+                            and fill_amt > 0
+                        ):
                             try:
                                 engine.true_up_fill(
                                     side=side,
@@ -4480,18 +4827,26 @@ class HydraAgent:
                                     pre_trade_snapshot=snap,
                                     reason=f"FILLED true-up on resume ({txid})",
                                 )
-                                print(f"  [HYDRA] {pair} {side} trued up to exchange "
-                                      f"fill {fill_amt:.8f} @ {avg_price}")
+                                print(
+                                    f"  [HYDRA] {pair} {side} trued up to exchange "
+                                    f"fill {fill_amt:.8f} @ {avg_price}"
+                                )
                             except Exception as e:
-                                print(f"  [WARN] {pair} {side} resume true-up failed "
-                                      f"({e}); engine holds candle-close entry")
+                                print(
+                                    f"  [WARN] {pair} {side} resume true-up failed "
+                                    f"({e}); engine holds candle-close entry"
+                                )
                         elif engine and snap is None:
-                            print(f"  [WARN] {pair} {side} FILLED with no "
-                                  f"pre_trade_snapshot — engine keeps its optimistic "
-                                  f"entry price (operator verify)")
+                            print(
+                                f"  [WARN] {pair} {side} FILLED with no "
+                                f"pre_trade_snapshot — engine keeps its optimistic "
+                                f"entry price (operator verify)"
+                            )
                     elif state == "PARTIALLY_FILLED":
-                        limit_px = avg_price if avg_price else float(
-                            entry.get("intent", {}).get("limit_price", 0) or 0
+                        limit_px = (
+                            avg_price
+                            if avg_price
+                            else float(entry.get("intent", {}).get("limit_price", 0) or 0)
                         )
                         if engine and placed > 0 and limit_px > 0:
                             try:
@@ -4503,41 +4858,53 @@ class HydraAgent:
                                     pre_trade_snapshot=snap,
                                     reason=f"PARTIALLY_FILLED reconciled on resume ({txid})",
                                 )
-                                note = ("" if snap is not None else
-                                        " (arithmetic fallback; avg_entry may drift "
-                                        "slightly if original was an average-in)")
+                                note = (
+                                    ""
+                                    if snap is not None
+                                    else " (arithmetic fallback; avg_entry may drift "
+                                    "slightly if original was an average-in)"
+                                )
                                 if str(side).upper() == "BUY":
                                     engine.release_unfilled_buy_halt()
                                 print(f"  [HYDRA] {pair} {side} engine adjusted{note}")
                             except Exception as e:
-                                print(f"  [WARN] {pair} {side} partial-fill reconcile "
-                                      f"failed ({e}); engine over-committed")
+                                print(
+                                    f"  [WARN] {pair} {side} partial-fill reconcile "
+                                    f"failed ({e}); engine over-committed"
+                                )
                     elif state in ("CANCELLED_UNFILLED", "REJECTED"):
                         if engine and snap is not None:
                             try:
                                 engine.restore_position(snap)
                                 if str(side).upper() == "BUY":
                                     engine.release_unfilled_buy_halt()
-                                print(f"  [HYDRA] {pair} {side} was never filled — "
-                                      f"engine rolled back to pre-order book")
+                                print(
+                                    f"  [HYDRA] {pair} {side} was never filled — "
+                                    f"engine rolled back to pre-order book"
+                                )
                             except Exception as e:
-                                print(f"  [WARN] {pair} {side} rollback failed ({e}); "
-                                      f"engine position may be stale")
+                                print(
+                                    f"  [WARN] {pair} {side} rollback failed ({e}); "
+                                    f"engine position may be stale"
+                                )
                         else:
-                            print(f"  [WARN] {pair} {side} was never filled and has no "
-                                  f"pre_trade_snapshot — engine position may be "
-                                  f"stale from snapshot. Operator should verify.")
+                            print(
+                                f"  [WARN] {pair} {side} was never filled and has no "
+                                f"pre_trade_snapshot — engine position may be "
+                                f"stale from snapshot. Operator should verify."
+                            )
                     # Fee after true-up. restore_position wipes any earlier
                     # debit; live drain already does true-up then fee. When
                     # books were rebuilt from a snapshot, always debit.
                     # If there was no snap and cash was already exchange-
                     # rebased, stamp only.
                     if state in ("FILLED", "PARTIALLY_FILLED"):
-                        apply_debit = True if snap is not None else (
-                            not getattr(self, "_balances_from_exchange", False)
+                        apply_debit = (
+                            True
+                            if snap is not None
+                            else (not getattr(self, "_balances_from_exchange", False))
                         )
-                        self._deduct_fill_fee(
-                            engine, entry, apply_debit=apply_debit)
+                        self._deduct_fill_fee(engine, entry, apply_debit=apply_debit)
                     reconciled += 1
 
                 elif status in ("open", "pending", "pending_new", "new"):
@@ -4560,8 +4927,10 @@ class HydraAgent:
                             pre_trade_snapshot=entry.get("pre_trade_snapshot"),
                         )
                         registered += 1
-                        print(f"  [HYDRA] {pair} {side} {txid}: still open — "
-                              f"registered with execution stream")
+                        print(
+                            f"  [HYDRA] {pair} {side} {txid}: still open — "
+                            f"registered with execution stream"
+                        )
 
         parts = []
         if reconciled:
@@ -4571,7 +4940,9 @@ class HydraAgent:
         if parts:
             print(f"  [HYDRA] Stale PLACED reconciliation: {', '.join(parts)}")
         else:
-            print(f"  [HYDRA] Stale PLACED reconciliation: all {len(stale)} entries still pending on exchange or query failed")
+            print(
+                f"  [HYDRA] Stale PLACED reconciliation: all {len(stale)} entries still pending on exchange or query failed"
+            )
 
     def _apply_execution_event(self, event: Dict[str, Any]) -> None:
         """Apply one terminal event from the execution stream to the
@@ -4600,9 +4971,11 @@ class HydraAgent:
         if entry is None and userref is not None:
             for e in reversed(self.order_journal):
                 ref = e.get("order_ref") or {}
-                if (ref.get("order_userref") == userref
-                        and ref.get("order_id") in (None, "", "unknown")
-                        and (e.get("lifecycle") or {}).get("state") == "PLACED"):
+                if (
+                    ref.get("order_userref") == userref
+                    and ref.get("order_id") in (None, "", "unknown")
+                    and (e.get("lifecycle") or {}).get("state") == "PLACED"
+                ):
                     entry = e
                     if order_id:
                         ref["order_id"] = order_id
@@ -4612,16 +4985,20 @@ class HydraAgent:
                     break
 
         if entry is None:
-            print(f"  [EXEC] journal entry not found for order_id={order_id} "
-                  f"idx={idx} — event dropped")
+            print(
+                f"  [EXEC] journal entry not found for order_id={order_id} "
+                f"idx={idx} — event dropped"
+            )
             return
         # One terminal event per order. A second one (a REST re-query racing
         # the stream, a replay after restart) would restore the pre-trade
         # snapshot over every trade booked since, or debit the fee twice.
         prior_state = (entry.get("lifecycle") or {}).get("state")
         if prior_state is not None and prior_state != "PLACED":
-            print(f"  [EXEC] {event.get('pair')} {event.get('side')} {order_id}: "
-                  f"already {prior_state} — duplicate {event.get('state')} ignored")
+            print(
+                f"  [EXEC] {event.get('pair')} {event.get('side')} {order_id}: "
+                f"already {prior_state} — duplicate {event.get('state')} ignored"
+            )
             return
         state_name = event["state"]
         # Length does not change. The tick loop snapshots when this is set
@@ -4676,11 +5053,11 @@ class HydraAgent:
                             gross_now = self._gross_asset_balance(base)
                             if gross_now is not None:
                                 engine.set_base_remainder(gross_now + fill_amt, fill_amt)
-                        print(f"  [EXEC] {pair} {side} FILLED: true-up "
-                              f"{fill_amt:.8f} @ {fill_price}")
+                        print(
+                            f"  [EXEC] {pair} {side} FILLED: true-up {fill_amt:.8f} @ {fill_price}"
+                        )
                 except Exception as e:
-                    print(f"  [EXEC] {pair} {side} FILLED: true-up failed ({e}); "
-                          f"fee still applied")
+                    print(f"  [EXEC] {pair} {side} FILLED: true-up failed ({e}); fee still applied")
             self._deduct_fill_fee(engine, entry)
             self._record_confirmed_tuner_outcome(engine, entry, side=side)
             return
@@ -4692,11 +5069,15 @@ class HydraAgent:
                 engine.restore_position(snap)
                 if str(side or "").upper() == "BUY":
                     engine.release_unfilled_buy_halt()
-                print(f"  [EXEC] {pair} {side} {state_name}: engine rolled back "
-                      f"(reason: {event.get('terminal_reason') or 'n/a'})")
+                print(
+                    f"  [EXEC] {pair} {side} {state_name}: engine rolled back "
+                    f"(reason: {event.get('terminal_reason') or 'n/a'})"
+                )
             elif engine is not None and snap is None:
-                print(f"  [EXEC] {pair} {side} {state_name}: no pre_trade_snapshot "
-                      f"— engine may be stale (operator verify)")
+                print(
+                    f"  [EXEC] {pair} {side} {state_name}: no pre_trade_snapshot "
+                    f"— engine may be stale (operator verify)"
+                )
             return
         if state_name == "PARTIALLY_FILLED":
             # Engine was optimistically committed to the full placed_amount;
@@ -4719,26 +5100,32 @@ class HydraAgent:
                         pre_trade_snapshot=snap,
                         reason=f"PARTIALLY_FILLED: {event.get('terminal_reason') or ''}",
                     )
-                    print(f"  [EXEC] {pair} {side} PARTIALLY_FILLED: "
-                          f"filled {vol_exec:.8f}/{placed_amount:.8f} ({ratio:.1%}) — "
-                          f"engine reconciled to actual fill")
+                    print(
+                        f"  [EXEC] {pair} {side} PARTIALLY_FILLED: "
+                        f"filled {vol_exec:.8f}/{placed_amount:.8f} ({ratio:.1%}) — "
+                        f"engine reconciled to actual fill"
+                    )
                     if str(side or "").upper() == "BUY":
                         # The unfilled remainder was optimistic inventory too.
                         # Only the full-cancel path released a halt it armed,
                         # so a 1% fill left a phantom-armed breaker sticky.
                         engine.release_unfilled_buy_halt()
                 except Exception as e:
-                    print(f"  [EXEC] {pair} {side} PARTIALLY_FILLED: "
-                          f"reconcile failed ({e}); engine may be over-committed")
+                    print(
+                        f"  [EXEC] {pair} {side} PARTIALLY_FILLED: "
+                        f"reconcile failed ({e}); engine may be over-committed"
+                    )
                 # Fee is independent of reconcile success — terminal fill
                 # still paid the exchange fee. Tuner outcome is too: only a
                 # fill that actually flattens the book is recorded.
                 self._deduct_fill_fee(engine, entry)
                 self._record_confirmed_tuner_outcome(engine, entry, side=side)
             else:
-                print(f"  [EXEC] {pair} {side} PARTIALLY_FILLED: "
-                      f"filled {vol_exec:.8f}/{placed_amount:.8f} ({ratio:.1%}) — "
-                      f"no engine_ref; journal carries truth but engine is stale")
+                print(
+                    f"  [EXEC] {pair} {side} PARTIALLY_FILLED: "
+                    f"filled {vol_exec:.8f}/{placed_amount:.8f} ({ratio:.1%}) — "
+                    f"no engine_ref; journal carries truth but engine is stale"
+                )
             return
 
     def _deduct_fill_fee(self, engine, entry, *, apply_debit: bool = True) -> None:
@@ -4897,6 +5284,7 @@ class HydraAgent:
             return False
         try:
             from hydra_quant_rules import apply_rules
+
             result = apply_rules(
                 engine_action=action,
                 quant_output={"positioning_bias": "", "force_hold": False},
@@ -4949,7 +5337,9 @@ class HydraAgent:
         sell_amount = sell_engine.position.size
         sell_price = sell_state.get("price", 0)
 
-        print(f"  [SWAP] Coordinated swap {swap_id}: SELL {sell_amount:.8f} {sell_pair} @ {sell_price} → BUY {buy_pair}")
+        print(
+            f"  [SWAP] Coordinated swap {swap_id}: SELL {sell_amount:.8f} {sell_pair} @ {sell_price} → BUY {buy_pair}"
+        )
         print(f"  [SWAP] Reason: {reason}")
         if self._rules_block_order(sell_state, "SELL"):
             print(f"  [SWAP] {sell_pair}: rules force_hold — swap aborted before the sell")
@@ -4958,7 +5348,8 @@ class HydraAgent:
         # Leg 1: Sell — update engine state first, then execute on exchange
         sell_snap = sell_engine.snapshot_position()
         sell_trade_obj = sell_engine.execute_signal(
-            action="SELL", confidence=0.85,
+            action="SELL",
+            confidence=0.85,
             reason=f"[SWAP {swap_id}] Sell leg: {reason}",
             strategy=sell_state.get("strategy", "MOMENTUM"),
         )
@@ -4986,9 +5377,11 @@ class HydraAgent:
         # defend against any unexpected ordering.
         sell_order_id: Optional[str] = None
         for entry in reversed(self.order_journal):
-            if (entry.get("pair") == sell_pair
-                    and entry.get("side") == "SELL"
-                    and (entry.get("decision") or {}).get("swap_id") == swap_id):
+            if (
+                entry.get("pair") == sell_pair
+                and entry.get("side") == "SELL"
+                and (entry.get("decision") or {}).get("swap_id") == swap_id
+            ):
                 sell_order_id = (entry.get("order_ref") or {}).get("order_id")
                 break
 
@@ -5011,23 +5404,31 @@ class HydraAgent:
                 print(f"  [SWAP] paper sell restored; swap {swap_id} not left one-sided ({why})")
                 return
             if not sell_order_id or sell_order_id == "unknown":
-                print(f"  [SWAP] WARNING: no order_id captured for sell leg; "
-                      f"cannot cancel orphan ({why})")
+                print(
+                    f"  [SWAP] WARNING: no order_id captured for sell leg; "
+                    f"cannot cancel orphan ({why})"
+                )
                 return
             try:
                 time.sleep(2)  # rate limit
                 cancel_result = KrakenCLI.cancel_order(sell_order_id)
                 if isinstance(cancel_result, dict) and "error" in cancel_result:
-                    print(f"  [SWAP] WARNING: cancel orphan sell {sell_order_id} "
-                          f"failed: {cancel_result['error']} ({why}). "
-                          f"Sell may have filled before cancel; check journal.")
+                    print(
+                        f"  [SWAP] WARNING: cancel orphan sell {sell_order_id} "
+                        f"failed: {cancel_result['error']} ({why}). "
+                        f"Sell may have filled before cancel; check journal."
+                    )
                 else:
-                    print(f"  [SWAP] Cancelled orphan sell {sell_order_id} ({why}). "
-                          f"Engine rollback will complete when CANCELLED_UNFILLED "
-                          f"event drains.")
+                    print(
+                        f"  [SWAP] Cancelled orphan sell {sell_order_id} ({why}). "
+                        f"Engine rollback will complete when CANCELLED_UNFILLED "
+                        f"event drains."
+                    )
             except Exception as e:
-                print(f"  [SWAP] WARNING: cancel orphan sell {sell_order_id} "
-                      f"raised {type(e).__name__}: {e} ({why})")
+                print(
+                    f"  [SWAP] WARNING: cancel orphan sell {sell_order_id} "
+                    f"raised {type(e).__name__}: {e} ({why})"
+                )
 
         # Leg 2: Buy on the target pair. Re-read price in case it drifted
         # during the sell placement's rate-limit sleeps.
@@ -5046,7 +5447,8 @@ class HydraAgent:
             return
         buy_snap = buy_engine.snapshot_position()
         buy_trade_obj = buy_engine.execute_signal(
-            action="BUY", confidence=0.85,
+            action="BUY",
+            confidence=0.85,
             reason=f"[SWAP {swap_id}] Buy leg: {reason}",
             strategy=buy_state.get("strategy", "MOMENTUM"),
         )
@@ -5101,11 +5503,13 @@ class HydraAgent:
                         if bridge_key in all_states:
                             btc_regime = all_states[bridge_key].get("regime")
                             if btc_regime in ("TREND_UP", "RANGING"):
-                                print(f"  [REGIME] Cross-pair opportunity: SOL weakening vs {quote_label} but "
-                                      f"{bridge_key} is {btc_regime} — consider selling SOL for BTC")
+                                print(
+                                    f"  [REGIME] Cross-pair opportunity: SOL weakening vs {quote_label} but "
+                                    f"{bridge_key} is {btc_regime} — consider selling SOL for BTC"
+                                )
                     # If stable_sol shifts to TREND_UP, MOMENTUM is active.
                     if pair == sol_stable_key and current_regime == "TREND_UP":
-                        print(f"  [REGIME] SOL trending up — MOMENTUM strategy active")
+                        print("  [REGIME] SOL trending up — MOMENTUM strategy active")
 
             self.prev_regimes[pair] = current_regime
 
@@ -5170,8 +5574,7 @@ class HydraAgent:
         """
         books_before = self._books_equity_usd(strict=False, real_only=True)
         self._seed_engine_cash(per_pair_usd)
-        self._rebase_portfolio_peak_for_flow(
-            books_before, self._books_equity_usd(strict=False))
+        self._rebase_portfolio_peak_for_flow(books_before, self._books_equity_usd(strict=False))
 
     @staticmethod
     def _reseed_engine_cash(engine, cash: float, price: float) -> float:
@@ -5227,8 +5630,7 @@ class HydraAgent:
         except (TypeError, ValueError, AttributeError):
             return False
 
-    def _books_equity_usd(self, strict: bool = True,
-                          real_only: bool = False) -> Optional[float]:
+    def _books_equity_usd(self, strict: bool = True, real_only: bool = False) -> Optional[float]:
         """USD value of the engine books: quote cash plus held positions.
 
         This is what the portfolio breaker measures, and what the backtest
@@ -5274,8 +5676,9 @@ class HydraAgent:
             total += value * rate
         return total if math.isfinite(total) else None
 
-    def _rebase_portfolio_peak_for_flow(self, before: Optional[float],
-                                        after: Optional[float]) -> None:
+    def _rebase_portfolio_peak_for_flow(
+        self, before: Optional[float], after: Optional[float]
+    ) -> None:
         """Capital moved onto or off the engine books: keep the drawdown fraction.
 
         The portfolio half of ``_reseed_engine_cash``. A withdrawal used to
@@ -5423,8 +5826,10 @@ class HydraAgent:
                 self._reseed_engine_cash(engine, 0.0, current_price)
                 engine.tradable = has_position  # exit path stays open until flat
                 state_label = "draining position" if has_position else "signal-only"
-                print(f"  [HYDRA] {pair}: {state_label} — bridge trading off "
-                      f"(HYDRA_BRIDGE_TRADING=1 to trade the bridge)")
+                print(
+                    f"  [HYDRA] {pair}: {state_label} — bridge trading off "
+                    f"(HYDRA_BRIDGE_TRADING=1 to trade the bridge)"
+                )
                 continue
             engine.exit_only = False
 
@@ -5446,16 +5851,20 @@ class HydraAgent:
             if real_quote > costmin:
                 equity = self._reseed_engine_cash(engine, real_quote, current_price)
                 engine.tradable = True
-                print(f"  [HYDRA] {pair}: tradable — real balance {real_quote:.8f} {quote} "
-                      f"(equity {equity:.8f})")
+                print(
+                    f"  [HYDRA] {pair}: tradable — real balance {real_quote:.8f} {quote} "
+                    f"(equity {equity:.8f})"
+                )
             else:
                 # Informational-only: engine ticks normally, surfaces
                 # regime + signal for confluence, but _maybe_execute
                 # short-circuits so no placement is attempted.
                 self._reseed_engine_cash(engine, 0.0, current_price)
                 engine.tradable = False
-                print(f"  [HYDRA] {pair}: informational-only — no {quote} held "
-                      f"(balance {real_quote:.8f}, costmin {costmin})")
+                print(
+                    f"  [HYDRA] {pair}: informational-only — no {quote} held "
+                    f"(balance {real_quote:.8f}, costmin {costmin})"
+                )
 
     def _refresh_tradable_flags(self) -> None:
         """Re-evaluate the `tradable` flag for every engine once per tick.
@@ -5479,8 +5888,7 @@ class HydraAgent:
         books_before = self._books_equity_usd(strict=False) if reseeds else None
         self._refresh_tradable_flags_inner()
         if reseeds:
-            self._rebase_portfolio_peak_for_flow(
-                books_before, self._books_equity_usd(strict=False))
+            self._rebase_portfolio_peak_for_flow(books_before, self._books_equity_usd(strict=False))
 
     def _refresh_tradable_flags_inner(self) -> None:
         for pair in self.pairs:
@@ -5501,8 +5909,10 @@ class HydraAgent:
                 if engine.tradable and not has_position:
                     engine.balance = 0.0
                     engine.tradable = False
-                    print(f"  [HYDRA] {pair}: bridge flat — now signal-only "
-                          f"(HYDRA_BRIDGE_TRADING=1 to trade the bridge)")
+                    print(
+                        f"  [HYDRA] {pair}: bridge flat — now signal-only "
+                        f"(HYDRA_BRIDGE_TRADING=1 to trade the bridge)"
+                    )
                 elif has_position and not engine.tradable:
                     engine.tradable = True  # resume surfaced inventory: drain it
                 continue
@@ -5518,13 +5928,17 @@ class HydraAgent:
                 # Do NOT zero max_drawdown — economic peak memory must remain.
                 engine.equity_history = []
                 engine.tradable = True
-                print(f"  [HYDRA] {pair}: ACTIVATED — real {quote} balance "
-                      f"{real_quote:.8f} available (equity {equity:.8f})")
+                print(
+                    f"  [HYDRA] {pair}: ACTIVATED — real {quote} balance "
+                    f"{real_quote:.8f} available (equity {equity:.8f})"
+                )
             elif not should_be_tradable and engine.tradable:
                 engine.balance = 0.0
                 engine.tradable = False
-                print(f"  [HYDRA] {pair}: DEACTIVATED — {quote} balance depleted "
-                      f"({real_quote:.8f} < costmin {costmin})")
+                print(
+                    f"  [HYDRA] {pair}: DEACTIVATED — {quote} balance depleted "
+                    f"({real_quote:.8f} < costmin {costmin})"
+                )
 
     def _get_asset_prices(self) -> dict:
         """Get current USD prices for known assets from engine state.
@@ -5542,8 +5956,9 @@ class HydraAgent:
         # (bypasses __init__ and therefore never sets self.triangle).
         triangle = getattr(self, "triangle", None)
         if "BTC" not in prices and "SOL" in prices:
-            bridge_key = (triangle.bridge.cli_format if triangle is not None
-                          else "SOL/BTC")  # static fallback for triangle-less tests
+            bridge_key = (
+                triangle.bridge.cli_format if triangle is not None else "SOL/BTC"
+            )  # static fallback for triangle-less tests
             bridge_engine = self.engines.get(bridge_key)
             if bridge_engine and bridge_engine.prices:
                 sol_per_btc = bridge_engine.prices[-1]
@@ -5605,9 +6020,19 @@ class HydraAgent:
         """
         _MISSING = object()
         _META = {
-            "error", "message", "error_category", "error_message",
-            "retryable", "suggestion", "docs_url", "raw", "partial",
-            "result", "balances", "volume", "count",
+            "error",
+            "message",
+            "error_category",
+            "error_message",
+            "retryable",
+            "suggestion",
+            "docs_url",
+            "raw",
+            "partial",
+            "result",
+            "balances",
+            "volume",
+            "count",
         }
 
         def _as_free_map(candidate):
@@ -5695,7 +6120,9 @@ class HydraAgent:
             if v is not None:
                 result["volume_30d_usd"] = float(v)
         except (TypeError, ValueError) as e:
-            import logging; logging.warning(f"Ignored exception: {e}")
+            import logging
+
+            logging.warning(f"Ignored exception: {e}")
         fees_taker = vol_response.get("fees") or {}
         fees_maker = vol_response.get("fees_maker") or {}
         if not isinstance(fees_taker, dict):
@@ -5720,8 +6147,10 @@ class HydraAgent:
             resolved = KrakenCLI.registry.get(raw_key)
             if resolved is None and raw_key not in unresolved_seen:
                 unresolved_seen.add(raw_key)
-                print(f"  [FEE-TIER] Unrecognized Kraken fee-key {raw_key!r} — "
-                      f"registry alias dictionary may be stale.")
+                print(
+                    f"  [FEE-TIER] Unrecognized Kraken fee-key {raw_key!r} — "
+                    f"registry alias dictionary may be stale."
+                )
             friendly = resolved.cli_format if resolved else raw_key
             taker_entry = fees_taker.get(raw_key) or {}
             maker_entry = fees_maker.get(raw_key) or {}
@@ -5766,13 +6195,15 @@ class HydraAgent:
             usd_price = prices.get(canonical, 0.0)
             usd_value = amount * usd_price
 
-            assets.append({
-                "asset": asset,
-                "canonical": canonical,
-                "amount": round(amount, 8),
-                "usd_value": round(usd_value, 2),
-                "staked": staked,
-            })
+            assets.append(
+                {
+                    "asset": asset,
+                    "canonical": canonical,
+                    "amount": round(amount, 8),
+                    "usd_value": round(usd_value, 2),
+                    "staked": staked,
+                }
+            )
             total_usd += usd_value
             if staked:
                 staked_usd += usd_value
@@ -5834,12 +6265,16 @@ class HydraAgent:
             print(f"  [TRADE] {pair}: gross {base} unknown — not writing the position off")
             return
         if gross >= min_size:
-            print(f"  [TRADE] {pair}: {gross:.8f} {base} still on the exchange "
-                  f"(locked or free) — not writing the position off")
+            print(
+                f"  [TRADE] {pair}: {gross:.8f} {base} still on the exchange "
+                f"(locked or free) — not writing the position off"
+            )
             return
         written = engine.write_off_position()
-        print(f"  [TRADE] {pair}: exchange {base} {gross:.8f} below ordermin "
-              f"{min_size} — wrote off {written:.8f}")
+        print(
+            f"  [TRADE] {pair}: exchange {base} {gross:.8f} below ordermin "
+            f"{min_size} — wrote off {written:.8f}"
+        )
 
     def _note_portfolio_equity(self, total_usd: float) -> None:
         """Arm the portfolio buy halt on current drawdown, before orders.
@@ -5871,7 +6306,8 @@ class HydraAgent:
     def _arm_portfolio_before_orders(self) -> None:
         ws_bal = (
             self.balance_stream.latest_balances()
-            if not self.paper and getattr(self, "balance_stream", None) is not None
+            if not self.paper
+            and getattr(self, "balance_stream", None) is not None
             and self.balance_stream.healthy
             else None
         )
@@ -5906,7 +6342,11 @@ class HydraAgent:
             equity = engine.balance + (engine.position.size * current_price)
             is_usd_pair = (pair.split("/")[1].upper() if "/" in pair else "") in STABLE_QUOTES
             vd = 2 if is_usd_pair else 8
-            pnl_pct = ((equity - engine.initial_balance) / engine.initial_balance * 100) if engine.initial_balance > 0 else 0
+            pnl_pct = (
+                ((equity - engine.initial_balance) / engine.initial_balance * 100)
+                if engine.initial_balance > 0
+                else 0
+            )
             wl = engine.win_count + engine.loss_count
             win_rate = (engine.win_count / wl * 100) if wl > 0 else 0
             state["performance"] = {
@@ -5934,8 +6374,7 @@ class HydraAgent:
         dashboard_state = self._build_dashboard_state(tick, all_states, elapsed)
         self.broadcaster.broadcast(dashboard_state)
 
-    def _build_dashboard_state(self, tick: int, all_states: dict,
-                                elapsed: float) -> dict:
+    def _build_dashboard_state(self, tick: int, all_states: dict, elapsed: float) -> dict:
         """Build the full state dict for the dashboard WebSocket."""
         # Balance: prefer WS stream when healthy (real-time, no API call).
         # When the stream is unhealthy, hold the last cached balance — no REST
@@ -5949,7 +6388,7 @@ class HydraAgent:
             self._cached_balance = ws_bal
         else:
             pass  # Use startup-cached balance until WS reconnects
-        bal = getattr(self, '_cached_balance', {})
+        bal = getattr(self, "_cached_balance", {})
 
         # Fee tier refresh — at most once per hour, live mode only (paper has no fee data).
         # On failure we leave the cache stale and do NOT advance _fee_tier_fetched_at,
@@ -5967,9 +6406,11 @@ class HydraAgent:
                     print(f"  [FEES] volume fetch failed: {err}")
 
         # Compute USD-equivalent balance breakdown
-        balance_usd = self._compute_balance_usd(bal) if bal else {
-            "total_usd": 0, "tradable_usd": 0, "staked_usd": 0, "assets": []
-        }
+        balance_usd = (
+            self._compute_balance_usd(bal)
+            if bal
+            else {"total_usd": 0, "tradable_usd": 0, "staked_usd": 0, "assets": []}
+        )
 
         # Portfolio-level drawdown: a coordinated dip across all pairs, which
         # the max-of-per-pair aggregation buried. Read from the engine books,
@@ -6001,13 +6442,18 @@ class HydraAgent:
         # Journal-derived stats — wrapped in try/except so a malformed journal
         # entry can never crash the broadcast and blank the dashboard.
         journal_stats: Dict[str, Any] = {
-            "total_fills": 0, "fills_by_pair": {}, "fill_win_rate": 0,
-            "pnl_by_pair": {}, "total_realized_pnl_usd": 0,
-            "total_unrealized_pnl_usd": 0, "total_pnl_usd": 0,
+            "total_fills": 0,
+            "fills_by_pair": {},
+            "fill_win_rate": 0,
+            "pnl_by_pair": {},
+            "total_realized_pnl_usd": 0,
+            "total_unrealized_pnl_usd": 0,
+            "total_pnl_usd": 0,
             # v2.20.0 — Hydra-only variants (dashboard toggle "Hydra-only ON"
             # excludes source='kraken_backfill', i.e. trades NOT placed by
             # Hydra). Toggle OFF reads the base fields above (full history).
-            "total_fills_hydra_only": 0, "fill_win_rate_hydra_only": 0,
+            "total_fills_hydra_only": 0,
+            "fill_win_rate_hydra_only": 0,
             "total_realized_pnl_usd_hydra_only": 0,
             "total_pnl_usd_hydra_only": 0,
         }
@@ -6041,7 +6487,9 @@ class HydraAgent:
                     fills_by_pair[p] = {"buys": 0, "sells": 0, "sell_wins": 0, "sell_losses": 0}
                 side = entry.get("side")
                 vol = float(lc.get("vol_exec") or 0)
-                price = float(lc.get("avg_fill_price") or (entry.get("intent") or {}).get("limit_price") or 0)
+                price = float(
+                    lc.get("avg_fill_price") or (entry.get("intent") or {}).get("limit_price") or 0
+                )
                 hydra_only = _is_hydra_only(entry)
                 if hydra_only:
                     total_fills_hydra_only += 1
@@ -6064,7 +6512,11 @@ class HydraAgent:
                     _buy_cost[p] = max(0.0, _buy_cost.get(p, 0) - sold_cost)
                     _buy_qty[p] = max(0.0, _buy_qty.get(p, 0) - vol)
                     if hydra_only:
-                        avg_buy_h = (_buy_cost_h.get(p, 0) / _buy_qty_h[p]) if _buy_qty_h.get(p, 0) > 0 else 0
+                        avg_buy_h = (
+                            (_buy_cost_h.get(p, 0) / _buy_qty_h[p])
+                            if _buy_qty_h.get(p, 0) > 0
+                            else 0
+                        )
                         if avg_buy_h > 0 and price > 0:
                             if price >= avg_buy_h:
                                 sell_wins_h += 1
@@ -6078,7 +6530,9 @@ class HydraAgent:
             total_sells = total_sell_wins + total_sell_losses
             fill_win_rate = round(total_sell_wins / total_sells * 100, 2) if total_sells > 0 else 0
             total_sells_h = sell_wins_h + sell_losses_h
-            fill_win_rate_hydra_only = round(sell_wins_h / total_sells_h * 100, 2) if total_sells_h > 0 else 0
+            fill_win_rate_hydra_only = (
+                round(sell_wins_h / total_sells_h * 100, 2) if total_sells_h > 0 else 0
+            )
 
             asset_prices = self._get_asset_prices()
             total_realized_pnl_usd = 0.0
@@ -6093,8 +6547,11 @@ class HydraAgent:
                 realized_h = self._compute_pair_realized_pnl(pair, hydra_only=True)
                 engine = self.engines.get(pair)
                 ep = engine.prices[-1] if engine and engine.prices else 0
-                unrealized = (engine.position.size * (ep - engine.position.avg_entry)
-                              if engine and engine.position.size > 0 else 0)
+                unrealized = (
+                    engine.position.size * (ep - engine.position.avg_entry)
+                    if engine and engine.position.size > 0
+                    else 0
+                )
                 quote = pair.split("/")[1] if "/" in pair else "USD"
                 quote_usd = asset_prices.get(quote, 1.0)
                 pnl_by_pair[pair] = {
@@ -6157,6 +6614,7 @@ class HydraAgent:
             # "Total Balance" showed real money next to paper P&L and fills.
             "paper": bool(getattr(self, "paper", False)),
             "demo": bool(getattr(self, "demo", False)),
+            "platform": hydra_platform.platform_fact(),
             "ai_brain": self.brain.get_stats() if self.brain else None,
         }
 
@@ -6175,15 +6633,19 @@ class HydraAgent:
 
         signal_icon = {"BUY": "^", "SELL": "v", "HOLD": "-"}.get(s["action"], "?")
 
-        print(f"  | {pair:<10} | {cur}{state['price']:>12,.{pd}f} | "
-              f"{state['regime']:<10} -> {state['strategy']:<15} | "
-              f"{signal_icon} {s['action']:<4} ({s['confidence']:.2f}) | "
-              f"Eq: {cur}{p['equity']:>10,.{2 if is_usd else 8}f} | "
-              f"P&L: {p['pnl_pct']:>+.2f}% | DD: {p['max_drawdown_pct']:.1f}%")
+        print(
+            f"  | {pair:<10} | {cur}{state['price']:>12,.{pd}f} | "
+            f"{state['regime']:<10} -> {state['strategy']:<15} | "
+            f"{signal_icon} {s['action']:<4} ({s['confidence']:.2f}) | "
+            f"Eq: {cur}{p['equity']:>10,.{2 if is_usd else 8}f} | "
+            f"P&L: {p['pnl_pct']:>+.2f}% | DD: {p['max_drawdown_pct']:.1f}%"
+        )
 
         if pos["size"] > 0:
-            print(f"  |            | Pos: {pos['size']:.8f} @ {cur}{pos['avg_entry']:,.{pd}f} | "
-                  f"Unrealized: {cur}{pos['unrealized_pnl']:>+,.{2 if is_usd else 8}f}")
+            print(
+                f"  |            | Pos: {pos['size']:.8f} @ {cur}{pos['avg_entry']:,.{pd}f} | "
+                f"Unrealized: {cur}{pos['unrealized_pnl']:>+,.{2 if is_usd else 8}f}"
+            )
 
         if state.get("ai_decision") and not state["ai_decision"].get("fallback"):
             ai = state["ai_decision"]
@@ -6200,8 +6662,14 @@ class HydraAgent:
         if state.get("last_trade"):
             t = state["last_trade"]
             _cur = "$" if is_usd else ""
-            profit_str = f" | Profit: {_cur}{t['profit']:+,.{2 if is_usd else 8}f}" if t.get("profit") is not None else ""
-            print(f"  |  >>> SIGNAL: {t['action']} {t['amount']:.8f} @ {_cur}{t['price']:,.{pd}f}{profit_str}")
+            profit_str = (
+                f" | Profit: {_cur}{t['profit']:+,.{2 if is_usd else 8}f}"
+                if t.get("profit") is not None
+                else ""
+            )
+            print(
+                f"  |  >>> SIGNAL: {t['action']} {t['amount']:.8f} @ {_cur}{t['price']:,.{pd}f}{profit_str}"
+            )
             print(f"  |      Reason: {t['reason'][:75]}")
 
     def _print_banner(self):
@@ -6213,7 +6681,11 @@ class HydraAgent:
         else:
             trade_mode = "LIVE"
         sizing_mode = self.mode.upper()
-        brain_status = f"AI Brain: {self.brain.provider}/{self.brain.model}" if self.brain else "AI Brain: DISABLED (no API key)"
+        brain_status = (
+            f"AI Brain: {self.brain.provider}/{self.brain.model}"
+            if self.brain
+            else "AI Brain: DISABLED (no API key)"
+        )
         print("")
         print("  HYDRA - Hyper-adaptive Dynamic Regime-switching Universal Agent")
         print("  ================================================================")
@@ -6221,7 +6693,10 @@ class HydraAgent:
             print(f"  Trading: {trade_mode} | Sizing: {sizing_mode} | No Kraken / no API keys")
         else:
             cli_version = KrakenCLI.version()
-            print(f"  Trading: {trade_mode} | Sizing: {sizing_mode} | Kraken CLI v{cli_version} (WSL)")
+            via = "WSL" if hydra_platform.uses_wsl() else "PATH"
+            print(
+                f"  Trading: {trade_mode} | Sizing: {sizing_mode} | Kraken CLI v{cli_version} ({via})"
+            )
         print(f"  {brain_status}")
         if is_demo:
             print("  Offline demo — synthetic candles, paper fills, no exchange I/O.")
@@ -6232,9 +6707,9 @@ class HydraAgent:
         print("")
 
     def _print_final_report(self):
-        print(f"\n\n  {'='*80}")
-        print(f"  HYDRA FINAL PERFORMANCE REPORT")
-        print(f"  {'='*80}")
+        print(f"\n\n  {'=' * 80}")
+        print("  HYDRA FINAL PERFORMANCE REPORT")
+        print(f"  {'=' * 80}")
 
         for pair in self.pairs:
             engine = self.engines[pair]
@@ -6243,7 +6718,7 @@ class HydraAgent:
 
         # Get final balance from exchange (skip offline demo — no WSL).
         print("  FINAL EXCHANGE BALANCE:")
-        print(f"  {'-'*40}")
+        print(f"  {'-' * 40}")
         is_demo = getattr(self, "demo", False)
         if is_demo:
             print("  (offline --demo: no exchange balance)")
@@ -6257,23 +6732,31 @@ class HydraAgent:
         # Order journal
         if self.order_journal:
             print(f"\n  ORDER JOURNAL ({len(self.order_journal)} entries)")
-            print(f"  {'-'*70}")
+            print(f"  {'-' * 70}")
             for entry in self.order_journal[-20:]:
                 lifecycle = entry.get("lifecycle") or {}
                 state = lifecycle.get("state", "?")
-                status_icon = "OK" if state == "FILLED" else ("~~" if state == "PARTIALLY_FILLED" else "XX")
+                status_icon = (
+                    "OK" if state == "FILLED" else ("~~" if state == "PARTIALLY_FILLED" else "XX")
+                )
                 t_pair = entry.get("pair", "?")
-                t_cur = "$" if (t_pair.split("/")[1].upper() if "/" in t_pair else "") in STABLE_QUOTES else ""
+                t_cur = (
+                    "$"
+                    if (t_pair.split("/")[1].upper() if "/" in t_pair else "") in STABLE_QUOTES
+                    else ""
+                )
                 intent = entry.get("intent") or {}
                 amount = intent.get("amount", 0)
                 price = lifecycle.get("avg_fill_price") or intent.get("limit_price") or 0
-                print(f"  [{status_icon}] {entry.get('placed_at','?')} | "
-                      f"{entry.get('side','?'):<4} {amount:.8f} {t_pair:<10} "
-                      f"@ {t_cur}{price:>10,.{4 if t_cur else 8}f} | {state}")
+                print(
+                    f"  [{status_icon}] {entry.get('placed_at', '?')} | "
+                    f"{entry.get('side', '?'):<4} {amount:.8f} {t_pair:<10} "
+                    f"@ {t_cur}{price:>10,.{4 if t_cur else 8}f} | {state}"
+                )
                 if lifecycle.get("terminal_reason"):
                     print(f"        reason: {lifecycle['terminal_reason']}")
         else:
-            print(f"\n  No orders placed during session.")
+            print("\n  No orders placed during session.")
 
         # Export journal + competition results (ephemeral; gitignored).
         # Offline --demo skips by default so first-run smoke leaves no
@@ -6292,11 +6775,10 @@ class HydraAgent:
                 print(f"\n  [WARN] Could not export order journal: {e}")
             self._export_competition_results(base_dir, ts)
 
-        print(f"\n  Past performance does not guarantee future results. Not financial advice.")
-        print(f"  {'='*80}")
+        print("\n  Past performance does not guarantee future results. Not financial advice.")
+        print(f"  {'=' * 80}")
 
-    def _compute_pair_realized_pnl(self, pair: str,
-                                   hydra_only: bool = False) -> float:
+    def _compute_pair_realized_pnl(self, pair: str, hydra_only: bool = False) -> float:
         """Compute realized P&L for a pair from the order journal.
 
         Uses average-cost-basis accounting: each sell's cost is valued at
@@ -6346,10 +6828,7 @@ class HydraAgent:
                 return True
             return (e.get("source") or "") != "kraken_backfill"
 
-        entries = [
-            e for e in self.order_journal
-            if _matches(e.get("pair") or "") and _source_ok(e)
-        ]
+        entries = [e for e in self.order_journal if _matches(e.get("pair") or "") and _source_ok(e)]
         entries.sort(key=lambda e: e.get("placed_at") or "")
 
         total_buy_cost = 0.0
@@ -6407,12 +6886,20 @@ class HydraAgent:
             # equity - initial_balance only reflects the current session.
             # Trade history gives the true per-pair realized performance.
             realized_pnl = self._compute_pair_realized_pnl(pair)
-            unrealized_pnl = engine.position.size * (price - engine.position.avg_entry) if engine.position.size > 0 else 0
+            unrealized_pnl = (
+                engine.position.size * (price - engine.position.avg_entry)
+                if engine.position.size > 0
+                else 0
+            )
             pair_pnl = realized_pnl + unrealized_pnl
             pair_pnl_usd = pair_pnl * quote_usd
             total_pnl_usd += pair_pnl_usd
             total_trades += engine.total_trades
-            win_rate = (engine.win_count / (engine.win_count + engine.loss_count) * 100) if (engine.win_count + engine.loss_count) > 0 else 0
+            win_rate = (
+                (engine.win_count / (engine.win_count + engine.loss_count) * 100)
+                if (engine.win_count + engine.loss_count) > 0
+                else 0
+            )
 
             pair_results[pair] = {
                 "realized_pnl": round(realized_pnl, 8),
@@ -6430,7 +6917,11 @@ class HydraAgent:
             }
 
         # Aggregate cumulative P&L from competition start (survives --resume).
-        start_balance = self._competition_start_balance if self._competition_start_balance is not None else self.initial_balance
+        start_balance = (
+            self._competition_start_balance
+            if self._competition_start_balance is not None
+            else self.initial_balance
+        )
         current_total_equity_usd = 0.0
         for pair in self.pairs:
             engine = self.engines[pair]
@@ -6446,7 +6937,9 @@ class HydraAgent:
             "version": "2.34.7",
             "mode": self.mode,
             "paper": self.paper,
-            "timestamp_start": datetime.fromtimestamp(self.start_time, tz=timezone.utc).isoformat() if self.start_time else None,
+            "timestamp_start": datetime.fromtimestamp(self.start_time, tz=timezone.utc).isoformat()
+            if self.start_time
+            else None,
             "timestamp_end": datetime.now(timezone.utc).isoformat(),
             "duration_seconds": round(elapsed, 1),
             "pairs": self.pairs,
@@ -6454,7 +6947,9 @@ class HydraAgent:
             "current_total_equity": round(current_total_equity_usd, 4),
             "total_initial_balance": self.initial_balance,
             "total_net_pnl": round(cumulative_pnl_usd, 4),
-            "total_pnl_pct": round((cumulative_pnl_usd / start_balance) * 100, 4) if start_balance > 0 else 0,
+            "total_pnl_pct": round((cumulative_pnl_usd / start_balance) * 100, 4)
+            if start_balance > 0
+            else 0,
             "total_trades": total_trades,
             "pair_results": pair_results,
             "order_journal": self.order_journal,
@@ -6472,6 +6967,7 @@ class HydraAgent:
 # ═══════════════════════════════════════════════════════════════
 # PORTFOLIO PAIR DISCOVERY (--pairs auto)
 # ═══════════════════════════════════════════════════════════════
+
 
 def discover_portfolio_pairs(default_quote: str = "USD") -> List[str]:
     """Resolve every held Kraken asset into a tradable stable-quoted pair.
@@ -6504,14 +7000,15 @@ def discover_portfolio_pairs(default_quote: str = "USD") -> List[str]:
     sold and must not spawn engines. Fails soft: any balance/pair-info
     error returns just the triangle so a Kraken hiccup cannot brick boot.
     """
-    from hydra_pair_registry import default_registry, STABLE_QUOTES
+    from hydra_pair_registry import STABLE_QUOTES, default_registry
 
     bal = KrakenCLI.balance()
     if not isinstance(bal, dict) or "error" in bal:
-        print(f"  [AUTO-PAIRS] balance fetch failed ({bal!r}) — "
-              f"falling back to the default core pairs")
-        cores = [f"BTC/{default_quote}", f"ETH/{default_quote}",
-                 f"ZEC/{default_quote}"]
+        print(
+            f"  [AUTO-PAIRS] balance fetch failed ({bal!r}) — "
+            f"falling back to the default core pairs"
+        )
+        cores = [f"BTC/{default_quote}", f"ETH/{default_quote}", f"ZEC/{default_quote}"]
         return cores
 
     # Aggregate spot holdings by canonical asset name.
@@ -6542,13 +7039,14 @@ def discover_portfolio_pairs(default_quote: str = "USD") -> List[str]:
         }
         if funded:
             alt = max(funded, key=funded.get)
-            print(f"  [AUTO-PAIRS] {default_quote} pool ${requested_pool:.2f} "
-                  f"unfunded — switching cores to {alt} "
-                  f"(${funded[alt]:,.2f} held)")
+            print(
+                f"  [AUTO-PAIRS] {default_quote} pool ${requested_pool:.2f} "
+                f"unfunded — switching cores to {alt} "
+                f"(${funded[alt]:,.2f} held)"
+            )
             default_quote = alt
 
-    cores = [f"BTC/{default_quote}", f"ETH/{default_quote}",
-             f"ZEC/{default_quote}"]
+    cores = [f"BTC/{default_quote}", f"ETH/{default_quote}", f"ZEC/{default_quote}"]
     if default_quote != "USD":
         # Not every core base has every stable-quoted listing on Kraken
         # (e.g. ZEC/USDC does not exist). Verify and fall back per-core to
@@ -6556,16 +7054,19 @@ def discover_portfolio_pairs(default_quote: str = "USD") -> List[str]:
         # (fail soft — boot must not brick on a Kraken hiccup).
         try:
             listed = KrakenCLI.load_pair_constants(cores) or {}
-            cores = [c if c in listed else f"{c.split('/')[0]}/USD"
-                     for c in cores]
+            cores = [c if c in listed else f"{c.split('/')[0]}/USD" for c in cores]
         except Exception as e:
-            print(f"  [AUTO-PAIRS] core listing check failed ({e!r}) — "
-                  f"keeping {default_quote}-quoted cores")
+            print(
+                f"  [AUTO-PAIRS] core listing check failed ({e!r}) — "
+                f"keeping {default_quote}-quoted cores"
+            )
 
     forced_quote = (os.environ.get("HYDRA_AUTO_QUOTE") or "").upper().strip()
     if forced_quote and forced_quote not in STABLE_QUOTES:
-        print(f"  [AUTO-PAIRS] ignoring invalid HYDRA_AUTO_QUOTE="
-              f"{forced_quote!r} (must be one of {sorted(STABLE_QUOTES)})")
+        print(
+            f"  [AUTO-PAIRS] ignoring invalid HYDRA_AUTO_QUOTE="
+            f"{forced_quote!r} (must be one of {sorted(STABLE_QUOTES)})"
+        )
         forced_quote = ""
     usdc_funded = holdings.get("USDC", 0.0) > 0.5  # costmin threshold
 
@@ -6594,8 +7095,10 @@ def discover_portfolio_pairs(default_quote: str = "USD") -> List[str]:
                 continue
             ordermin = float(info.get("ordermin") or 0.0)
             if amount < ordermin:
-                print(f"  [AUTO-PAIRS] {base}: holding {amount} below "
-                      f"ordermin {ordermin} for {cand} — dust, skipping")
+                print(
+                    f"  [AUTO-PAIRS] {base}: holding {amount} below "
+                    f"ordermin {ordermin} for {cand} — dust, skipping"
+                )
                 break
             chosen = cand
             break
@@ -6603,8 +7106,7 @@ def discover_portfolio_pairs(default_quote: str = "USD") -> List[str]:
             satellites.append(chosen)
             print(f"  [AUTO-PAIRS] {base}: {amount} held → {chosen}")
         else:
-            print(f"  [AUTO-PAIRS] {base}: no tradable stable-quoted pair "
-                  f"on Kraken — skipping")
+            print(f"  [AUTO-PAIRS] {base}: no tradable stable-quoted pair on Kraken — skipping")
 
     return cores + satellites
 
@@ -6613,53 +7115,111 @@ def discover_portfolio_pairs(default_quote: str = "USD") -> List[str]:
 # CLI ENTRY POINT
 # ═══════════════════════════════════════════════════════════════
 
+
 def main():
     parser = argparse.ArgumentParser(
         description="HYDRA — Live Regime-Adaptive Trading Agent for Kraken CLI",
     )
-    parser.add_argument("--pairs", type=str, default="BTC/USD,ETH/USD,ZEC/USD",
-                        help="Comma-separated trading pairs (default: BTC/USD,ETH/USD,ZEC/USD; "
-                             "v2.29 dropped the SOL triangle — pass "
-                             "SOL/USD,SOL/BTC,BTC/USD explicitly to restore it). Pass 'auto' "
-                             "to discover every held Kraken asset and trade it against USDC "
-                             "(preferred, earns yield) or USD (fill-rate / USD-only listings) "
-                             "— see discover_portfolio_pairs.")
-    parser.add_argument("--balance", type=float, default=100.0,
-                        help="Reference balance for position sizing (default: 100)")
-    parser.add_argument("--interval", type=int, default=None,
-                        help="Seconds between ticks (default: 300)")
-    parser.add_argument("--candle-interval", type=int, default=60, choices=[1, 5, 15, 30, 60],
-                        help="OHLC candle period in minutes (default: 60 — the timeframe the "
-                             "hold-through rails and friction hurdle were calibrated on)")
-    parser.add_argument("--duration", type=int, default=0,
-                        help="Total duration in seconds (default: 0 = run forever, Ctrl+C to stop)")
-    parser.add_argument("--ws-port", type=int, default=8765,
-                        help="WebSocket port for dashboard (default: 8765)")
-    parser.add_argument("--mode", type=str, default="conservative",
-                        choices=["conservative", "competition"],
-                        help="Sizing mode: conservative (quarter-Kelly) or competition (half-Kelly)")
-    parser.add_argument("--paper", action="store_true",
-                        help="Paper trading via kraken-cli paper (no real money; still needs WSL + kraken-cli)")
-    parser.add_argument("--demo", action="store_true",
-                        help="Offline demo: synthetic candles + paper fills; no API keys, no WSL, no exchange I/O")
-    parser.add_argument("--reset-params", action="store_true",
-                        help="Reset learned tuning parameters to defaults")
-    parser.add_argument("--resume", action="store_true",
-                        help="Resume from last session snapshot (engines + coordinator state)")
-    parser.add_argument("--user", type=str, default=None,
-                        help="Run agent as specific user (fetches API keys from DB)")
+    parser.add_argument(
+        "--pairs",
+        type=str,
+        default="BTC/USD,ETH/USD,ZEC/USD",
+        help="Comma-separated trading pairs (default: BTC/USD,ETH/USD,ZEC/USD; "
+        "v2.29 dropped the SOL triangle — pass "
+        "SOL/USD,SOL/BTC,BTC/USD explicitly to restore it). Pass 'auto' "
+        "to discover every held Kraken asset and trade it against USDC "
+        "(preferred, earns yield) or USD (fill-rate / USD-only listings) "
+        "— see discover_portfolio_pairs.",
+    )
+    parser.add_argument(
+        "--balance",
+        type=float,
+        default=100.0,
+        help="Reference balance for position sizing (default: 100)",
+    )
+    parser.add_argument(
+        "--interval", type=int, default=None, help="Seconds between ticks (default: 300)"
+    )
+    parser.add_argument(
+        "--candle-interval",
+        type=int,
+        default=60,
+        choices=[1, 5, 15, 30, 60],
+        help="OHLC candle period in minutes (default: 60 — the timeframe the "
+        "hold-through rails and friction hurdle were calibrated on)",
+    )
+    parser.add_argument(
+        "--duration",
+        type=int,
+        default=0,
+        help="Total duration in seconds (default: 0 = run forever, Ctrl+C to stop)",
+    )
+    parser.add_argument(
+        "--ws-port", type=int, default=8765, help="WebSocket port for dashboard (default: 8765)"
+    )
+    parser.add_argument(
+        "--mode",
+        type=str,
+        default="conservative",
+        choices=["conservative", "competition"],
+        help="Sizing mode: conservative (quarter-Kelly) or competition (half-Kelly)",
+    )
+    parser.add_argument(
+        "--paper",
+        action="store_true",
+        help="Paper trading via kraken-cli paper (no real money; still needs WSL + kraken-cli)",
+    )
+    parser.add_argument(
+        "--demo",
+        action="store_true",
+        help="Offline demo: synthetic candles + paper fills; no API keys, no WSL, no exchange I/O",
+    )
+    parser.add_argument(
+        "--reset-params", action="store_true", help="Reset learned tuning parameters to defaults"
+    )
+    parser.add_argument(
+        "--resume",
+        action="store_true",
+        help="Resume from last session snapshot (engines + coordinator state)",
+    )
+    parser.add_argument(
+        "--user",
+        type=str,
+        default=None,
+        help="Run agent as specific user (fetches API keys from DB)",
+    )
     add_config_args(parser)
 
     args = parser.parse_args()
+    # Login, account create, and Settings live on this socket. Bind it
+    # before any Kraken call so a bad API key cannot take the UI down.
+    login_ws = DashboardBroadcaster(port=args.ws_port)
+    login_ws.start()
+    print(f"  [WS] Login server starting on ws://{login_ws.host}:{login_ws.port}")
+    if not args.demo:
+        import hydra_auth
+
+        # Saved keys stay encrypted on disk. This process reads them
+        # into its own environment and does not write them out.
+        hydra_auth.apply_saved_profile_to_environ()
     if args.pairs.strip().lower() == "auto":
         if args.demo:
             print("  [AUTO-PAIRS] --demo has no exchange account; using the default core pairs")
             pairs = ["BTC/USD", "ETH/USD", "ZEC/USD"]
         else:
             _dq = args.quote
-            print(f"\n  [AUTO-PAIRS] Discovering held assets (quote preference: "
-                  f"USDC if funded, else {_dq})...")
-            pairs = discover_portfolio_pairs(default_quote=_dq)
+            print(
+                f"\n  [AUTO-PAIRS] Discovering held assets (quote preference: "
+                f"USDC if funded, else {_dq})..."
+            )
+            try:
+                pairs = discover_portfolio_pairs(default_quote=_dq)
+            except Exception as e:
+                print(
+                    f"  [AUTO-PAIRS] discovery failed ({type(e).__name__}: {e}) "
+                    f"— using the default cores. Sign-in stays up."
+                )
+                pairs = [f"BTC/{_dq}", f"ETH/{_dq}", f"ZEC/{_dq}"]
     else:
         pairs = [p.strip() for p in args.pairs.split(",")]
     candle_interval = args.candle_interval
@@ -6671,26 +7231,27 @@ def main():
         tick_interval = 2 if args.demo else 300
 
     if args.demo:
-        print(f"\n  HYDRA — Offline DEMO mode. Synthetic market data; no keys / no WSL.")
+        print("\n  HYDRA — Offline DEMO mode. Synthetic market data; no keys / no WSL.")
     elif args.paper:
-        print(f"\n  HYDRA — Paper trading mode. No real money at risk.")
+        print("\n  HYDRA — Paper trading mode. No real money at risk.")
     else:
-        print(f"\n  WARNING: HYDRA will execute REAL trades on Kraken.")
+        print("\n  WARNING: HYDRA will execute REAL trades on Kraken.")
     print(f"  Pairs: {', '.join(pairs)}")
     print(f"  Mode: {args.mode} | Balance ref: ${args.balance}")
     print(f"  Candles: {candle_interval}m | Tick: {tick_interval}s")
     print(f"  Duration: {args.duration}s")
     if not args.paper and not args.demo:
-        print(f"  Dead man's switch will be active.")
+        print("  Dead man's switch will be active.")
     if args.user and not args.demo:
-        import hydra_auth
         keys = hydra_auth.get_api_keys_by_username(args.user, "kraken")
         if keys:
             os.environ["KRAKEN_API_KEY"] = keys["api_key"]
             os.environ["KRAKEN_API_SECRET"] = keys["api_secret"]
             print(f"  [AUTH] Injected Kraken API keys for user '{args.user}'")
         else:
-            print(f"  [AUTH] WARNING: No API keys found for user '{args.user}'. Falling back to default env.")
+            print(
+                f"  [AUTH] WARNING: No API keys found for user '{args.user}'. Falling back to default env."
+            )
     print()
 
     agent = HydraAgent(
@@ -6705,6 +7266,7 @@ def main():
         reset_params=args.reset_params,
         resume=args.resume and not args.demo,
         demo=args.demo,
+        broadcaster=login_ws,
     )
     agent.run()
 

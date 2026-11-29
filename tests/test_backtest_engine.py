@@ -4,6 +4,7 @@ BacktestConfig stamps, BacktestRunner end-to-end, metric math.
 Intentionally kept to stdlib unittest (no pytest dependency) to mirror the
 existing tests/ style in this repo.
 """
+
 from __future__ import annotations
 
 import json
@@ -21,24 +22,24 @@ from unittest.mock import patch
 # Make repo root importable when running this file directly
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
-from hydra_engine import Candle, HydraEngine, Trade  # noqa: E402
 from hydra_backtest import (  # noqa: E402
     BacktestConfig,
     BacktestResult,
     BacktestRunner,
-    SimulatedFiller,
     PendingOrder,
+    SimulatedFiller,
     SyntheticSource,
-    make_quick_config,
-    finalize_stamps,
-    metrics_between,
     _annualize_return,
     _buy_fee_for_close,
+    _compute_param_hash,
+    _max_dd_pct,
     _sharpe_from_equity,
     _sortino_from_equity,
-    _max_dd_pct,
-    _compute_param_hash,
+    finalize_stamps,
+    make_quick_config,
+    metrics_between,
 )
+from hydra_engine import Candle, HydraEngine, Trade  # noqa: E402
 
 
 class TestBacktestConfig(unittest.TestCase):
@@ -84,7 +85,9 @@ class TestSyntheticSource(unittest.TestCase):
         self.assertNotEqual(closes_a, closes_b)
 
     def test_synthetic_flat_kind(self):
-        candles = list(SyntheticSource(kind="flat", n_candles=10, start_price=100.0, seed=1).iter_candles("X"))
+        candles = list(
+            SyntheticSource(kind="flat", n_candles=10, start_price=100.0, seed=1).iter_candles("X")
+        )
         for c in candles:
             self.assertAlmostEqual(c.close, 100.0, places=4)
 
@@ -186,15 +189,11 @@ class TestBacktestRunner(unittest.TestCase):
         """
         closes_a = [
             c.close
-            for c in SyntheticSource(
-                kind="gbm", n_candles=300, seed=1
-            ).iter_candles("SOL/USD")
+            for c in SyntheticSource(kind="gbm", n_candles=300, seed=1).iter_candles("SOL/USD")
         ]
         closes_b = [
             c.close
-            for c in SyntheticSource(
-                kind="gbm", n_candles=300, seed=2
-            ).iter_candles("SOL/USD")
+            for c in SyntheticSource(kind="gbm", n_candles=300, seed=2).iter_candles("SOL/USD")
         ]
         self.assertNotEqual(closes_a, closes_b, "synthetic seeds must diverge")
 
@@ -239,9 +238,14 @@ class TestBacktestRunner(unittest.TestCase):
             name="multi",
             pairs=("SOL/USD", "BTC/USD"),
             data_source="synthetic",
-            data_source_params_json=json.dumps({
-                "kind": "gbm", "n_candles": 200, "seed": 5, "volatility": 0.02,
-            }),
+            data_source_params_json=json.dumps(
+                {
+                    "kind": "gbm",
+                    "n_candles": 200,
+                    "seed": 5,
+                    "volatility": 0.02,
+                }
+            ),
             random_seed=5,
         )
         cfg = finalize_stamps(cfg)
@@ -261,13 +265,17 @@ class TestBacktestRunner(unittest.TestCase):
         self.assertAlmostEqual(runner.engines["BTC/USD"].momentum_rsi_upper, 78.0)
 
     def test_competition_mode_uses_competition_sizing(self):
-        cfg = finalize_stamps(BacktestConfig(
-            name="comp",
-            pairs=("SOL/USD",),
-            mode="competition",
-            data_source="synthetic",
-            data_source_params_json=json.dumps({"kind": "gbm", "n_candles": 50, "seed": 1, "volatility": 0.02}),
-        ))
+        cfg = finalize_stamps(
+            BacktestConfig(
+                name="comp",
+                pairs=("SOL/USD",),
+                mode="competition",
+                data_source="synthetic",
+                data_source_params_json=json.dumps(
+                    {"kind": "gbm", "n_candles": 50, "seed": 1, "volatility": 0.02}
+                ),
+            )
+        )
         runner = BacktestRunner(cfg)
         # Competition preset: kelly_multiplier=0.50
         self.assertAlmostEqual(runner.engines["SOL/USD"].sizer.kelly_multiplier, 0.50)
@@ -304,22 +312,26 @@ class TestBacktestRunner(unittest.TestCase):
 
         def _bars(timestamps, px=100.0):
             return [
-                Candle(open=px, high=px, low=px, close=px, volume=1.0,
-                       timestamp=float(t))
+                Candle(open=px, high=px, low=px, close=px, volume=1.0, timestamp=float(t))
                 for t in timestamps
             ]
 
-        cfg = finalize_stamps(BacktestConfig(
-            name="gap-align",
-            pairs=("AAA/USD", "BBB/USD"),
-            candle_interval=60,
-            max_ticks=20,
-            coordinator_enabled=False,
-        ))
-        runner = BacktestRunner(cfg, sources_override={
-            "AAA/USD": _SeqSource(_bars([100, 200, 300, 400, 500])),
-            "BBB/USD": _SeqSource(_bars([100, 300, 500])),
-        })
+        cfg = finalize_stamps(
+            BacktestConfig(
+                name="gap-align",
+                pairs=("AAA/USD", "BBB/USD"),
+                candle_interval=60,
+                max_ticks=20,
+                coordinator_enabled=False,
+            )
+        )
+        runner = BacktestRunner(
+            cfg,
+            sources_override={
+                "AAA/USD": _SeqSource(_bars([100, 200, 300, 400, 500])),
+                "BBB/USD": _SeqSource(_bars([100, 300, 500])),
+            },
+        )
         result = runner.run()
         self.assertEqual(result.status, "complete")
         ea = result.equity_curve["AAA/USD"]
@@ -371,6 +383,7 @@ class TestMetricHelpers(unittest.TestCase):
     def test_returns_from_equity_zero_prev_safe(self):
         # Internal: ensure divide-by-zero protected
         from hydra_backtest import _returns_from_equity
+
         rets = _returns_from_equity([0.0, 0.0, 10.0])
         self.assertEqual(rets, [0.0, 0.0])
 
@@ -382,23 +395,26 @@ class TestTradeLogProfit(unittest.TestCase):
     def test_sell_fills_record_realized_profit(self):
         import os
         from dataclasses import replace
-        saved = {k: os.environ.get(k) for k in
-                 ("HYDRA_HOLD_THROUGH", "HYDRA_FRICTION_GATE_DISABLED")}
+
+        saved = {
+            k: os.environ.get(k) for k in ("HYDRA_HOLD_THROUGH", "HYDRA_FRICTION_GATE_DISABLED")
+        }
         os.environ["HYDRA_HOLD_THROUGH"] = "0"
         os.environ["HYDRA_FRICTION_GATE_DISABLED"] = "1"
         try:
             cfg = make_quick_config(
-                name="mc-profit", n_candles=900, kind="mean_reverting",
-                seed=5, mode="competition",
+                name="mc-profit",
+                n_candles=900,
+                kind="mean_reverting",
+                seed=5,
+                mode="competition",
             )
             cfg = replace(cfg, coordinator_enabled=False)
             result = BacktestRunner(cfg).run()
             sells = [t for t in result.trade_log if t["side"] == "SELL"]
-            self.assertGreater(len(sells), 0,
-                               "fixture produced no SELL fills — adjust seed")
+            self.assertGreater(len(sells), 0, "fixture produced no SELL fills — adjust seed")
             missing = [t for t in sells if t["profit"] is None]
-            self.assertEqual(missing, [],
-                             f"SELL fills missing profit: {missing}")
+            self.assertEqual(missing, [], f"SELL fills missing profit: {missing}")
             for t in sells:
                 self.assertIsInstance(t["profit"], float)
         finally:
@@ -411,8 +427,12 @@ class TestTradeLogProfit(unittest.TestCase):
 
 def _wide_bar(ts: float, close: float) -> Candle:
     return Candle(
-        open=close, high=close + 5.0, low=max(0.01, close - 5.0),
-        close=close, volume=10.0, timestamp=float(ts),
+        open=close,
+        high=close + 5.0,
+        low=max(0.01, close - 5.0),
+        close=close,
+        volume=10.0,
+        timestamp=float(ts),
     )
 
 
@@ -441,7 +461,12 @@ def _scripted_books(plan, sell_price=None):
         }
 
     def execute_signal(
-        self, action, confidence, reason="", strategy="MOMENTUM", size_multiplier=1.0,
+        self,
+        action,
+        confidence,
+        reason="",
+        strategy="MOMENTUM",
+        size_multiplier=1.0,
     ):
         mark = float(self.prices[-1])
         if action == "BUY":
@@ -452,8 +477,13 @@ def _scripted_books(plan, sell_price=None):
             self.position.size = amount
             self.position.avg_entry = price
             return Trade(
-                action="BUY", asset=self.asset, price=price, amount=amount,
-                value=cost, reason=reason or "test", confidence=float(confidence),
+                action="BUY",
+                asset=self.asset,
+                price=price,
+                amount=amount,
+                value=cost,
+                reason=reason or "test",
+                confidence=float(confidence),
                 strategy=strategy or "MOMENTUM",
             )
         if action == "SELL" and self.position.size > 0:
@@ -473,9 +503,15 @@ def _scripted_books(plan, sell_price=None):
                 self.loss_count += 1
                 self.gross_loss += abs(profit)
             return Trade(
-                action="SELL", asset=self.asset, price=price, amount=amount,
-                value=revenue, reason=reason or "test", confidence=float(confidence),
-                strategy=strategy or "MOMENTUM", profit=profit,
+                action="SELL",
+                asset=self.asset,
+                price=price,
+                amount=amount,
+                value=revenue,
+                reason=reason or "test",
+                confidence=float(confidence),
+                strategy=strategy or "MOMENTUM",
+                profit=profit,
             )
         return None
 
@@ -494,8 +530,7 @@ class TestFinalBarBooks(unittest.TestCase):
 
     def test_run_restores_open_position_and_rewrites_equity(self):
         candles = [
-            _wide_bar(1_000_000 + i * 3600, px)
-            for i, px in enumerate((100.0, 100.0, 100.0, 130.0))
+            _wide_bar(1_000_000 + i * 3600, px) for i, px in enumerate((100.0, 100.0, 100.0, 130.0))
         ]
         cfg = replace(
             make_quick_config(name="last-bar-books", n_candles=4, seed=1),
@@ -505,7 +540,8 @@ class TestFinalBarBooks(unittest.TestCase):
             initial_balance_per_pair=10_000.0,
         )
         runner = BacktestRunner(
-            cfg, sources_override={"BTC/USD": _ListSource(candles)},
+            cfg,
+            sources_override={"BTC/USD": _ListSource(candles)},
         )
         restore = _scripted_books({2: "BUY", 4: "SELL"}, sell_price=50.0)
         try:
@@ -528,7 +564,9 @@ class TestFinalBarBooks(unittest.TestCase):
         optimistic = post_buy_cash + float(buy["amount"]) * 50.0
         self.assertAlmostEqual(result.equity_curve["BTC/USD"][-1], restored_mark, places=6)
         self.assertNotAlmostEqual(
-            result.equity_curve["BTC/USD"][-1], optimistic, places=4,
+            result.equity_curve["BTC/USD"][-1],
+            optimistic,
+            places=4,
         )
         self.assertIsNone(runner._pending["BTC/USD"])
 
@@ -547,8 +585,12 @@ class TestFinalBarBooks(unittest.TestCase):
         engine.win_count = 1
         engine.gross_profit = 20.0
         runner._pending[pair] = PendingOrder(
-            pair=pair, side="SELL", limit_price=10.0, size=2.0,
-            placed_tick=0, pre_trade_snapshot=snap,
+            pair=pair,
+            side="SELL",
+            limit_price=10.0,
+            size=2.0,
+            placed_tick=0,
+            pre_trade_snapshot=snap,
         )
         result = BacktestResult(config=runner.config)
         result.equity_curve[pair] = [123.0]
@@ -568,7 +610,11 @@ class TestRoundTripFees(unittest.TestCase):
     def test_buy_fee_matcher_prefers_recorded_fee(self):
         fee = _buy_fee_for_close(
             [{"pair": "BTC/USD", "side": "BUY", "amount": 1.0, "fee_paid": 5.0}],
-            "BTC/USD", 1.0, raw_profit=1.0, sell_notional=101.0, maker_fee_bps=16.0,
+            "BTC/USD",
+            1.0,
+            raw_profit=1.0,
+            sell_notional=101.0,
+            maker_fee_bps=16.0,
         )
         self.assertAlmostEqual(fee, 5.0)
 
@@ -584,7 +630,11 @@ class TestRoundTripFees(unittest.TestCase):
         ]
         for log in cases:
             fee = _buy_fee_for_close(
-                log, "BTC/USD", 1.0, raw_profit=1.0, sell_notional=101.0,
+                log,
+                "BTC/USD",
+                1.0,
+                raw_profit=1.0,
+                sell_notional=101.0,
                 maker_fee_bps=16.0,
             )
             self.assertAlmostEqual(fee, expected, msg=repr(log))
@@ -595,7 +645,11 @@ class TestRoundTripFees(unittest.TestCase):
                 {"pair": "BTC/USD", "side": "BUY", "amount": 1.0, "fee_paid": 0.1},
                 {"pair": "BTC/USD", "side": "BUY", "amount": 1.0, "fee_paid": 0.25},
             ],
-            "BTC/USD", 2.0, raw_profit=0.0, sell_notional=200.0, maker_fee_bps=16.0,
+            "BTC/USD",
+            2.0,
+            raw_profit=0.0,
+            sell_notional=200.0,
+            maker_fee_bps=16.0,
         )
         self.assertAlmostEqual(summed, 0.35)
         after_close = _buy_fee_for_close(
@@ -604,7 +658,11 @@ class TestRoundTripFees(unittest.TestCase):
                 {"pair": "BTC/USD", "side": "SELL", "amount": 1.0, "fee_paid": 0.1, "profit": 0.0},
                 {"pair": "BTC/USD", "side": "BUY", "amount": 1.0, "fee_paid": 0.4},
             ],
-            "BTC/USD", 1.0, raw_profit=0.0, sell_notional=100.0, maker_fee_bps=16.0,
+            "BTC/USD",
+            1.0,
+            raw_profit=0.0,
+            sell_notional=100.0,
+            maker_fee_bps=16.0,
         )
         self.assertAlmostEqual(after_close, 0.4)
 
@@ -623,7 +681,8 @@ class TestRoundTripFees(unittest.TestCase):
             initial_balance_per_pair=10_000.0,
         )
         runner = BacktestRunner(
-            cfg, sources_override={"BTC/USD": _ListSource(candles)},
+            cfg,
+            sources_override={"BTC/USD": _ListSource(candles)},
         )
         restore = _scripted_books({2: "BUY", 4: "SELL"})
         try:
@@ -686,7 +745,8 @@ class TestOosWindowMetrics(unittest.TestCase):
         scored = metrics_between(result, start, end)
         self.assertAlmostEqual(scored["total_return_pct"], (80.0 - 40.0) / 40.0 * 100.0)
         self.assertAlmostEqual(
-            scored["sharpe"], _sharpe_from_equity([40.0, 50.0, 80.0], 60),
+            scored["sharpe"],
+            _sharpe_from_equity([40.0, 50.0, 80.0], 60),
         )
         self.assertAlmostEqual(scored["max_drawdown_pct"], 0.0)
         self.assertEqual(scored["n_trades"], 1)
@@ -707,8 +767,11 @@ class TestOosWindowMetrics(unittest.TestCase):
         from hydra_walk_forward import Fold
 
         fold = Fold(
-            idx=3, is_start=0, is_end=1_000_000,
-            oos_start=1_000_000, oos_end=1_200_000,
+            idx=3,
+            is_start=0,
+            is_end=1_000_000,
+            oos_start=1_000_000,
+            oos_end=1_200_000,
         )
         captured = {}
 
@@ -754,7 +817,8 @@ class TestOosWindowMetrics(unittest.TestCase):
         self.assertAlmostEqual(metrics.max_dd_pct, 0.0)
         self.assertEqual(metrics.n_trades, 1)
         self.assertAlmostEqual(
-            metrics.sharpe, _sharpe_from_equity([40.0, 50.0, 80.0], 60),
+            metrics.sharpe,
+            _sharpe_from_equity([40.0, 50.0, 80.0], 60),
         )
 
 
@@ -767,8 +831,12 @@ class TestParamHash(unittest.TestCase):
         self.assertEqual(len(h1), 64)  # SHA256 hex
 
     def test_hash_sensitive_to_overrides(self):
-        a = make_quick_config(name="a", n_candles=50, seed=1, overrides={"SOL/USD": {"momentum_rsi_upper": 70.0}})
-        b = make_quick_config(name="b", n_candles=50, seed=1, overrides={"SOL/USD": {"momentum_rsi_upper": 75.0}})
+        a = make_quick_config(
+            name="a", n_candles=50, seed=1, overrides={"SOL/USD": {"momentum_rsi_upper": 70.0}}
+        )
+        b = make_quick_config(
+            name="b", n_candles=50, seed=1, overrides={"SOL/USD": {"momentum_rsi_upper": 75.0}}
+        )
         self.assertNotEqual(a.param_hash, b.param_hash)
 
 
@@ -781,7 +849,9 @@ def test_synthetic_bars_do_not_depend_on_the_wall_clock():
     (and the result) depended on when the run happened, and two pairs could
     land a second apart and never align."""
     from unittest import mock
+
     from hydra_backtest import SyntheticSource
+
     src = SyntheticSource(kind="gbm", n_candles=50, seed=3)
     with mock.patch("time.time", return_value=1_800_000_000.0):
         a = [c.timestamp for c in src.iter_candles("BTC/USD")]
@@ -793,11 +863,18 @@ def test_synthetic_bars_do_not_depend_on_the_wall_clock():
 
 def test_realistic_fill_rejects_a_wick_only_doji_and_a_no_trade_bar():
     from hydra_backtest import Candle, PendingOrder, SimulatedFiller
+
     filler = SimulatedFiller("realistic")
 
     def order(side, px):
-        return PendingOrder(pair="BTC/USD", side=side, limit_price=px, size=1.0,
-                            placed_tick=0, pre_trade_snapshot={})
+        return PendingOrder(
+            pair="BTC/USD",
+            side=side,
+            limit_price=px,
+            size=1.0,
+            placed_tick=0,
+            pre_trade_snapshot={},
+        )
 
     doji_above = Candle(open=105, high=105.5, low=99.5, close=105, volume=10, timestamp=0)
     assert not filler.try_fill(order("BUY", 100.0), doji_above).filled
@@ -822,8 +899,11 @@ def test_coordinator_override_skips_a_protected_flatten_like_live():
 
     def tick(generate_only=False):
         state = real_tick(generate_only=generate_only)
-        state["signal"] = {"action": "SELL", "confidence": 0.9,
-                           "reason": "HOLD_THROUGH:force_flatten|Defensive"}
+        state["signal"] = {
+            "action": "SELL",
+            "confidence": 0.9,
+            "reason": "HOLD_THROUGH:force_flatten|Defensive",
+        }
         return state
 
     def execute_signal(action, confidence, reason="", strategy="MOMENTUM", **kw):
@@ -835,8 +915,14 @@ def test_coordinator_override_skips_a_protected_flatten_like_live():
             pass
 
         def get_overrides(self, states, price_series=None):
-            return {"BTC/USD": {"action": "ADJUST", "signal": "BUY",
-                                "confidence_adj": 0.9, "reason": "confluence"}}
+            return {
+                "BTC/USD": {
+                    "action": "ADJUST",
+                    "signal": "BUY",
+                    "confidence_adj": 0.9,
+                    "reason": "confluence",
+                }
+            }
 
     engine.tick = tick
     engine.execute_signal = execute_signal

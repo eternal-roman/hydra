@@ -14,8 +14,9 @@ from ..engine.candle import ClosedCandle
 from .registry import FeatureContext, register
 
 
-def robust_atr(closed: Sequence[ClosedCandle], period: int = 14,
-               outlier_mult: float = 3.0) -> Optional[float]:
+def robust_atr(
+    closed: Sequence[ClosedCandle], period: int = 14, outlier_mult: float = 3.0
+) -> Optional[float]:
     """Median-based ATR over the last `period` closed candles.
 
     True range uses the standard prev-close definition. Ranges greater
@@ -25,12 +26,10 @@ def robust_atr(closed: Sequence[ClosedCandle], period: int = 14,
     """
     if len(closed) < period + 1:
         return None
-    window = closed[-(period + 1):]
+    window = closed[-(period + 1) :]
     trs = []
     for prev, cur in zip(window[:-1], window[1:]):
-        tr = max(cur.high - cur.low,
-                 abs(cur.high - prev.close),
-                 abs(cur.low - prev.close))
+        tr = max(cur.high - cur.low, abs(cur.high - prev.close), abs(cur.low - prev.close))
         trs.append(tr)
     med = statistics.median(trs)
     if med <= 0:
@@ -46,11 +45,11 @@ def robust_atr(closed: Sequence[ClosedCandle], period: int = 14,
 
 
 @register(
-    name="ofi", tier=0,
+    name="ofi",
+    tier=0,
     inputs="forming candle buy_vol/sell_vol (aggressor-side)",
     lookback=0,
-    hypothesis=("Reversals show positive OFI persisting >=3 candles; "
-                "fakes decay by candle 2."),
+    hypothesis=("Reversals show positive OFI persisting >=3 candles; fakes decay by candle 2."),
 )
 def ofi(ctx: FeatureContext) -> Optional[float]:
     f = ctx.forming
@@ -61,11 +60,11 @@ def ofi(ctx: FeatureContext) -> Optional[float]:
 
 
 @register(
-    name="clv", tier=0,
+    name="clv",
+    tier=0,
     inputs="forming candle O/H/L/C geometry",
     lookback=0,
-    hypothesis=("Reversal candles close upper-third on rising volume; "
-                "fake pops close mid-range."),
+    hypothesis=("Reversal candles close upper-third on rising volume; fake pops close mid-range."),
 )
 def clv(ctx: FeatureContext) -> Optional[float]:
     f = ctx.forming
@@ -78,11 +77,11 @@ def clv(ctx: FeatureContext) -> Optional[float]:
 
 
 @register(
-    name="range_atr", tier=0,
+    name="range_atr",
+    tier=0,
     inputs="forming candle range / robust ATR(14, median, 3x-outlier-drop)",
     lookback=15,
-    hypothesis=("Reversal thrusts expand range; fakes bounce on "
-                "contracting range."),
+    hypothesis=("Reversal thrusts expand range; fakes bounce on contracting range."),
 )
 def range_atr(ctx: FeatureContext) -> Optional[float]:
     if ctx.atr is None or ctx.atr <= 0 or ctx.forming.trade_count == 0:
@@ -99,7 +98,8 @@ _VOLZ_MEMO: dict = {"closed": None, "window": None, "stats": None}
 
 
 @register(
-    name="vol_z", tier=0,
+    name="vol_z",
+    tier=0,
     inputs="forming candle volume vs trailing 96 closed candles",
     lookback=96,
     hypothesis="Reversals carry volume; fakes are quiet.",
@@ -115,7 +115,7 @@ def vol_z(ctx: FeatureContext) -> Optional[float]:
         vols = [c.volume for c in closed[-window:]]
         mean = sum(vols) / len(vols)
         var = sum((v - mean) ** 2 for v in vols) / len(vols)
-        sd = var ** 0.5
+        sd = var**0.5
         _VOLZ_MEMO.update(closed=closed, window=window, stats=(mean, sd))
     if sd <= 0:
         return None
@@ -128,11 +128,11 @@ def vol_z(ctx: FeatureContext) -> Optional[float]:
 
 
 @register(
-    name="ofi_momentum", tier=0,
+    name="ofi_momentum",
+    tier=0,
     inputs="OFI of [closed t-2, closed t-1, forming t] — LSQ slope",
     lookback=2,
-    hypothesis=("Sign and slope of flow, not level, separates fake from "
-                "reversal."),
+    hypothesis=("Sign and slope of flow, not level, separates fake from reversal."),
 )
 def ofi_momentum(ctx: FeatureContext) -> Optional[float]:
     if len(ctx.closed) < 2:

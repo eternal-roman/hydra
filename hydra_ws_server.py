@@ -1,19 +1,81 @@
 """Hydra WebSocket Server."""
-import subprocess
-import json
-import time
-import os
+
 import asyncio
-import threading
+import json
+import os
+import re
 import secrets
 import sqlite3
+import subprocess
+import threading
+import time
 from pathlib import Path
-from typing import Dict, Any
+from typing import Any, Dict
+
 import hydra_auth
+from hydra_coinbase_key import _COINBASE_KEY_NAME, normalize_coinbase_secret
 
 # ═══════════════════════════════════════════════════════════════
 # WEBSOCKET BROADCAST SERVER (for React Dashboard)
 # ═══════════════════════════════════════════════════════════════
+
+_LOOPBACK_HOSTS = frozenset({"127.0.0.1", "::1", "localhost"})
+
+
+def peer_is_local(websocket) -> bool:
+    """True for an in-process call or a loopback socket.
+
+    Setup is confirmed on this machine. A connected socket always has
+    remote_address; only the direct handler path does not.
+    """
+    remote = getattr(websocket, "remote_address", None)
+    if not remote:
+        return True
+    host = remote[0] if isinstance(remote, (tuple, list)) else remote
+    if isinstance(host, bytes):
+        host = host.decode("ascii", "replace")
+    if not isinstance(host, str):
+        return False
+    host = host.strip().lower().split("%", 1)[0]
+    if host.startswith("::ffff:"):
+        host = host[7:]
+    if host.startswith("127."):
+        return True
+    return host in _LOOPBACK_HOSTS
+
+
+# Kraken key material is one base64-ish token. A Coinbase secret is an
+# EC PEM stored on one quoted line. Neither form is logged.
+_KRAKEN_ENV_VALUE = re.compile(r"^[A-Za-z0-9+/=_-]+$")
+_PROFILE_EXCHANGES = frozenset({"kraken", "coinbase"})
+
+
+def _username_ok(name: str) -> bool:
+    if not name or len(name) > 64:
+        return False
+    first = name[0]
+    if not (("A" <= first <= "Z") or ("a" <= first <= "z") or ("0" <= first <= "9")):
+        return False
+    for ch in name[1:]:
+        if not (("A" <= ch <= "Z") or ("a" <= ch <= "z") or ("0" <= ch <= "9") or ch in "._-"):
+            return False
+    return True
+
+
+def _env_line_ok(name: str, value: str) -> None:
+    if not isinstance(value, str) or not value or "\n" in value or "\r" in value or "\x00" in value:
+        raise ValueError("invalid env value")
+    if any(ch in value for ch in "\"'`$|&;<>"):
+        raise ValueError("invalid env value")
+    if name.startswith("KRAKEN_") and not _KRAKEN_ENV_VALUE.fullmatch(value):
+        raise ValueError("invalid env value")
+    if name == "COINBASE_API_KEY" and not _COINBASE_KEY_NAME.fullmatch(value):
+        raise ValueError("invalid env value")
+    if name == "COINBASE_API_SECRET" and (
+        not value.startswith("-----BEGIN ") or "\\n" not in value
+    ):
+        raise ValueError("invalid env value")
+
 
 class DashboardBroadcaster:
     """Async WebSocket server that broadcasts agent state to dashboard clients.
@@ -47,8 +109,10 @@ class DashboardBroadcaster:
     # Origins allowed to initiate browser-side WS connections. Non-browser
     # clients (tests, CLI tools) send no Origin header and are permitted.
     ALLOWED_ORIGIN_PREFIXES = (
-        "http://localhost:", "http://127.0.0.1:",
-        "https://localhost:", "https://127.0.0.1:",
+        "http://localhost:",
+        "http://127.0.0.1:",
+        "https://localhost:",
+        "https://127.0.0.1:",
     )
 
     # Token file paths — written at startup so the dashboard (served by
@@ -75,8 +139,7 @@ class DashboardBroadcaster:
     # build artifact is present. Skipped silently when the sentinel is
     # absent — keeps dev-only checkouts clean.
     TOKEN_FILE_SENTINELS = {
-        Path("dashboard/dist/hydra_ws_token.json"):
-            Path("dashboard/dist/index.html"),
+        Path("dashboard/dist/hydra_ws_token.json"): Path("dashboard/dist/index.html"),
     }
 
     # Loopback by default, and both directions now require the per-process
@@ -121,38 +184,184 @@ class DashboardBroadcaster:
         # Seconds a socket may sit unauthenticated before it is closed.
         self.auth_grace_s = float(os.environ.get("HYDRA_WS_AUTH_GRACE_S", "10"))
         self._write_token_files()
-        
+
         # Register core auth handlers
         self.register_handler("login", self._handle_login)
+        self.register_handler("setup_status", self._handle_setup_status)
+        self.register_handler("confirm_setup", self._handle_confirm_setup)
         self.register_handler("save_keys", self._handle_save_keys)
+        self.register_handler("change_password", self._handle_change_password)
+        self.register_handler("add_user", self._handle_add_user)
         self.register_handler("start_agent", self._handle_start_agent)
         self.register_handler("stop_agent", self._handle_stop_agent)
 
+    def _login_ok(self, user: dict) -> dict:
+        token = hydra_auth.create_access_token({"sub": user["username"], "role": user["role"]})
+        return {
+            "success": True,
+            "token": token,
+            "user": user,
+            # Missing or unreadable keys do not fail sign-in.
+            "keys_status": hydra_auth.kraken_key_status(user["username"]),
+            "coinbase_status": hydra_auth.kraken_key_status(user["username"], "coinbase"),
+        }
+
+    def _account_required(self) -> dict:
+        """The signed-in account is gone. Does not offer to create one."""
+        return {
+            "success": False,
+            "error": "No account for this sign-in.",
+            "code": "account_required",
+        }
+
+    def _other_account(self, payload: dict, username: str, error: str):
+        named = payload.get("username")
+        if not isinstance(named, str):
+            return None
+        named = named.strip()
+        if named and named.lower() != (username or "").lower():
+            return {"success": False, "error": error}
+        return None
+
     def _handle_login(self, payload: dict) -> dict:
-        username = payload.get("username")
-        password = payload.get("password")
+        username = (payload.get("username") or "").strip()
+        password = payload.get("password") or ""
         if not username or not password:
             return {"success": False, "error": "Missing credentials"}
-            
+
+        if hydra_auth.setup_pending():
+            return {
+                "success": False,
+                "error": "Confirm setup on this machine before signing in.",
+                "code": "setup_pending",
+            }
         user = hydra_auth.authenticate_user(username, password)
         if user:
-            token = hydra_auth.create_access_token(
-                {"sub": user["username"], "role": user["role"]}
-            )
-            return {"success": True, "token": token, "user": user}
-        return {"success": False, "error": "Invalid credentials"}
-        
+            return self._login_ok(user)
+        if hydra_auth.user_exists(username):
+            return {
+                "success": False,
+                "error": (
+                    "Invalid credentials. Reset an existing account with: "
+                    "python hydra_auth.py reset-password <username>"
+                ),
+            }
+        return {"success": False, "error": "No account for this username."}
+
+    def _handle_setup_status(self, _payload: dict) -> dict:
+        """Boolean only. The request body is ignored."""
+        return {"success": True, "setup_pending": bool(hydra_auth.setup_pending())}
+
+    def _handle_confirm_setup(self, payload: dict) -> dict:
+        """Replace the unconfirmed local account. The caller chose the name."""
+        if not hydra_auth.setup_pending():
+            return {
+                "success": False,
+                "error": "Setup is already confirmed on this machine.",
+            }
+        raw_name = payload.get("username")
+        username = raw_name.strip() if isinstance(raw_name, str) else ""
+        password = payload.get("password") if isinstance(payload.get("password"), str) else ""
+        if not username or not password:
+            return {
+                "success": False,
+                "error": "Missing credentials",
+                "setup_pending": True,
+            }
+        if len(password) < 8:
+            return {
+                "success": False,
+                "error": "Password must be at least 8 characters",
+                "setup_pending": True,
+            }
+        if not _username_ok(username):
+            return {
+                "success": False,
+                "error": "Use a username of letters, numbers, and . _ -",
+                "setup_pending": True,
+            }
+        user = hydra_auth.confirm_local_setup(username, password, role="admin")
+        if not user:
+            if hydra_auth.setup_pending():
+                return {
+                    "success": False,
+                    "error": "Could not save this account",
+                    "setup_pending": True,
+                }
+            return {
+                "success": False,
+                "error": "Setup is already confirmed on this machine.",
+            }
+        return self._login_ok(user)
+
+    def _handle_change_password(self, payload: dict) -> dict:
+        jwt_token = payload.get("jwt")
+        if not jwt_token:
+            return {"success": False, "error": "Unauthorized"}
+        user_info = hydra_auth.verify_token(jwt_token)
+        if not user_info:
+            return {"success": False, "error": "Invalid token"}
+        username = user_info.get("sub") or ""
+        if not hydra_auth.user_exists(username):
+            return self._account_required()
+        blocked = self._other_account(
+            payload,
+            username,
+            "You can only change your own password",
+        )
+        if blocked:
+            return blocked
+        current = payload.get("current_password") or ""
+        new_password = payload.get("new_password") or ""
+        if not current or not new_password:
+            return {"success": False, "error": "Missing password"}
+        if not hydra_auth.authenticate_user(username, current):
+            return {"success": False, "error": "Current password is wrong"}
+        if not hydra_auth.set_password(username, new_password):
+            return {"success": False, "error": "Could not save the new password"}
+        return {"success": True}
+
+    def _handle_add_user(self, payload: dict) -> dict:
+        """Signed-in admin adds a role=user account. Not a public signup."""
+        jwt_token = payload.get("jwt")
+        if not jwt_token:
+            return {"success": False, "error": "Unauthorized"}
+        user_info = hydra_auth.verify_token(jwt_token)
+        if not user_info:
+            return {"success": False, "error": "Invalid token"}
+        caller = hydra_auth.get_user(user_info.get("sub") or "")
+        if not caller:
+            return self._account_required()
+        if caller.get("role") != "admin":
+            return {"success": False, "error": "Only an admin can add an account"}
+        username = (payload.get("username") or "").strip()
+        password = payload.get("password") if isinstance(payload.get("password"), str) else ""
+        if not username or not password:
+            return {"success": False, "error": "Missing credentials"}
+        if len(password) < 8:
+            return {"success": False, "error": "Password must be at least 8 characters"}
+        if not hydra_auth.create_user(username, password, role="user"):
+            return {"success": False, "error": "That username already exists"}
+        return {"success": True, "username": username, "role": "user"}
+
     def _handle_save_keys(self, payload: dict) -> dict:
         jwt_token = payload.get("jwt")
         if not jwt_token:
             return {"success": False, "error": "Unauthorized"}
-            
+
         user_info = hydra_auth.verify_token(jwt_token)
         if not user_info:
             return {"success": False, "error": "Invalid token"}
-            
+
         username = user_info.get("sub")
-        conn = sqlite3.connect("hydra_users.db")
+        blocked = self._other_account(
+            payload,
+            username or "",
+            "You can only save keys for your own account",
+        )
+        if blocked:
+            return blocked
+        conn = sqlite3.connect(hydra_auth.DB_PATH)
         c = conn.cursor()
         c.execute(
             "SELECT id FROM users WHERE username = ? COLLATE NOCASE",
@@ -160,35 +369,90 @@ class DashboardBroadcaster:
         )
         row = c.fetchone()
         conn.close()
-        
+
         if not row:
             return {"success": False, "error": "User not found"}
-            
+
         user_id = row[0]
         api_key = payload.get("api_key")
         api_secret = payload.get("api_secret")
-        exchange = payload.get("exchange", "kraken")
-        
+        raw_exchange = payload.get("exchange") or "kraken"
+        exchange = raw_exchange.strip().lower() if isinstance(raw_exchange, str) else ""
+        if exchange not in _PROFILE_EXCHANGES:
+            return {
+                "success": False,
+                "error": "Hydra saves Kraken and Coinbase profiles only",
+            }
         if not api_key or not api_secret:
-            return {"success": False, "error": "Missing API key or secret"}
-            
-        success = hydra_auth.save_api_keys(user_id, exchange, api_key, api_secret)
-        return {"success": success}
+            return {
+                "success": False,
+                "error": "Missing API key or secret",
+                "exchange": exchange,
+            }
+
+        # Coinbase is a view profile. This handler never places an order.
+        try:
+            if exchange == "coinbase":
+                stored_secret = normalize_coinbase_secret(api_secret)
+                stored_key = api_key.strip() if isinstance(api_key, str) else api_key
+                _env_line_ok("COINBASE_API_KEY", stored_key)
+                _env_line_ok(
+                    "COINBASE_API_SECRET",
+                    stored_secret.strip().replace("\n", "\\n"),
+                )
+            else:
+                stored_key = api_key
+                stored_secret = api_secret
+                _env_line_ok("KRAKEN_API_KEY", stored_key)
+                _env_line_ok("KRAKEN_API_SECRET", stored_secret)
+        except ValueError:
+            if exchange == "coinbase":
+                message = (
+                    "Paste the Coinbase key name and the EC private key from the downloaded JSON."
+                )
+            else:
+                message = "That key uses a character this profile cannot store."
+            return {"success": False, "error": message, "exchange": exchange}
+
+        if hydra_auth.fernet is None or not hydra_auth.save_api_keys(
+            user_id, exchange, stored_key, stored_secret
+        ):
+            return {
+                "success": False,
+                "error": "Encryption key is unusable. Sign-in works; the keys were not saved.",
+                "exchange": exchange,
+            }
+        return {
+            "success": True,
+            "exchange": exchange,
+            "env_saved": False,
+            "account_saved": True,
+            "restart_required": True,
+        }
 
     def _handle_start_agent(self, payload: dict) -> dict:
         jwt_token = payload.get("jwt")
-        if not jwt_token: return {"success": False, "error": "Unauthorized"}
+        if not jwt_token:
+            return {"success": False, "error": "Unauthorized"}
         user_info = hydra_auth.verify_token(jwt_token)
-        if not user_info: return {"success": False, "error": "Invalid token"}
-        
+        if not user_info:
+            return {"success": False, "error": "Invalid token"}
+
         username = user_info.get("sub")
+        blocked = self._other_account(
+            payload,
+            username or "",
+            "You can only start an agent for your own account",
+        )
+        if blocked:
+            return blocked
         if username in self.active_agents:
             # Agent already running for this user
             return {"success": True, "port": self.active_agents[username]["port"]}
-            
+
         port = self.next_agent_port
         self.next_agent_port += 1
-        
+
         # Spawn the agent process
         try:
             # Pass --user to trigger API key injection, and --ws-port for its isolated UI feed
@@ -197,7 +461,7 @@ class DashboardBroadcaster:
                 cmd.append("--paper")
             if payload.get("resume"):
                 cmd.append("--resume")
-                
+
             proc = subprocess.Popen(cmd)
             self.active_agents[username] = {"process": proc, "port": port}
             return {"success": True, "port": port}
@@ -206,14 +470,23 @@ class DashboardBroadcaster:
 
     def _handle_stop_agent(self, payload: dict) -> dict:
         jwt_token = payload.get("jwt")
-        if not jwt_token: return {"success": False, "error": "Unauthorized"}
+        if not jwt_token:
+            return {"success": False, "error": "Unauthorized"}
         user_info = hydra_auth.verify_token(jwt_token)
-        if not user_info: return {"success": False, "error": "Invalid token"}
-        
+        if not user_info:
+            return {"success": False, "error": "Invalid token"}
+
         username = user_info.get("sub")
+        blocked = self._other_account(
+            payload,
+            username or "",
+            "You can only stop an agent for your own account",
+        )
+        if blocked:
+            return blocked
         if username not in self.active_agents:
             return {"success": False, "error": "Agent not running"}
-            
+
         proc_info = self.active_agents.pop(username)
         try:
             proc_info["process"].terminate()
@@ -241,7 +514,14 @@ class DashboardBroadcaster:
                 print(f"  [WS] Failed to write token file {path}: {e}")
 
     def start(self):
-        """Start WebSocket server in a background thread."""
+        """Start WebSocket server in a background thread.
+
+        A second call while the thread is alive does nothing. `main`
+        binds this socket before any Kraken call, and `run` calls
+        `start` again once the agent exists.
+        """
+        if self._thread is not None and self._thread.is_alive():
+            return
         self._thread = threading.Thread(target=self._run_loop, daemon=True)
         self._thread.start()
 
@@ -256,6 +536,7 @@ class DashboardBroadcaster:
     async def _serve(self):
         try:
             import websockets
+
             async with websockets.serve(self._handler, self.host, self.port):
                 print(f"  [WS] Dashboard server running on ws://{self.host}:{self.port}")
                 self._serve_future = asyncio.Future()
@@ -263,6 +544,8 @@ class DashboardBroadcaster:
         except ImportError:
             print("  [WS] websockets package not installed — dashboard feed disabled")
             print("  [WS] Install with: pip install websockets")
+        except OSError as e:
+            print(f"  [WS] Dashboard server failed to bind ws://{self.host}:{self.port}: {e}")
 
     def stop(self):
         """Stop the server and gracefully terminate all managed agent processes."""
@@ -274,10 +557,10 @@ class DashboardBroadcaster:
                 proc.terminate()
             except Exception as e:
                 print(f"  [WS] Error terminating agent for {username}: {e}")
-        
+
         self.active_agents.clear()
-        
-        if hasattr(self, '_loop') and self._loop and hasattr(self, '_serve_future'):
+
+        if hasattr(self, "_loop") and self._loop and hasattr(self, "_serve_future"):
             try:
                 self._loop.call_soon_threadsafe(self._serve_future.set_result, None)
             except Exception:
@@ -304,8 +587,7 @@ class DashboardBroadcaster:
             jwt_token = msg.get("jwt")
             return bool(jwt_token and hydra_auth.verify_token(jwt_token))
         provided = msg.get("auth", "")
-        return (isinstance(provided, str)
-                and secrets.compare_digest(provided, self.auth_token))
+        return isinstance(provided, str) and secrets.compare_digest(provided, self.auth_token)
 
     def _request_origin(self, websocket) -> str:
         # Version-compat shim: `websockets` 10.x exposes `request_headers`,
@@ -328,7 +610,9 @@ class DashboardBroadcaster:
             try:
                 await websocket.close(code=1008, reason="origin not allowed")
             except Exception as e:
-                import logging; logging.warning(f"Ignored exception: {e}")
+                import logging
+
+                logging.warning(f"Ignored exception: {e}")
             return
         # Accepted but unproven. No state is sent and no broadcast reaches it
         # until it authenticates.
@@ -350,8 +634,7 @@ class DashboardBroadcaster:
             was_client = websocket in self.clients
             self.clients.discard(websocket)
             if was_client:
-                print(f"  [WS] Dashboard client disconnected "
-                      f"({len(self.clients)} total)")
+                print(f"  [WS] Dashboard client disconnected ({len(self.clients)} total)")
 
     async def _reap_unauthenticated(self, websocket):
         """Close a socket that never authenticates within the grace window."""
@@ -361,12 +644,13 @@ class DashboardBroadcaster:
             return
         if websocket in self.pending:
             self.pending.discard(websocket)
-            print(f"  [WS] Closing unauthenticated client after "
-                  f"{self.auth_grace_s:.0f}s")
+            print(f"  [WS] Closing unauthenticated client after {self.auth_grace_s:.0f}s")
             try:
                 await websocket.close(code=1008, reason="auth required")
             except Exception as e:
-                import logging; logging.warning(f"Ignored exception: {e}")
+                import logging
+
+                logging.warning(f"Ignored exception: {e}")
 
     async def _promote_client(self, websocket):
         """Move an authenticated socket into `clients` and send it state."""
@@ -374,14 +658,18 @@ class DashboardBroadcaster:
             return
         self.pending.discard(websocket)
         self.clients.add(websocket)
-        print(f"  [WS] Dashboard client authenticated "
-              f"({len(self.clients)} total)")
+        print(f"  [WS] Dashboard client authenticated ({len(self.clients)} total)")
         if self.latest_state:
             # Legacy raw + wrapped, matching the pre-auth-gate contract.
             await websocket.send(json.dumps(self.latest_state))
-            await websocket.send(json.dumps({
-                "type": "state", "data": self.latest_state,
-            }))
+            await websocket.send(
+                json.dumps(
+                    {
+                        "type": "state",
+                        "data": self.latest_state,
+                    }
+                )
+            )
 
     async def _dispatch_inbound(self, raw, websocket):
         try:
@@ -397,24 +685,56 @@ class DashboardBroadcaster:
         # because it needs the websocket itself, which handlers never see.
         if msg_type == "auth":
             ok = self._client_authenticated(msg)
+            # A browser can still hold a JWT after the users DB was reset.
+            # The process token is valid, but that sign-in no longer names
+            # an account. Say so, and do not hand it account state.
+            user_missing = False
+            jwt_token = msg.get("jwt") or ""
+            if ok and isinstance(jwt_token, str) and jwt_token:
+                info = hydra_auth.verify_token(jwt_token)
+                sub = info.get("sub") if isinstance(info, dict) else None
+                if not sub or not hydra_auth.user_exists(str(sub)):
+                    user_missing = True
+                    ok = False
             if ok:
                 await self._promote_client(websocket)
             try:
-                await websocket.send(json.dumps({
-                    "type": "auth_ack",
-                    "success": ok,
-                    **({} if ok else {"error": "auth_required"}),
-                }))
+                body = {"type": "auth_ack", "success": ok}
+                if user_missing:
+                    body["code"] = "account_required"
+                    body["error"] = "No account for this sign-in. A new account is required."
+                elif not ok:
+                    body["error"] = "auth_required"
+                await websocket.send(json.dumps(body))
             except Exception as e:
-                import logging; logging.warning(f"Ignored exception: {e}")
+                import logging
+
+                logging.warning(f"Ignored exception: {e}")
             return
 
         handler = self._handlers.get(msg_type) if msg_type else None
         if handler is None:
             return
+        # Setup is public on this machine only. A remote peer learns nothing
+        # and cannot replace the unconfirmed account.
+        if msg_type in ("setup_status", "confirm_setup") and not peer_is_local(websocket):
+            if msg_type == "setup_status":
+                remote_reply = {"success": True, "setup_pending": False}
+            else:
+                remote_reply = {
+                    "success": False,
+                    "error": "Setup stays on this machine.",
+                }
+            try:
+                await websocket.send(json.dumps({"type": f"{msg_type}_ack", **remote_reply}))
+            except Exception:
+                pass
+            return
         # Authentication logic
-        if msg_type == "login":
-            is_authenticated = True  # Login endpoint is public
+        # Sign-in and local setup stay public. They must not wait on the
+        # per-process token or on Kraken.
+        if msg_type in ("login", "setup_status", "confirm_setup"):
+            is_authenticated = True
         else:
             is_authenticated = self._client_authenticated(msg)
             # A command carrying a valid credential also promotes the socket,
@@ -424,13 +744,19 @@ class DashboardBroadcaster:
 
         if not is_authenticated:
             try:
-                await websocket.send(json.dumps({
-                    "type": f"{msg_type}_ack",
-                    "success": False,
-                    "error": "auth_required",
-                }))
+                await websocket.send(
+                    json.dumps(
+                        {
+                            "type": f"{msg_type}_ack",
+                            "success": False,
+                            "error": "auth_required",
+                        }
+                    )
+                )
             except Exception as e:
-                import logging; logging.warning(f"Ignored exception: {e}")
+                import logging
+
+                logging.warning(f"Ignored exception: {e}")
             return
         payload = {k: v for k, v in msg.items() if k not in ("type", "auth")}
         try:
@@ -439,6 +765,13 @@ class DashboardBroadcaster:
             reply = {"success": False, "error": f"{type(e).__name__}: {e}"}
         if reply is None:
             return
+        if (
+            msg_type == "login"
+            and not peer_is_local(websocket)
+            and isinstance(reply, dict)
+            and reply.get("code") == "setup_pending"
+        ):
+            reply = {"success": False, "error": "Invalid credentials."}
         try:
             ack_type = f"{msg_type}_ack"
             await websocket.send(json.dumps({"type": ack_type, **reply}))
@@ -462,12 +795,8 @@ class DashboardBroadcaster:
         wrapped = json.dumps({"type": "state", "data": state})
         raw = json.dumps(state)
         for client in list(self.clients):
-            asyncio.run_coroutine_threadsafe(
-                self._safe_send(client, raw), self._loop
-            )
-            asyncio.run_coroutine_threadsafe(
-                self._safe_send(client, wrapped), self._loop
-            )
+            asyncio.run_coroutine_threadsafe(self._safe_send(client, raw), self._loop)
+            asyncio.run_coroutine_threadsafe(self._safe_send(client, wrapped), self._loop)
 
     def broadcast_message(self, msg_type: str, payload: dict):
         """Emit a typed message (never wrapped as `state`). Always uses
@@ -477,9 +806,7 @@ class DashboardBroadcaster:
             return
         msg = json.dumps({"type": msg_type, **payload})
         for client in list(self.clients):
-            asyncio.run_coroutine_threadsafe(
-                self._safe_send(client, msg), self._loop
-            )
+            asyncio.run_coroutine_threadsafe(self._safe_send(client, msg), self._loop)
 
     async def _safe_send(self, client, msg):
         try:
@@ -487,23 +814,25 @@ class DashboardBroadcaster:
         except Exception:
             self.clients.discard(client)
 
+
 if __name__ == "__main__":
     print("========================================")
     print(" HYDRA WebSocket Manager (Multi-Tenant)")
     print("========================================")
     print()
     import logging
+
     logging.basicConfig(level=logging.INFO)
-    
+
     # Initialize the database to ensure tables exist
     hydra_auth.init_db()
-    
+
     port = int(os.environ.get("HYDRA_WS_PORT", 8765))
     # Honour DEFAULT_HOST (loopback unless HYDRA_WS_HOST says otherwise)
     # rather than hardcoding a public bind here.
     server = DashboardBroadcaster(port=port)
     server.start()
-    
+
     try:
         while True:
             time.sleep(1)

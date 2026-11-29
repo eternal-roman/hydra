@@ -27,21 +27,21 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Optional, Sequence
 
-from ..features.tier0 import robust_atr
 from ..engine.candle import ClosedCandle
+from ..features.tier0 import robust_atr
 
 
 @dataclass(frozen=True)
 class BounceEvent:
     pair: str
     tf: str
-    low_idx: int          # candle index of the event low
+    low_idx: int  # candle index of the event low
     low_ts: float
     low_price: float
     atr: float
-    bounce_idx: int       # first candle whose high >= low + 1.0*ATR
-    label: str            # "reversal" | "fake"
-    resolve_idx: int      # candle where label resolved
+    bounce_idx: int  # first candle whose high >= low + 1.0*ATR
+    label: str  # "reversal" | "fake"
+    resolve_idx: int  # candle where label resolved
     # posterior P(up) at candle CLOSES of bounce+1..+3, and at first close
     # after price progressed 2.0*ATR off the low. None = out of range.
     p_at: dict[str, Optional[float]]
@@ -51,7 +51,7 @@ class BounceEvent:
 def _ma(vals: Sequence[float], period: int, idx: int) -> Optional[float]:
     if idx + 1 < period:
         return None
-    window = vals[idx + 1 - period: idx + 1]
+    window = vals[idx + 1 - period : idx + 1]
     return sum(window) / period
 
 
@@ -59,16 +59,16 @@ def _swing_lows(candles: Sequence[ClosedCandle], w: int) -> list[int]:
     out = []
     for i in range(w, len(candles) - w):
         lo = candles[i].low
-        if all(lo <= candles[j].low for j in range(i - w, i + w + 1)) and \
-           any(lo < candles[j].low for j in range(i - w, i + w + 1) if j != i):
+        if all(lo <= candles[j].low for j in range(i - w, i + w + 1)) and any(
+            lo < candles[j].low for j in range(i - w, i + w + 1) if j != i
+        ):
             out.append(i)
     return out
 
 
-def extract_events(pair: str, tf: str,
-                   candles: Sequence[ClosedCandle],
-                   p_up: Sequence[float],
-                   config: dict) -> list[BounceEvent]:
+def extract_events(
+    pair: str, tf: str, candles: Sequence[ClosedCandle], p_up: Sequence[float], config: dict
+) -> list[BounceEvent]:
     """candles[i] and p_up[i] must be aligned (posterior AT that close)."""
     if len(candles) != len(p_up):
         raise ValueError(f"candles({len(candles)}) and p_up({len(p_up)}) misaligned")
@@ -109,7 +109,7 @@ def extract_events(pair: str, tf: str,
         if lower_count < 2 or ma_i is None or candles[i].close >= ma_i:
             continue
         # -- crash-regime exclusion
-        recent = candles[max(0, i - 3): i + 1]
+        recent = candles[max(0, i - 3) : i + 1]
         if any(c.range > crash_mult * atr for c in recent):
             continue
         # -- find bounce: +1.0 ATR before a lower low
@@ -144,21 +144,35 @@ def extract_events(pair: str, tf: str,
         p_at: dict[str, Optional[float]] = {}
         for k in (1, 2, 3):
             idx = bounce_idx + k
-            p_at[f"bounce+{k}"] = (p_up[idx]
-                                   if idx < len(candles) and idx < resolve_idx
-                                   else None)
-        prog_idx = next((j for j in range(bounce_idx, min(len(candles),
-                                                          i + 1 + horizon))
-                         if candles[j].high >= low_px + 2.0 * atr), None)
-        p_at["progress_2atr"] = (p_up[prog_idx]
-                                 if prog_idx is not None and prog_idx < len(p_up)
-                                 and prog_idx < resolve_idx
-                                 else None)
-        tainted = any(c.tainted for c in candles[i:min(len(candles),
-                                                       bounce_idx + 4)])
-        events.append(BounceEvent(
-            pair=pair, tf=tf, low_idx=i, low_ts=candles[i].open_ts,
-            low_price=low_px, atr=atr, bounce_idx=bounce_idx, label=label,
-            resolve_idx=resolve_idx, p_at=p_at, tainted=tainted))
+            p_at[f"bounce+{k}"] = p_up[idx] if idx < len(candles) and idx < resolve_idx else None
+        prog_idx = next(
+            (
+                j
+                for j in range(bounce_idx, min(len(candles), i + 1 + horizon))
+                if candles[j].high >= low_px + 2.0 * atr
+            ),
+            None,
+        )
+        p_at["progress_2atr"] = (
+            p_up[prog_idx]
+            if prog_idx is not None and prog_idx < len(p_up) and prog_idx < resolve_idx
+            else None
+        )
+        tainted = any(c.tainted for c in candles[i : min(len(candles), bounce_idx + 4)])
+        events.append(
+            BounceEvent(
+                pair=pair,
+                tf=tf,
+                low_idx=i,
+                low_ts=candles[i].open_ts,
+                low_price=low_px,
+                atr=atr,
+                bounce_idx=bounce_idx,
+                label=label,
+                resolve_idx=resolve_idx,
+                p_at=p_at,
+                tainted=tainted,
+            )
+        )
         claimed_until = resolve_idx
     return events

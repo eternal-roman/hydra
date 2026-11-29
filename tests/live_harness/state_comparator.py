@@ -57,8 +57,9 @@ def _copy_params(params) -> Any:
     return params
 
 
-def assert_rollback_complete(before: dict[str, Any], after: dict[str, Any],
-                              scenario_name: str = "<unnamed>") -> None:
+def assert_rollback_complete(
+    before: dict[str, Any], after: dict[str, Any], scenario_name: str = "<unnamed>"
+) -> None:
     """Assert that every field in `after` exactly matches the corresponding
     field in `before`. Raises RollbackDiff with a readable diff on any mismatch.
     """
@@ -79,8 +80,7 @@ def assert_rollback_complete(before: dict[str, Any], after: dict[str, Any],
 
     if mismatches:
         raise RollbackDiff(
-            f"Rollback incomplete for scenario '{scenario_name}':\n"
-            + "\n".join(mismatches)
+            f"Rollback incomplete for scenario '{scenario_name}':\n" + "\n".join(mismatches)
         )
 
 
@@ -92,7 +92,7 @@ def _values_equal(a: Any, b: Any) -> bool:
     repeated arithmetic (though in rollback this should never apply —
     rollback should restore exact values).
     """
-    if type(a) != type(b):
+    if type(a) != type(b):  # noqa: E721  # exact types; isinstance would collapse int/float early
         # Allow int/float comparison if values are the same
         if isinstance(a, (int, float)) and isinstance(b, (int, float)):
             return abs(float(a) - float(b)) < 1e-12

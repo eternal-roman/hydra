@@ -1,14 +1,14 @@
 """Hydra WebSocket Streams."""
-import subprocess
-import json
-import time
-import os
-import threading
-import queue
-from datetime import datetime
-from typing import Dict, List, Optional, Any, Tuple
 
-from hydra_kraken_cli import KrakenCLI, WSL_DISTRO
+import json
+import queue
+import subprocess
+import threading
+import time
+from datetime import datetime
+from typing import Any, Dict, List, Optional, Tuple
+
+from hydra_kraken_cli import KrakenCLI
 
 # kraken-cli v0.4.1 still requests deprecated WS fields; Kraken ACKs with
 # a WARN. We already prefer interval_begin / reason on ingest. Not a
@@ -42,9 +42,11 @@ def _is_kraken_cli_ack_noise(line: str) -> bool:
         return False
     return any(marker in line for marker in _KRAKEN_CLI_ACK_NOISE)
 
+
 # ═══════════════════════════════════════════════════════════════
 # BASE STREAM — shared WS subprocess/reader/health infrastructure
 # ═══════════════════════════════════════════════════════════════
+
 
 class BaseStream:
     """Shared infrastructure for all Kraken WS CLI subprocess streams.
@@ -118,31 +120,32 @@ class BaseStream:
         self._started_at = 0.0
         self._on_start_reset()
         label = self._stream_label()
-        # Credentials go through the environment via WSLENV, never into the
-        # `wsl` argv — these subprocesses live for the whole session, so an
-        # inline `export SECRET=...` would expose the live trading secret in
-        # ps/procfs for far longer than the REST path v2.15.0 fixed.
-        cmd_str, env = KrakenCLI.forward_credentials(
-            f"source ~/.cargo/env && {self._build_cmd()}"
-        )
-
-        cmd = [
-            "wsl", "-d", WSL_DISTRO, "--", "bash", "-c", cmd_str
-        ]
+        # Credentials stay in the child environment, never on argv.
+        # Windows wraps the body in WSL (WSLENV). Linux and macOS run
+        # kraken from PATH. These subprocesses live for the whole session.
+        cmd, env = KrakenCLI.wrap_shell(f"source ~/.cargo/env && {self._build_cmd()}")
         try:
             self._proc = subprocess.Popen(
-                cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                bufsize=1, text=True, env=env,
+                cmd,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                bufsize=1,
+                text=True,
+                env=env,
             )
         except Exception as e:
             print(f"  [{label}] failed to spawn subprocess: {type(e).__name__}: {e}")
             return False
         self._reader_thread = threading.Thread(
-            target=self._reader_loop, name=f"{label}-reader", daemon=True,
+            target=self._reader_loop,
+            name=f"{label}-reader",
+            daemon=True,
         )
         self._reader_thread.start()
         self._stderr_thread = threading.Thread(
-            target=self._stderr_loop, name=f"{label}-stderr", daemon=True,
+            target=self._stderr_loop,
+            name=f"{label}-stderr",
+            daemon=True,
         )
         self._stderr_thread.start()
         now = time.monotonic()
@@ -166,9 +169,13 @@ class BaseStream:
                 try:
                     self._proc.kill()
                 except Exception as e:
-                    import logging; logging.warning(f"Ignored exception: {e}")
+                    import logging
+
+                    logging.warning(f"Ignored exception: {e}")
             except Exception as e:
-                import logging; logging.warning(f"Ignored exception: {e}")
+                import logging
+
+                logging.warning(f"Ignored exception: {e}")
             self._proc = None
         for attr in ("_reader_thread", "_stderr_thread"):
             t = getattr(self, attr, None)
@@ -176,7 +183,9 @@ class BaseStream:
                 try:
                     t.join(timeout=self.READER_JOIN_TIMEOUT_S)
                 except Exception as e:
-                    import logging; logging.warning(f"Ignored exception: {e}")
+                    import logging
+
+                    logging.warning(f"Ignored exception: {e}")
                 setattr(self, attr, None)
 
     @property
@@ -198,8 +207,7 @@ class BaseStream:
             age = time.monotonic() - self._last_heartbeat
             if age > self.HEARTBEAT_TIMEOUT_S:
                 return False, (
-                    f"no heartbeat for {age:.0f}s "
-                    f"(threshold {self.HEARTBEAT_TIMEOUT_S:.0f}s)"
+                    f"no heartbeat for {age:.0f}s (threshold {self.HEARTBEAT_TIMEOUT_S:.0f}s)"
                 )
         elif not self._got_data:
             started = self._started_at or self._last_heartbeat
@@ -292,6 +300,7 @@ class BaseStream:
 # CANDLE STREAM — kraken ws ohlc push-based candle updates
 # ═══════════════════════════════════════════════════════════════
 
+
 class CandleStream(BaseStream):
     """Push-based OHLC candle stream. Subscribes to all traded pairs in one
     WS connection, stores the latest candle per pair, and exposes it via
@@ -340,8 +349,9 @@ class CandleStream(BaseStream):
     def _build_cmd(self) -> str:
         ws_pairs = [KrakenCLI._resolve_ws_pair(p) for p in self._pairs]
         pairs_str = " ".join(ws_pairs)
-        return (f"exec kraken ws ohlc {pairs_str} "
-                f"--interval {self._interval} -o json --snapshot true")
+        return (
+            f"exec kraken ws ohlc {pairs_str} --interval {self._interval} -o json --snapshot true"
+        )
 
     def _stream_label(self) -> str:
         return "CANDLE_WS"
@@ -371,8 +381,12 @@ class CandleStream(BaseStream):
                     prev = self._latest.get(pair)
                     prev_ts = candle_open_epoch(prev)
                     new_ts = candle_open_epoch(entry)
-                    if (prev is not None and prev_ts is not None
-                            and new_ts is not None and new_ts > prev_ts):
+                    if (
+                        prev is not None
+                        and prev_ts is not None
+                        and new_ts is not None
+                        and new_ts > prev_ts
+                    ):
                         self._last_closed[pair] = prev
                     if prev is None or prev_ts is None or new_ts is None or new_ts >= prev_ts:
                         self._latest[pair] = entry
@@ -397,6 +411,7 @@ class CandleStream(BaseStream):
 # ═══════════════════════════════════════════════════════════════
 # TICKER STREAM — kraken ws ticker push-based price updates
 # ═══════════════════════════════════════════════════════════════
+
 
 class TickerStream(BaseStream):
     """Push-based ticker stream. Subscribes to all traded pairs in one WS
@@ -454,6 +469,7 @@ class TickerStream(BaseStream):
 # BOOK STREAM — kraken ws book push-based order book updates
 # ═══════════════════════════════════════════════════════════════
 
+
 class BookStream(BaseStream):
     """Push-based order book stream. Subscribes to all traded pairs in one WS
     connection, stores the latest book per pair, and exposes it via
@@ -477,8 +493,7 @@ class BookStream(BaseStream):
     def _build_cmd(self) -> str:
         ws_pairs = [KrakenCLI._resolve_ws_pair(p) for p in self._pairs]
         pairs_str = " ".join(ws_pairs)
-        return (f"exec kraken ws book {pairs_str} "
-                f"--depth {self._depth} -o json --snapshot true")
+        return f"exec kraken ws book {pairs_str} --depth {self._depth} -o json --snapshot true"
 
     def _stream_label(self) -> str:
         return "BOOK_WS"
@@ -504,6 +519,7 @@ class BookStream(BaseStream):
             pair = self._symbol_map.get(symbol)
             if not pair:
                 continue
+
             # Convert WS format {price, qty} dicts to REST format [price, qty, 0]
             # so OrderBookAnalyzer works unchanged. Skip malformed levels rather
             # than crash the reader thread on a single bad row.
@@ -512,6 +528,7 @@ class BookStream(BaseStream):
                     return [float(d.get("price", 0)), float(d.get("qty", 0)), 0]
                 except (TypeError, ValueError):
                     return None
+
             bids = []
             for b in entry.get("bids", []):
                 if isinstance(b, dict):
@@ -537,6 +554,7 @@ class BookStream(BaseStream):
 # ═══════════════════════════════════════════════════════════════
 # BALANCE STREAM — kraken ws balances push-based balance updates
 # ═══════════════════════════════════════════════════════════════
+
 
 class BalanceStream(BaseStream):
     """Push-based balance stream. Receives real-time balance updates for all
@@ -737,8 +755,7 @@ class ExecutionStream(BaseStream):
         self._pending_reconciliation: List[Dict[str, Any]] = []
 
     def _build_cmd(self) -> str:
-        return ("exec kraken ws executions -o json "
-                "--snap-orders true --snap-trades true")
+        return "exec kraken ws executions -o json --snap-orders true --snap-trades true"
 
     def _stream_label(self) -> str:
         return "EXECSTREAM"
@@ -806,7 +823,7 @@ class ExecutionStream(BaseStream):
         BATCH = 20
 
         for i in range(0, len(order_ids), BATCH):
-            batch = order_ids[i:i + BATCH]
+            batch = order_ids[i : i + BATCH]
             time.sleep(2)
             resp = KrakenCLI.query_orders(*batch, trades=True)
             if not isinstance(resp, dict) or "error" in resp:
@@ -831,11 +848,7 @@ class ExecutionStream(BaseStream):
                 fee = float(order_info.get("fee") or 0)
 
                 if status == "closed":
-                    state = (
-                        "FILLED"
-                        if _is_fully_filled(vol_exec, placed)
-                        else "PARTIALLY_FILLED"
-                    )
+                    state = "FILLED" if _is_fully_filled(vol_exec, placed) else "PARTIALLY_FILLED"
                 elif vol_exec > 0:
                     state = "PARTIALLY_FILLED"
                 else:
@@ -872,10 +885,18 @@ class ExecutionStream(BaseStream):
     # execution entry carrying our order_userref arrives.
     PENDING_PREFIX = "userref:"
 
-    def register(self, *, order_id: Optional[str], userref: Optional[int],
-                 journal_index: int, pair: str, side: str,
-                 placed_amount: float, engine_ref: Any,
-                 pre_trade_snapshot: Any) -> None:
+    def register(
+        self,
+        *,
+        order_id: Optional[str],
+        userref: Optional[int],
+        journal_index: int,
+        pair: str,
+        side: str,
+        placed_amount: float,
+        engine_ref: Any,
+        pre_trade_snapshot: Any,
+    ) -> None:
         """Correlate an in-flight placement with its journal entry and
         rollback handle.
 
@@ -923,8 +944,7 @@ class ExecutionStream(BaseStream):
             return None
         return oid
 
-    def is_tracking(self, order_id: Optional[str] = None,
-                    userref: Optional[int] = None) -> bool:
+    def is_tracking(self, order_id: Optional[str] = None, userref: Optional[int] = None) -> bool:
         """True when a terminal event for this order can still arrive here."""
         with self._lock:
             if order_id and order_id in self._known_orders:
@@ -936,8 +956,7 @@ class ExecutionStream(BaseStream):
                     return False
         return False
 
-    def forget(self, order_id: Optional[str] = None,
-               userref: Optional[int] = None) -> None:
+    def forget(self, order_id: Optional[str] = None, userref: Optional[int] = None) -> None:
         """Stop tracking an order the agent finalized another way (a REST
         re-query or an unconfirmed-placement timeout), so a late execution
         entry cannot apply a second terminal event to the same journal row."""
@@ -1022,8 +1041,11 @@ class ExecutionStream(BaseStream):
                 resolved_id = self._userref_to_order_id[userref]
                 known = self._known_orders.get(resolved_id)
                 if known is not None:
-                    if (resolved_id.startswith(self.PENDING_PREFIX)
-                            and isinstance(order_id, str) and order_id):
+                    if (
+                        resolved_id.startswith(self.PENDING_PREFIX)
+                        and isinstance(order_id, str)
+                        and order_id
+                    ):
                         # First sight of a placement whose response was lost:
                         # adopt the real txid so cancels, restart-gap queries
                         # and the journal can all address it.
@@ -1060,14 +1082,17 @@ class ExecutionStream(BaseStream):
             # membership is the exact test. Entries with no exec_id fall
             # through to the clamp on the terminal path below.
             exec_id = entry.get("exec_id")
-            if (isinstance(exec_id, str) and exec_id
-                    and exec_id in known["exec_ids"]):
+            if isinstance(exec_id, str) and exec_id and exec_id in known["exec_ids"]:
                 last_qty = None  # already folded — skip accumulation
             if isinstance(last_qty, (int, float)) and last_qty > 0:
                 last_qty_f = float(last_qty)
                 last_price_f = float(last_price) if isinstance(last_price, (int, float)) else 0.0
                 cost_raw = entry.get("cost")
-                cost_f = float(cost_raw) if isinstance(cost_raw, (int, float)) else (last_qty_f * last_price_f)
+                cost_f = (
+                    float(cost_raw)
+                    if isinstance(cost_raw, (int, float))
+                    else (last_qty_f * last_price_f)
+                )
                 fees = entry.get("fees") or []
                 fee_delta = 0.0
                 if isinstance(fees, list):
@@ -1088,8 +1113,11 @@ class ExecutionStream(BaseStream):
                     # with it, so avg_fill_price stays a true average) is
                     # strictly safer than over-booking inventory.
                     placed = known.get("placed_amount")
-                    if isinstance(placed, (int, float)) and placed > 0 \
-                            and known["vol_exec_running"] > placed:
+                    if (
+                        isinstance(placed, (int, float))
+                        and placed > 0
+                        and known["vol_exec_running"] > placed
+                    ):
                         scale = placed / known["vol_exec_running"]
                         known["cost_running"] *= scale
                         known["fee_running"] *= scale
@@ -1219,5 +1247,3 @@ class FakeTickerStream(TickerStream):
         """Inject ticker data for a pair (bypasses WS symbol mapping)."""
         with self._lock:
             self._latest[pair] = data
-
-

@@ -6,7 +6,9 @@ LLM fallback is spec'd but deferred \u2014 in practice the heuristics cover
 >90% of real traffic and the "small_talk" default is cheap enough that
 misrouting is low-cost.
 """
+
 from __future__ import annotations
+
 import json
 import re
 from dataclasses import dataclass
@@ -48,7 +50,7 @@ class IntentClassifier:
                     # parse /pattern/flags
                     last_slash = m.rfind("/")
                     pat = m[1:last_slash]
-                    flags = m[last_slash + 1:]
+                    flags = m[last_slash + 1 :]
                     re_flags = 0
                     if "i" in flags:
                         re_flags |= re.IGNORECASE
@@ -60,7 +62,9 @@ class IntentClassifier:
                     try:
                         length_le = int(m.split(":", 1)[1])
                     except ValueError as e:
-                        import logging; logging.warning(f"Ignored exception: {e}")
+                        import logging
+
+                        logging.warning(f"Ignored exception: {e}")
             if intent and (patterns or length_le is not None):
                 compiled.append({"intent": intent, "patterns": patterns, "length_le": length_le})
         return compiled

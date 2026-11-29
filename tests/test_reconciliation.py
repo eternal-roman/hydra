@@ -5,22 +5,23 @@ recovery for orders that finalized while the WS stream was down.
 Also validates drain_events integration and ensure_healthy triggering.
 """
 
-import sys
 import os
-import time
+import sys
 import threading
+import time
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from hydra_kraken_cli import KrakenCLI
 from hydra_streams import ExecutionStream
 
-
 # ═══════════════════════════════════════════════════════════════
 # Stub helpers
 # ═══════════════════════════════════════════════════���═══════════
 
+
 class _StubRun:
     """Records calls and returns preset response (dict | callable)."""
+
     def __init__(self, response):
         self._response = response
         self.calls = []
@@ -52,28 +53,43 @@ def _make_stream(paper=False) -> ExecutionStream:
 
 class _DummyEngine:
     """Placeholder to satisfy engine_ref in known_orders."""
+
     pass
 
 
-def _register_order(es, order_id, pair="SOL/USDC", side="BUY",
-                     placed_amount=1.0, journal_index=0):
+def _register_order(es, order_id, pair="SOL/USDC", side="BUY", placed_amount=1.0, journal_index=0):
     """Register a known order in the ExecutionStream."""
     userref = int(time.time() * 1000) & 0x7FFFFFFF
     engine = _DummyEngine()
     pre_snap = {"balance": 100.0, "position_size": 0.0}
     es.register(
-        order_id=order_id, userref=userref, journal_index=journal_index,
-        pair=pair, side=side, placed_amount=placed_amount,
-        engine_ref=engine, pre_trade_snapshot=pre_snap,
+        order_id=order_id,
+        userref=userref,
+        journal_index=journal_index,
+        pair=pair,
+        side=side,
+        placed_amount=placed_amount,
+        engine_ref=engine,
+        pre_trade_snapshot=pre_snap,
     )
     return engine, pre_snap
 
 
 # All required keys in a terminal event from drain_events / reconcile
 TERMINAL_EVENT_KEYS = {
-    "order_id", "journal_index", "engine_ref", "pre_trade_snapshot",
-    "placed_amount", "pair", "side", "state", "vol_exec",
-    "avg_fill_price", "fee_quote", "terminal_reason", "exec_ids",
+    "order_id",
+    "journal_index",
+    "engine_ref",
+    "pre_trade_snapshot",
+    "placed_amount",
+    "pair",
+    "side",
+    "state",
+    "vol_exec",
+    "avg_fill_price",
+    "fee_quote",
+    "terminal_reason",
+    "exec_ids",
     "timestamp",
 }
 
@@ -82,8 +98,8 @@ TERMINAL_EVENT_KEYS = {
 # TESTS: reconcile_restart_gap
 # ═══════════════════════════════════════════════════════════════
 
-class TestReconcileRestartGap:
 
+class TestReconcileRestartGap:
     def test_no_known_orders_returns_empty(self):
         es = _make_stream()
         # Stub not needed — no API calls should be made
@@ -113,10 +129,15 @@ class TestReconcileRestartGap:
         es = _make_stream()
         engine, snap = _register_order(es, "TX_FILL", placed_amount=1.0, journal_index=5)
 
-        resp = {"TX_FILL": {
-            "status": "closed", "vol_exec": "1.0", "price": "130.50",
-            "fee": "0.065", "closetm": "2026-04-12T20:00:00Z",
-        }}
+        resp = {
+            "TX_FILL": {
+                "status": "closed",
+                "vol_exec": "1.0",
+                "price": "130.50",
+                "fee": "0.065",
+                "closetm": "2026-04-12T20:00:00Z",
+            }
+        }
         stub = _StubRun(resp)
         stub.install()
         try:
@@ -150,10 +171,15 @@ class TestReconcileRestartGap:
         es = _make_stream()
         _register_order(es, "TX_PART", placed_amount=2.0)
 
-        resp = {"TX_PART": {
-            "status": "closed", "vol_exec": "0.5", "price": "130.00",
-            "fee": "0.032", "closetm": "...",
-        }}
+        resp = {
+            "TX_PART": {
+                "status": "closed",
+                "vol_exec": "0.5",
+                "price": "130.00",
+                "fee": "0.032",
+                "closetm": "...",
+            }
+        }
         stub = _StubRun(resp)
         stub.install()
         try:
@@ -175,10 +201,15 @@ class TestReconcileRestartGap:
         es = _make_stream()
         _register_order(es, "TX_CANC", placed_amount=1.0)
 
-        resp = {"TX_CANC": {
-            "status": "canceled", "vol_exec": "0", "price": "0",
-            "fee": "0", "closetm": "...",
-        }}
+        resp = {
+            "TX_CANC": {
+                "status": "canceled",
+                "vol_exec": "0",
+                "price": "0",
+                "fee": "0",
+                "closetm": "...",
+            }
+        }
         stub = _StubRun(resp)
         stub.install()
         try:
@@ -200,10 +231,14 @@ class TestReconcileRestartGap:
         es = _make_stream()
         _register_order(es, "TX_CP", placed_amount=1.0)
 
-        resp = {"TX_CP": {
-            "status": "canceled", "vol_exec": "0.3", "price": "131.00",
-            "fee": "0.01",
-        }}
+        resp = {
+            "TX_CP": {
+                "status": "canceled",
+                "vol_exec": "0.3",
+                "price": "131.00",
+                "fee": "0.01",
+            }
+        }
         stub = _StubRun(resp)
         stub.install()
         try:
@@ -225,9 +260,14 @@ class TestReconcileRestartGap:
         es = _make_stream()
         _register_order(es, "TX_OPEN", placed_amount=1.0)
 
-        resp = {"TX_OPEN": {
-            "status": "open", "vol_exec": "0", "price": "0", "fee": "0",
-        }}
+        resp = {
+            "TX_OPEN": {
+                "status": "open",
+                "vol_exec": "0",
+                "price": "0",
+                "fee": "0",
+            }
+        }
         stub = _StubRun(resp)
         stub.install()
         try:
@@ -326,10 +366,15 @@ class TestReconcileRestartGap:
         es = _make_stream()
         _register_order(es, "TX_SHAPE", placed_amount=1.0, journal_index=0)
 
-        resp = {"TX_SHAPE": {
-            "status": "closed", "vol_exec": "1.0", "price": "130.00",
-            "fee": "0.05", "closetm": "2026-04-12T20:00:00Z",
-        }}
+        resp = {
+            "TX_SHAPE": {
+                "status": "closed",
+                "vol_exec": "1.0",
+                "price": "130.00",
+                "fee": "0.05",
+                "closetm": "2026-04-12T20:00:00Z",
+            }
+        }
         stub = _StubRun(resp)
         stub.install()
         try:
@@ -352,17 +397,28 @@ class TestReconcileRestartGap:
 # TESTS: drain_events integration with _pending_reconciliation
 # ═══════════════════════════════════════════════════════════════
 
-class TestDrainEventsReconciliation:
 
+class TestDrainEventsReconciliation:
     def test_drain_returns_reconciled_first(self):
         """_pending_reconciliation events should come before WS queue events."""
         es = _make_stream()
         # Inject a reconciled event
-        recon_event = {"order_id": "RECON_1", "state": "FILLED", "vol_exec": 1.0,
-                       "journal_index": 0, "engine_ref": None, "pre_trade_snapshot": {},
-                       "placed_amount": 1.0, "pair": "SOL/USDC", "side": "BUY",
-                       "avg_fill_price": 130.0, "fee_quote": 0.05,
-                       "terminal_reason": "reconciled", "exec_ids": [], "timestamp": "..."}
+        recon_event = {
+            "order_id": "RECON_1",
+            "state": "FILLED",
+            "vol_exec": 1.0,
+            "journal_index": 0,
+            "engine_ref": None,
+            "pre_trade_snapshot": {},
+            "placed_amount": 1.0,
+            "pair": "SOL/USDC",
+            "side": "BUY",
+            "avg_fill_price": 130.0,
+            "fee_quote": 0.05,
+            "terminal_reason": "reconciled",
+            "exec_ids": [],
+            "timestamp": "...",
+        }
         es._pending_reconciliation.append(recon_event)
 
         events = es.drain_events()
@@ -391,8 +447,10 @@ class TestDrainEventsReconciliation:
 # TESTS: ensure_healthy triggers reconciliation
 # ═══════════════════════════════════════════════════════════════
 
+
 class _FakeProc:
     """Minimal subprocess mock."""
+
     def __init__(self, rc=None):
         self._rc = rc
         self.terminated = False
@@ -415,6 +473,7 @@ class _FakeProc:
 
 class _LiveDaemon(threading.Thread):
     """Mock thread that reports as alive."""
+
     def __init__(self):
         super().__init__(daemon=True)
         self._started_event = threading.Event()
@@ -425,7 +484,6 @@ class _LiveDaemon(threading.Thread):
 
 
 class TestEnsureHealthyReconciliation:
-
     def test_ensure_healthy_calls_reconcile_on_restart(self):
         """After a successful restart, reconcile_restart_gap should be called."""
         es = _make_stream()
@@ -507,6 +565,7 @@ class TestEnsureHealthyReconciliation:
 # RUNNER
 # ══════════════════════════════════════════════════════��════════
 
+
 def run_tests():
     """Simple test runner — no pytest dependency needed."""
     passed = 0
@@ -536,12 +595,13 @@ def run_tests():
                 failed += 1
                 errors.append((test_name, str(e)))
                 import traceback
+
                 print(f"  FAIL  {test_name} (error): {e}")
                 traceback.print_exc()
 
-    print(f"\n  {'='*60}")
-    print(f"  Reconciliation Tests: {passed}/{passed+failed} passed, {failed} failed")
-    print(f"  {'='*60}")
+    print(f"\n  {'=' * 60}")
+    print(f"  Reconciliation Tests: {passed}/{passed + failed} passed, {failed} failed")
+    print(f"  {'=' * 60}")
 
     if errors:
         print("\n  Failures:")

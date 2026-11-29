@@ -23,9 +23,9 @@ modeled explicitly.
 Usage: python tools/carry_backtest.py
 Output: stdout table + .hydra-flywheel/carry_results.json
 """
+
 import json
 import pathlib
-import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 OUT_DIR = ROOT / ".hydra-flywheel"
@@ -70,7 +70,7 @@ def simulate(rates, enter_apr, exit_apr, deploy_frac):
             window.pop(0)
         apr = trailing_apr_pct(window)
         if in_pos:
-            equity += rate * notional          # short receives positive funding
+            equity += rate * notional  # short receives positive funding
             hours_in += 1
             if apr < exit_apr and len(window) == TRAIL_HOURS:
                 equity -= cost * notional / 2.0  # exit half of round trip
@@ -90,7 +90,9 @@ def simulate(rates, enter_apr, exit_apr, deploy_frac):
     total_pct = (equity - 1.0) * 100.0
     annual_pct = ((equity) ** (1.0 / years) - 1.0) * 100.0 if equity > 0 else -100.0
     return {
-        "enter_apr": enter_apr, "exit_apr": exit_apr, "deploy_frac": deploy_frac,
+        "enter_apr": enter_apr,
+        "exit_apr": exit_apr,
+        "deploy_frac": deploy_frac,
         "total_return_pct": round(total_pct, 2),
         "annualized_pct": round(annual_pct, 2),
         "max_drawdown_pct": round(max_dd * 100.0, 2),
@@ -133,23 +135,28 @@ def main():
         results[symbol] = {"climate": climate, "runs": runs}
         print(f"\n=== {symbol} ===")
         print(f"  climate: {climate}")
-        hdr = (f"  {'enter':>7} {'exit':>6} {'deploy':>6} {'total%':>8} "
-               f"{'annual%':>8} {'maxDD%':>7} {'trips':>5} {'in-mkt%':>7}")
+        hdr = (
+            f"  {'enter':>7} {'exit':>6} {'deploy':>6} {'total%':>8} "
+            f"{'annual%':>8} {'maxDD%':>7} {'trips':>5} {'in-mkt%':>7}"
+        )
         print(hdr)
         for r in runs:
-            print(f"  {r['enter_apr']:>7.1f} {r['exit_apr']:>6.1f} "
-                  f"{r['deploy_frac']:>6.2f} {r['total_return_pct']:>8.2f} "
-                  f"{r['annualized_pct']:>8.2f} {r['max_drawdown_pct']:>7.2f} "
-                  f"{r['round_trips']:>5d} {r['pct_time_in_market']:>7.1f}")
+            print(
+                f"  {r['enter_apr']:>7.1f} {r['exit_apr']:>6.1f} "
+                f"{r['deploy_frac']:>6.2f} {r['total_return_pct']:>8.2f} "
+                f"{r['annualized_pct']:>8.2f} {r['max_drawdown_pct']:>7.2f} "
+                f"{r['round_trips']:>5d} {r['pct_time_in_market']:>7.1f}"
+            )
 
     # 50/50 SOL+BTC portfolio, best-practice config (enter 3, exit 0, 0.65)
     sol = simulate(load_rates("PF_SOLUSD"), 3.0, 0.0, 0.65)
     btc = simulate(load_rates("PF_XBTUSD"), 3.0, 0.0, 0.65)
     port_annual = (sol["annualized_pct"] + btc["annualized_pct"]) / 2.0
-    results["portfolio_50_50"] = {"sol": sol, "btc": btc,
-                                  "annualized_pct": round(port_annual, 2)}
-    print(f"\n50/50 SOL+BTC carry portfolio (enter 3% APR, exit 0%, deploy 0.65): "
-          f"~{port_annual:.2f}%/yr")
+    results["portfolio_50_50"] = {"sol": sol, "btc": btc, "annualized_pct": round(port_annual, 2)}
+    print(
+        f"\n50/50 SOL+BTC carry portfolio (enter 3% APR, exit 0%, deploy 0.65): "
+        f"~{port_annual:.2f}%/yr"
+    )
 
     out = OUT_DIR / "carry_results.json"
     out.write_text(json.dumps(results, indent=2))

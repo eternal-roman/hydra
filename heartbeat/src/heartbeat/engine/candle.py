@@ -19,8 +19,7 @@ from typing import Optional
 
 from ..feed.tape import Side, Trade
 
-TF_SECONDS = {"1m": 60, "5m": 300, "15m": 900, "30m": 1800,
-              "1h": 3600, "4h": 14400, "1d": 86400}
+TF_SECONDS = {"1m": 60, "5m": 300, "15m": 900, "30m": 1800, "1h": 3600, "4h": 14400, "1d": 86400}
 
 
 def tf_seconds(tf: str) -> int:
@@ -154,13 +153,27 @@ class ClosedCandle:
 def _freeze(f: FormingCandle, prev_close: Optional[float]) -> ClosedCandle:
     if f.trade_count == 0:
         px = prev_close if prev_close is not None else 0.0
-        return ClosedCandle(f.open_ts, f.close_ts, px, px, px, px,
-                            0.0, 0.0, 0.0, 0, px)
+        return ClosedCandle(f.open_ts, f.close_ts, px, px, px, px, 0.0, 0.0, 0.0, 0, px)
     return ClosedCandle(
-        f.open_ts, f.close_ts, f.open, f.high, f.low, f.close, f.volume,
-        f.buy_vol, f.sell_vol, f.trade_count, f.vwap,
-        f.buy_size_sum, f.buy_count, f.sell_size_sum, f.sell_count,
-        f.max_buy_streak, f.max_sell_streak, f.vol_bottom_third)
+        f.open_ts,
+        f.close_ts,
+        f.open,
+        f.high,
+        f.low,
+        f.close,
+        f.volume,
+        f.buy_vol,
+        f.sell_vol,
+        f.trade_count,
+        f.vwap,
+        f.buy_size_sum,
+        f.buy_count,
+        f.sell_size_sum,
+        f.sell_count,
+        f.max_buy_streak,
+        f.max_sell_streak,
+        f.vol_bottom_third,
+    )
 
 
 class CandleBuilder:
@@ -191,8 +204,7 @@ class CandleBuilder:
             closed.append(c)
             nxt = self.forming.open_ts + self.tf_s
             while nxt < open_ts:
-                empty = _freeze(FormingCandle(open_ts=nxt, tf_s=self.tf_s),
-                                self.prev_close)
+                empty = _freeze(FormingCandle(open_ts=nxt, tf_s=self.tf_s), self.prev_close)
                 closed.append(empty)
                 nxt += self.tf_s
             self.forming = FormingCandle(open_ts=open_ts, tf_s=self.tf_s)
@@ -200,7 +212,8 @@ class CandleBuilder:
             raise ValueError(
                 f"trade ts {t.ts} belongs to an already-closed candle "
                 f"(bucket {open_ts} < forming {self.forming.open_ts}); "
-                "tape must be time-ordered")
+                "tape must be time-ordered"
+            )
         self.forming.apply(t)
         return closed
 
@@ -214,8 +227,9 @@ class CandleBuilder:
         return c
 
 
-def candles_from_trades(trades: list[Trade], tf: str,
-                        include_final: bool = True) -> list[ClosedCandle]:
+def candles_from_trades(
+    trades: list[Trade], tf: str, include_final: bool = True
+) -> list[ClosedCandle]:
     """Convenience batch path (backfill): same builder, same semantics."""
     b = CandleBuilder(tf)
     out: list[ClosedCandle] = []

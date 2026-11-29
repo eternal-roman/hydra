@@ -10,6 +10,7 @@ Regressions:
     candle, skipping the pair's tick — no exits and no halt flatten — for
     the whole outage, although boot printed "falling back to REST ohlc".
 """
+
 import os
 import sys
 from unittest import mock
@@ -25,11 +26,22 @@ PAIR = "BTC/USD"
 
 
 def _push(stream, begin, close, low=None):
-    stream._on_message({"channel": "ohlc", "data": [{
-        "symbol": PAIR, "interval_begin": begin, "open": 60000.0,
-        "high": max(60100.0, close), "low": low if low is not None else min(59900.0, close),
-        "close": close, "volume": 5.0,
-    }]})
+    stream._on_message(
+        {
+            "channel": "ohlc",
+            "data": [
+                {
+                    "symbol": PAIR,
+                    "interval_begin": begin,
+                    "open": 60000.0,
+                    "high": max(60100.0, close),
+                    "low": low if low is not None else min(59900.0, close),
+                    "close": close,
+                    "volume": 5.0,
+                }
+            ],
+        }
+    )
 
 
 def test_rollover_keeps_the_final_push_of_the_finished_bar():
@@ -85,8 +97,11 @@ def test_fetch_and_tick_rewrites_the_finished_bar_with_its_true_close():
     _push(stream, "2026-10-01T10:00:00Z", 59300.0, low=59200.0)
     _push(stream, "2026-10-01T11:00:00Z", 59310.0)
     agent._fetch_and_tick(PAIR)  # tick at 11:03
-    ten = [c for c in eng.candles if c.timestamp == candle_open_epoch(
-        {"interval_begin": "2026-10-01T10:00:00Z"})][0]
+    ten = [
+        c
+        for c in eng.candles
+        if c.timestamp == candle_open_epoch({"interval_begin": "2026-10-01T10:00:00Z"})
+    ][0]
     assert ten.close == 59300.0 and ten.low == 59200.0
     assert eng.candles[-1].close == 59310.0
 
@@ -94,10 +109,21 @@ def test_fetch_and_tick_rewrites_the_finished_bar_with_its_true_close():
 def test_live_pair_ticks_from_the_cli_when_the_stream_is_dead():
     stream = CandleStream([PAIR], interval=60, paper=False)  # never started
     agent = _agent(stream)
-    rows = [{"timestamp": 1_700_000_000 + 3600 * i, "open": 100.0, "high": 101.0,
-             "low": 99.0, "close": 100.0 + i, "volume": 1.0} for i in range(3)]
-    with mock.patch.object(KrakenCLI, "ohlc", return_value=rows) as ohlc, \
-            mock.patch("hydra_agent.time.sleep"):
+    rows = [
+        {
+            "timestamp": 1_700_000_000 + 3600 * i,
+            "open": 100.0,
+            "high": 101.0,
+            "low": 99.0,
+            "close": 100.0 + i,
+            "volume": 1.0,
+        }
+        for i in range(3)
+    ]
+    with (
+        mock.patch.object(KrakenCLI, "ohlc", return_value=rows) as ohlc,
+        mock.patch("hydra_agent.time.sleep"),
+    ):
         state = agent._fetch_and_tick(PAIR)
     assert ohlc.call_count == 1
     assert state is not None

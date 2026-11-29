@@ -1,4 +1,5 @@
 """PR-C execution truth: fill price true-up + dust write-off."""
+
 from __future__ import annotations
 
 import pytest
@@ -14,11 +15,16 @@ def _rails_off(monkeypatch):
 def _seed(eng: HydraEngine, n: int = 40, px: float = 100.0) -> None:
     for i in range(n):
         p = px + i * 0.01
-        eng.ingest_candle({
-            "open": p, "high": p + 0.2, "low": p - 0.2,
-            "close": p, "volume": 50.0,
-            "timestamp": float(1_700_000_000 + i * 300),
-        })
+        eng.ingest_candle(
+            {
+                "open": p,
+                "high": p + 0.2,
+                "low": p - 0.2,
+                "close": p,
+                "volume": 50.0,
+                "timestamp": float(1_700_000_000 + i * 300),
+            }
+        )
 
 
 class TestFillTrueUp:
@@ -31,8 +37,11 @@ class TestFillTrueUp:
         filled_amt = eng.position.size
         assert filled_amt > 0
         assert eng.true_up_fill(
-            side="BUY", amount=filled_amt, fill_price=99.50,
-            pre_trade_snapshot=snap, reason="test",
+            side="BUY",
+            amount=filled_amt,
+            fill_price=99.50,
+            pre_trade_snapshot=snap,
+            reason="test",
         )
         assert eng.position.avg_entry == pytest.approx(99.50, rel=1e-9)
         assert eng.position.size == pytest.approx(filled_amt, rel=1e-9)

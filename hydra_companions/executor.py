@@ -4,16 +4,17 @@ Phase 2 ships with MockExecutor only. Phase 3 plugs LiveExecutor in
 without changing any other code. Validator is always the same and
 fires regardless of which executor is active.
 """
+
 from __future__ import annotations
+
 import json
 import time
 import uuid
-from dataclasses import dataclass, asdict
+from dataclasses import asdict, dataclass
 from typing import Literal, Optional
 
 from hydra_companions.config import PROPOSALS_LOG
 from hydra_pair_registry import default_registry
-
 
 # ════════════════════════════════════════════════════════════════════
 # DATA SHAPES
@@ -29,7 +30,7 @@ class TradeProposal:
     user_id: str
     pair: str
     side: Side
-    size: float           # base-asset units
+    size: float  # base-asset units
     limit_price: float
     stop_loss: float  # Not an order — this field does not place anything.
     rationale: str
@@ -57,7 +58,7 @@ class LadderProposal:
     pair: str
     side: Side
     total_size: float
-    rungs: tuple   # tuple[LadderRung, ...]
+    rungs: tuple  # tuple[LadderRung, ...]
     stop_loss: float  # Not an order — this field does not place anything.
     invalidation_price: float
     rationale: str
@@ -75,6 +76,7 @@ class LadderProposal:
 # ════════════════════════════════════════════════════════════════════
 # VALIDATOR  (hard-coded rules, same across executors)
 # ════════════════════════════════════════════════════════════════════
+
 
 @dataclass
 class ValidationResult:
@@ -163,9 +165,7 @@ class ProposalValidator:
         # SELL/flatten stays allowed, matching PR-A exit guarantees.
         if side == "buy" and getattr(self.agent, "_portfolio_buy_halted", False):
             dd = getattr(self.agent, "_portfolio_max_drawdown_pct", 0.0)
-            return ValidationResult.bad(
-                f"portfolio drawdown halt ({dd:.1f}%) — new BUYs blocked"
-            )
+            return ValidationResult.bad(f"portfolio drawdown halt ({dd:.1f}%) — new BUYs blocked")
         # Engine halts (circuit breaker) live on the engine instances.
         engines = getattr(self.agent, "engines", {}) or {}
         for pair, engine in engines.items():
@@ -179,8 +179,12 @@ class ProposalValidator:
         cap = self.router
         caps = {
             "max_trades_per_day": cap.safety_cap(p.companion_id, "max_trades_per_day", 0),
-            "max_risk_per_trade_pct_equity": cap.safety_cap(p.companion_id, "max_risk_per_trade_pct_equity", 1.0),
-            "max_price_band_from_mid_pct": cap.safety_cap(p.companion_id, "max_price_band_from_mid_pct", 3.0),
+            "max_risk_per_trade_pct_equity": cap.safety_cap(
+                p.companion_id, "max_risk_per_trade_pct_equity", 1.0
+            ),
+            "max_price_band_from_mid_pct": cap.safety_cap(
+                p.companion_id, "max_price_band_from_mid_pct", 3.0
+            ),
         }
 
         if not p.pair or "/" not in p.pair:
@@ -193,8 +197,7 @@ class ProposalValidator:
         engines = getattr(self.agent, "engines", {}) or {}
         if engines and p.pair not in engines:
             return ValidationResult.bad(
-                f"{p.pair} is not an active trading pair "
-                f"({', '.join(sorted(engines))})"
+                f"{p.pair} is not an active trading pair ({', '.join(sorted(engines))})"
             )
         if p.side not in ("buy", "sell"):
             return ValidationResult.bad(f"bad side: {p.side!r}")
@@ -212,7 +215,10 @@ class ProposalValidator:
             return ValidationResult.bad("sell stop must be above limit")
 
         blocked = engine_order_block(
-            self.agent, pair=p.pair, side=p.side, size=p.size,
+            self.agent,
+            pair=p.pair,
+            side=p.side,
+            size=p.size,
         )
         if blocked:
             return ValidationResult.bad(blocked)
@@ -230,9 +236,7 @@ class ProposalValidator:
         # skipped — exactly when the least is known about the account.
         equity = self._current_equity_usd()
         if equity <= 0:
-            return ValidationResult.bad(
-                "account equity unavailable — cannot size risk"
-            )
+            return ValidationResult.bad("account equity unavailable — cannot size risk")
         risk_usd = abs(p.limit_price - p.stop_loss) * p.size
         risk_pct = (risk_usd / equity) * 100
         if risk_pct > caps["max_risk_per_trade_pct_equity"]:
@@ -246,9 +250,7 @@ class ProposalValidator:
         # cannot exceed what the engine would size for itself.
         notional = p.size * p.limit_price
         engine = engines.get(p.pair) if engines else None
-        max_position_pct = getattr(
-            getattr(engine, "sizer", None), "max_position_pct", 0.30
-        )
+        max_position_pct = getattr(getattr(engine, "sizer", None), "max_position_pct", 0.30)
         max_notional = equity * float(max_position_pct)
         if notional > max_notional:
             return ValidationResult.bad(
@@ -266,13 +268,9 @@ class ProposalValidator:
         if meta is None:
             return ValidationResult.bad(f"{p.pair} not in pair registry")
         if p.size < meta.ordermin:
-            return ValidationResult.bad(
-                f"size {p.size} below Kraken ordermin {meta.ordermin}"
-            )
+            return ValidationResult.bad(f"size {p.size} below Kraken ordermin {meta.ordermin}")
         if notional < meta.costmin:
-            return ValidationResult.bad(
-                f"cost {notional:.4f} below Kraken costmin {meta.costmin}"
-            )
+            return ValidationResult.bad(f"cost {notional:.4f} below Kraken costmin {meta.costmin}")
 
         health = self._system_healthy(p.side)
         if not health.ok:
@@ -292,7 +290,10 @@ class ProposalValidator:
         # position would pass a per-rung check and oversell.
         if p.side == "sell":
             blocked = engine_order_block(
-                self.agent, pair=p.pair, side="sell", size=p.total_size,
+                self.agent,
+                pair=p.pair,
+                side="sell",
+                size=p.total_size,
             )
             if blocked:
                 return ValidationResult.bad(blocked)
@@ -301,10 +302,16 @@ class ProposalValidator:
             rung_size = p.total_size * r.pct_of_total
             fake = TradeProposal(
                 proposal_id=f"{p.proposal_id}_R{i}",
-                companion_id=p.companion_id, user_id=p.user_id,
-                pair=p.pair, side=p.side, size=rung_size,
-                limit_price=r.limit_price, stop_loss=p.stop_loss,
-                rationale="", created_at=p.created_at, expires_at=p.expires_at,
+                companion_id=p.companion_id,
+                user_id=p.user_id,
+                pair=p.pair,
+                side=p.side,
+                size=rung_size,
+                limit_price=r.limit_price,
+                stop_loss=p.stop_loss,
+                rationale="",
+                created_at=p.created_at,
+                expires_at=p.expires_at,
             )
             sub = self.validate_trade(fake)
             if not sub.ok:
@@ -316,6 +323,7 @@ class ProposalValidator:
 # EXECUTORS
 # ════════════════════════════════════════════════════════════════════
 
+
 class MockExecutor:
     """Phase 2 executor \u2014 writes proposal + synthetic fill to journal."""
 
@@ -325,44 +333,65 @@ class MockExecutor:
     def execute_trade(self, proposal: TradeProposal) -> dict:
         self._journal(event="CONFIRMED", proposal=proposal.to_dict())
         # Simulate a quick fill path so the UI can render lifecycle states.
-        self.broadcaster.broadcast_message("companion.trade.executed", {
-            "proposal_id": proposal.proposal_id,
-            "companion_id": proposal.companion_id,
-            "user_id": proposal.user_id,
-            "mock": True,
-            "fill_price": proposal.limit_price,
-            "fill_size": proposal.size,
-            "status": "filled",
-        })
+        self.broadcaster.broadcast_message(
+            "companion.trade.executed",
+            {
+                "proposal_id": proposal.proposal_id,
+                "companion_id": proposal.companion_id,
+                "user_id": proposal.user_id,
+                "mock": True,
+                "fill_price": proposal.limit_price,
+                "fill_size": proposal.size,
+                "status": "filled",
+            },
+        )
         return {"ok": True, "mock": True}
 
     def execute_ladder(self, proposal: LadderProposal) -> dict:
         self._journal(event="LADDER_CONFIRMED", proposal=proposal.to_dict())
-        self.broadcaster.broadcast_message("companion.ladder.executed", {
-            "proposal_id": proposal.proposal_id,
-            "companion_id": proposal.companion_id,
-            "user_id": proposal.user_id,
-            "mock": True,
-            "rungs": [{"limit_price": r.limit_price, "filled": True,
-                       "size": proposal.total_size * r.pct_of_total}
-                      for r in proposal.rungs],
-            "status": "filled",
-        })
+        self.broadcaster.broadcast_message(
+            "companion.ladder.executed",
+            {
+                "proposal_id": proposal.proposal_id,
+                "companion_id": proposal.companion_id,
+                "user_id": proposal.user_id,
+                "mock": True,
+                "rungs": [
+                    {
+                        "limit_price": r.limit_price,
+                        "filled": True,
+                        "size": proposal.total_size * r.pct_of_total,
+                    }
+                    for r in proposal.rungs
+                ],
+                "status": "filled",
+            },
+        )
         return {"ok": True, "mock": True}
 
     def _journal(self, *, event: str, proposal: dict) -> None:
         try:
             with PROPOSALS_LOG.open("a", encoding="utf-8") as f:
-                f.write(json.dumps({
-                    "ts": time.time(), "event": event, "proposal": proposal,
-                }) + "\n")
+                f.write(
+                    json.dumps(
+                        {
+                            "ts": time.time(),
+                            "event": event,
+                            "proposal": proposal,
+                        }
+                    )
+                    + "\n"
+                )
         except Exception as e:
-            import logging; logging.warning(f"Ignored exception: {e}")
+            import logging
+
+            logging.warning(f"Ignored exception: {e}")
 
 
 # ════════════════════════════════════════════════════════════════════
 # HELPERS
 # ════════════════════════════════════════════════════════════════════
+
 
 def new_proposal_id() -> str:
     return f"prop-{uuid.uuid4().hex[:12]}"

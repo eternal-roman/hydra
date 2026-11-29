@@ -1,4 +1,5 @@
 """Provider shim: Anthropic 1.x no longer accepts temperature=."""
+
 import pathlib
 import sys
 
@@ -70,6 +71,7 @@ def test_anthropic_temperature_goes_through_extra_body():
 class _Choice:
     class message:
         content = "xai-ok"
+
     finish_reason = "stop"
 
 

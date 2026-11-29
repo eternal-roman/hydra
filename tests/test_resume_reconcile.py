@@ -4,20 +4,20 @@ Validates _reconcile_stale_placed(): on --resume, PLACED journal entries from
 previous sessions are queried against the exchange and finalized or re-registered.
 """
 
-import sys
 import os
+import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from hydra_agent import HydraAgent
-from hydra_kraken_cli import KrakenCLI
-from hydra_streams import ExecutionStream, FakeExecutionStream
 from hydra_engine import HydraEngine
-
+from hydra_kraken_cli import KrakenCLI
+from hydra_streams import FakeExecutionStream
 
 # ═══════════════════════════════════════════════════════════════
 # Stub helpers
 # ═══════════════════════════════════════════════════════════════
+
 
 class _StubRun:
     def __init__(self, response):
@@ -60,8 +60,7 @@ def _make_agent(journal=None, pairs=None):
     return agent
 
 
-def _make_placed_entry(pair="SOL/USDC", side="BUY", order_id="TX_ABC",
-                        userref=12345, amount=1.0):
+def _make_placed_entry(pair="SOL/USDC", side="BUY", order_id="TX_ABC", userref=12345, amount=1.0):
     """Create a minimal PLACED journal entry."""
     return {
         "placed_at": "2026-04-12T20:00:00Z",
@@ -110,8 +109,8 @@ def _make_filled_entry(pair="SOL/USDC", side="BUY", order_id="TX_DONE"):
 # TESTS
 # ═══════════════════════════════════════════════════════════════
 
-class TestReconcileStalePlaced:
 
+class TestReconcileStalePlaced:
     def test_no_placed_entries_noop(self):
         """Journal with no PLACED entries → no API calls."""
         journal = [_make_filled_entry()]
@@ -145,11 +144,16 @@ class TestReconcileStalePlaced:
         candle_close = 100.0
         exchange_px = 130.50
         eng = HydraEngine(initial_balance=5000.0, asset="SOL/USDC")
-        eng.ingest_candle({
-            "open": candle_close, "high": candle_close + 0.5,
-            "low": candle_close - 0.5, "close": candle_close,
-            "volume": 10.0, "timestamp": 1_700_000_000.0,
-        })
+        eng.ingest_candle(
+            {
+                "open": candle_close,
+                "high": candle_close + 0.5,
+                "low": candle_close - 0.5,
+                "close": candle_close,
+                "volume": 10.0,
+                "timestamp": 1_700_000_000.0,
+            }
+        )
         assert eng.prices[-1] == candle_close
         snap = eng.snapshot_position()
         # Optimistic fill at the candle close, not the exchange price.
@@ -163,10 +167,15 @@ class TestReconcileStalePlaced:
         agent = _make_agent(journal=[entry])
         agent.engines["SOL/USDC"] = eng
 
-        resp = {"TX_FILL": {
-            "status": "closed", "vol_exec": "1.0", "price": str(exchange_px),
-            "fee": "0.065", "closetm": "2026-04-12T20:10:00Z",
-        }}
+        resp = {
+            "TX_FILL": {
+                "status": "closed",
+                "vol_exec": "1.0",
+                "price": str(exchange_px),
+                "fee": "0.065",
+                "closetm": "2026-04-12T20:10:00Z",
+            }
+        }
         stub = _StubRun(resp)
         stub.install()
         try:
@@ -193,10 +202,14 @@ class TestReconcileStalePlaced:
         entry = _make_placed_entry(order_id="TX_PART", amount=2.0)
         agent = _make_agent(journal=[entry])
 
-        resp = {"TX_PART": {
-            "status": "closed", "vol_exec": "0.5", "price": "130.00",
-            "fee": "0.03",
-        }}
+        resp = {
+            "TX_PART": {
+                "status": "closed",
+                "vol_exec": "0.5",
+                "price": "130.00",
+                "fee": "0.03",
+            }
+        }
         stub = _StubRun(resp)
         stub.install()
         try:
@@ -217,9 +230,14 @@ class TestReconcileStalePlaced:
         entry = _make_placed_entry(order_id="TX_CANC", amount=1.0)
         agent = _make_agent(journal=[entry])
 
-        resp = {"TX_CANC": {
-            "status": "canceled", "vol_exec": "0", "price": "0", "fee": "0",
-        }}
+        resp = {
+            "TX_CANC": {
+                "status": "canceled",
+                "vol_exec": "0",
+                "price": "0",
+                "fee": "0",
+            }
+        }
         stub = _StubRun(resp)
         stub.install()
         try:
@@ -240,9 +258,14 @@ class TestReconcileStalePlaced:
         entry = _make_placed_entry(order_id="TX_OPEN", amount=1.0, userref=99999)
         agent = _make_agent(journal=[entry])
 
-        resp = {"TX_OPEN": {
-            "status": "open", "vol_exec": "0", "price": "0", "fee": "0",
-        }}
+        resp = {
+            "TX_OPEN": {
+                "status": "open",
+                "vol_exec": "0",
+                "price": "0",
+                "fee": "0",
+            }
+        }
         stub = _StubRun(resp)
         stub.install()
         try:
@@ -313,10 +336,14 @@ class TestReconcileStalePlaced:
         placed = _make_placed_entry(order_id="TX_NEED")
         agent = _make_agent(journal=[filled, placed])
 
-        resp = {"TX_NEED": {
-            "status": "closed", "vol_exec": "1.0", "price": "130.00",
-            "fee": "0.05",
-        }}
+        resp = {
+            "TX_NEED": {
+                "status": "closed",
+                "vol_exec": "1.0",
+                "price": "130.00",
+                "fee": "0.05",
+            }
+        }
         stub = _StubRun(resp)
         stub.install()
         try:
@@ -341,8 +368,7 @@ class TestReconcileStalePlaced:
 
     def test_batching(self):
         """25 PLACED entries → 2 batch API calls."""
-        entries = [_make_placed_entry(order_id=f"TX_{i:03d}", userref=i)
-                   for i in range(25)]
+        entries = [_make_placed_entry(order_id=f"TX_{i:03d}", userref=i) for i in range(25)]
         agent = _make_agent(journal=entries)
 
         def query_resp(args):
@@ -406,9 +432,14 @@ class TestReconcileStalePlaced:
         e2 = _make_placed_entry(order_id="TX_DUP")
         agent = _make_agent(journal=[e1, e2])
 
-        resp = {"TX_DUP": {
-            "status": "closed", "vol_exec": "1.0", "price": "130.0", "fee": "0.05",
-        }}
+        resp = {
+            "TX_DUP": {
+                "status": "closed",
+                "vol_exec": "1.0",
+                "price": "130.0",
+                "fee": "0.05",
+            }
+        }
         stub = _StubRun(resp)
         stub.install()
         try:
@@ -430,6 +461,7 @@ class TestReconcileStalePlaced:
 # ═══════════════════════════════════════════════════════════════
 # Userref counter persistence (Fix 2 — restart collision prevention)
 # ═══════════════════════════════════════════════════════════════
+
 
 class TestUserrefPersistence:
     """Fix 2: _userref_counter must never re-issue a value still in the
@@ -512,6 +544,7 @@ class TestUserrefPersistence:
         raises (never lowers) _userref_counter."""
         import json as _json
         import tempfile
+
         from hydra_agent import CrossPairCoordinator
 
         # Build a reasonably complete agent for the save/load path.
@@ -569,6 +602,7 @@ class TestUserrefPersistence:
 # RUNNER
 # ═══════════════════════════════════════════════════════════════
 
+
 def run_tests():
     """Simple test runner — no pytest dependency needed."""
     passed = 0
@@ -594,12 +628,13 @@ def run_tests():
                 failed += 1
                 errors.append((test_name, str(e)))
                 import traceback
+
                 print(f"  FAIL  {test_name} (error): {e}")
                 traceback.print_exc()
 
-    print(f"\n  {'='*60}")
-    print(f"  Resume Reconcile Tests: {passed}/{passed+failed} passed, {failed} failed")
-    print(f"  {'='*60}")
+    print(f"\n  {'=' * 60}")
+    print(f"  Resume Reconcile Tests: {passed}/{passed + failed} passed, {failed} failed")
+    print(f"  {'=' * 60}")
 
     if errors:
         print("\n  Failures:")

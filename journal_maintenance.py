@@ -59,8 +59,12 @@ def _dedup_key(entry):
     if order_id:
         return (t, order_id)
     intent = entry.get("intent") or {}
-    return (t, entry.get("pair", ""), entry.get("side", ""),
-            intent.get("amount", 0) if isinstance(intent, dict) else 0)
+    return (
+        t,
+        entry.get("pair", ""),
+        entry.get("side", ""),
+        intent.get("amount", 0) if isinstance(intent, dict) else 0,
+    )
 
 
 def _entry_summary(i, e):
@@ -115,8 +119,11 @@ def cmd_status(args):
             print(f"  {pair}: size={sz}, avg_entry={ae}, balance={bal:.4f}{marker}")
 
     # List non-FILLED entries for quick triage
-    non_filled = [(i, e) for i, e in enumerate(journal)
-                  if e.get("lifecycle", {}).get("state") not in ("FILLED", "PARTIALLY_FILLED")]
+    non_filled = [
+        (i, e)
+        for i, e in enumerate(journal)
+        if e.get("lifecycle", {}).get("state") not in ("FILLED", "PARTIALLY_FILLED")
+    ]
     if non_filled:
         print()
         print(f"Non-fill entries ({len(non_filled)}):")
@@ -133,8 +140,10 @@ def cmd_status(args):
             print(f"WARNING: {len(orphans)} snapshot entries NOT in rolling journal:")
             for e in orphans:
                 lc = e.get("lifecycle", {})
-                print(f"  {e.get('placed_at','?')[:19]}  {e.get('pair','?')}  "
-                      f"{e.get('side','?')}  {lc.get('state','?')}")
+                print(
+                    f"  {e.get('placed_at', '?')[:19]}  {e.get('pair', '?')}  "
+                    f"{e.get('side', '?')}  {lc.get('state', '?')}"
+                )
 
 
 def _do_purge(indexes, dry_run):
@@ -183,7 +192,9 @@ def _do_purge(indexes, dry_run):
 
     if snapshot:
         _atomic_write(SNAPSHOT_PATH, snapshot)
-        print(f"  -> Snapshot: {removed_from_snapshot} removed, {len(snapshot['order_journal'])} remaining")
+        print(
+            f"  -> Snapshot: {removed_from_snapshot} removed, {len(snapshot['order_journal'])} remaining"
+        )
     else:
         print("  -> Snapshot: not available, skipped")
 
@@ -197,8 +208,11 @@ def cmd_purge_failed(args):
         print("Journal not available.")
         return
 
-    indexes = [i for i, e in enumerate(journal)
-               if e.get("lifecycle", {}).get("state") == "PLACEMENT_FAILED"]
+    indexes = [
+        i
+        for i, e in enumerate(journal)
+        if e.get("lifecycle", {}).get("state") == "PLACEMENT_FAILED"
+    ]
 
     if not indexes:
         print("No PLACEMENT_FAILED entries found.")
@@ -244,23 +258,32 @@ def main():
     # Safety check: warn if agent might be running (write ops only)
     if is_write:
         import subprocess
+
         try:
             # PowerShell Get-CimInstance checks actual command lines, not
             # just window titles (which tasklist /V is limited to).
             # Filter to python.exe to avoid self-match (the PowerShell
             # query itself contains "hydra_agent") and IDE/shell noise.
             result = subprocess.run(
-                ["powershell", "-NoProfile", "-Command",
-                 "Get-CimInstance Win32_Process -Filter "
-                 "\"Name = 'python.exe' AND CommandLine like '%hydra_agent%'\" "
-                 "| Select-Object -ExpandProperty ProcessId"],
-                capture_output=True, text=True, timeout=10,
+                [
+                    "powershell",
+                    "-NoProfile",
+                    "-Command",
+                    "Get-CimInstance Win32_Process -Filter "
+                    "\"Name = 'python.exe' AND CommandLine like '%hydra_agent%'\" "
+                    "| Select-Object -ExpandProperty ProcessId",
+                ],
+                capture_output=True,
+                text=True,
+                timeout=10,
             )
-            pids = [line.strip() for line in result.stdout.splitlines()
-                    if line.strip()]
+            pids = [line.strip() for line in result.stdout.splitlines() if line.strip()]
             if pids:
-                print("WARNING: hydra_agent.py appears to be running "
-                      "(PIDs: {}).".format(", ".join(pids)))
+                print(
+                    "WARNING: hydra_agent.py appears to be running (PIDs: {}).".format(
+                        ", ".join(pids)
+                    )
+                )
                 print("The agent overwrites these files from memory every tick.")
                 print("Any changes made now will likely be clobbered.")
                 resp = input("Continue anyway? [y/N] ").strip().lower()
@@ -268,7 +291,11 @@ def main():
                     print("Aborted.")
                     return
         except Exception as e:
-            import logging; logging.warning(f"Ignored exception: {e}")  # Best-effort check; proceed if detection fails
+            import logging
+
+            logging.warning(
+                f"Ignored exception: {e}"
+            )  # Best-effort check; proceed if detection fails
 
     {"status": cmd_status, "purge-failed": cmd_purge_failed, "purge": cmd_purge}[args.command](args)
 

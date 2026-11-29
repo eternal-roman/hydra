@@ -1,12 +1,13 @@
 """LadderWatcher tests \u2014 Phase 4."""
-import sys
+
 import pathlib
+import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from hydra_companions.ladder_watcher import LadderWatcher, ActiveLadder
 from hydra_companions.executor import LadderProposal, LadderRung, new_ladder_id
+from hydra_companions.ladder_watcher import LadderWatcher
 
 
 class StubBroadcaster:
@@ -22,6 +23,7 @@ class StubCLI:
     """Mirrors the real KrakenCLI.cancel_order signature (positional *txids
     only) so the kwargs-call regression fixed in v2.26.2 fails here the way
     it did in production."""
+
     def __init__(self, *, fail=False):
         self.fail = fail
         self.cancels = []
@@ -41,17 +43,37 @@ class StubAgent:
 
 def _ladder(side="buy"):
     return LadderProposal(
-        proposal_id=new_ladder_id(), companion_id="broski", user_id="local",
-        pair="SOL/USDC", side=side, total_size=0.2,
+        proposal_id=new_ladder_id(),
+        companion_id="broski",
+        user_id="local",
+        pair="SOL/USDC",
+        side=side,
+        total_size=0.2,
         rungs=(LadderRung(0.5, 141.0), LadderRung(0.5, 140.0)),
-        stop_loss=138.0, invalidation_price=138.5, rationale="",
+        stop_loss=138.0,
+        invalidation_price=138.5,
+        rationale="",
     )
 
 
 def _placed_rungs():
     return [
-        {"idx": 0, "userref": 111, "size": 0.1, "limit_price": 141.0, "status": "placed", "txid": "TX-1"},
-        {"idx": 1, "userref": 222, "size": 0.1, "limit_price": 140.0, "status": "placed", "txid": "TX-2"},
+        {
+            "idx": 0,
+            "userref": 111,
+            "size": 0.1,
+            "limit_price": 141.0,
+            "status": "placed",
+            "txid": "TX-1",
+        },
+        {
+            "idx": 1,
+            "userref": 222,
+            "size": 0.1,
+            "limit_price": 140.0,
+            "status": "placed",
+            "txid": "TX-2",
+        },
     ]
 
 

@@ -4,10 +4,9 @@ Validates indicators, regime detection, signal generation, position sizing,
 and circuit breaker logic. All tests use deterministic synthetic data.
 """
 
-import sys
-import os
 import math
-
+import os
+import sys
 
 try:  # pragma: no cover - trivial import shim
     import pytest as _pytest
@@ -24,21 +23,32 @@ try:  # pragma: no cover - trivial import shim
     # either runner.
     SkipTest = _pytest.skip.Exception
 except ImportError:  # pytest absent — standalone runner path
+
     class SkipTest(Exception):
         """Raised to skip a test (e.g. missing optional dependency)."""
+
         pass
+
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from hydra_engine import (
-    Indicators, RegimeDetector, SignalGenerator, PositionSizer, HydraEngine,
-    Regime, Strategy, SignalAction, Candle,
-    SIZING_CONSERVATIVE, SIZING_COMPETITION,
+    SIZING_COMPETITION,
+    SIZING_CONSERVATIVE,
+    Candle,
+    HydraEngine,
+    Indicators,
+    PositionSizer,
+    Regime,
+    RegimeDetector,
+    SignalAction,
+    SignalGenerator,
+    Strategy,
 )
-
 
 # ═══════════════════════════════════════════════════════════════
 # HELPER: generate synthetic price data
 # ═══════════════════════════════════════════════════════════════
+
 
 def make_prices(base, changes):
     """Build a price series from a base and list of deltas."""
@@ -52,9 +62,16 @@ def make_candles(prices):
     """Build Candle objects from a price list."""
     candles = []
     for i, p in enumerate(prices):
-        candles.append(Candle(
-            open=p - 0.5, high=p + 1.0, low=p - 1.0, close=p, volume=100.0, timestamp=float(i),
-        ))
+        candles.append(
+            Candle(
+                open=p - 0.5,
+                high=p + 1.0,
+                low=p - 1.0,
+                close=p,
+                volume=100.0,
+                timestamp=float(i),
+            )
+        )
     return candles
 
 
@@ -71,6 +88,7 @@ def make_trending_down(n=100):
 def make_ranging(n=100):
     """Prices that oscillate in a tight range."""
     import math as m
+
     return [100.0 + 2.0 * m.sin(i * 0.3) for i in range(n)]
 
 
@@ -82,6 +100,7 @@ def make_volatile(n=100):
 # ═══════════════════════════════════════════════════════════════
 # 1. INDICATOR TESTS
 # ═══════════════════════════════════════════════════════════════
+
 
 class TestEMA:
     def test_basic(self):
@@ -205,6 +224,7 @@ class TestMACD:
 # 2. REGIME DETECTION TESTS
 # ═══════════════════════════════════════════════════════════════
 
+
 class TestRegimeDetection:
     def test_warmup_returns_ranging(self):
         prices = [100.0] * 20
@@ -238,10 +258,16 @@ class TestRegimeDetection:
         for i in range(20):
             p = calm_prices[-1] + (15.0 if i % 2 == 0 else -15.0)
             calm_prices.append(p)
-            calm_candles.append(Candle(
-                open=p, high=p + 20.0, low=p - 20.0, close=p, volume=100.0,
-                timestamp=float(80 + i),
-            ))
+            calm_candles.append(
+                Candle(
+                    open=p,
+                    high=p + 20.0,
+                    low=p - 20.0,
+                    close=p,
+                    volume=100.0,
+                    timestamp=float(80 + i),
+                )
+            )
         regime = RegimeDetector.detect(calm_candles, calm_prices)
         assert regime == Regime.VOLATILE
 
@@ -249,6 +275,7 @@ class TestRegimeDetection:
 # ═══════════════════════════════════════════════════════════════
 # 3. SIGNAL GENERATION TESTS
 # ═══════════════════════════════════════════════════════════════
+
 
 class TestSignalGeneration:
     def test_warmup_hold(self):
@@ -310,6 +337,7 @@ class TestSignalGeneration:
 # ═══════════════════════════════════════════════════════════════
 # 4. POSITION SIZING TESTS
 # ═══════════════════════════════════════════════════════════════
+
 
 class TestPositionSizer:
     def setup(self):
@@ -404,15 +432,20 @@ class TestPositionSizer:
 # 5. ENGINE INTEGRATION TESTS
 # ═══════════════════════════════════════════════════════════════
 
+
 class TestHydraEngine:
     def test_ingest_and_tick(self):
         engine = HydraEngine(initial_balance=10000, asset="BTC/USD")
         for i in range(60):
-            engine.ingest_candle({
-                "open": 95000 + i, "high": 95100 + i,
-                "low": 94900 + i, "close": 95000 + i * 2,
-                "volume": 100,
-            })
+            engine.ingest_candle(
+                {
+                    "open": 95000 + i,
+                    "high": 95100 + i,
+                    "low": 94900 + i,
+                    "close": 95000 + i * 2,
+                    "volume": 100,
+                }
+            )
         state = engine.tick()
         assert "regime" in state
         assert "strategy" in state
@@ -434,15 +467,28 @@ class TestHydraEngine:
     def test_candle_deduplication(self):
         """Duplicate timestamps update in place instead of appending."""
         engine = HydraEngine(initial_balance=10000, asset="SOL/USDC")
-        engine.ingest_candle({"open": 100, "high": 101, "low": 99, "close": 100, "volume": 50, "timestamp": 1000.0})
+        engine.ingest_candle(
+            {"open": 100, "high": 101, "low": 99, "close": 100, "volume": 50, "timestamp": 1000.0}
+        )
         assert len(engine.candles) == 1
         assert engine.prices[-1] == 100
         # Same timestamp, different close — should update, not append
-        engine.ingest_candle({"open": 100, "high": 102, "low": 98, "close": 105, "volume": 80, "timestamp": 1000.0})
+        engine.ingest_candle(
+            {"open": 100, "high": 102, "low": 98, "close": 105, "volume": 80, "timestamp": 1000.0}
+        )
         assert len(engine.candles) == 1
         assert engine.prices[-1] == 105
         # New timestamp — should append
-        engine.ingest_candle({"open": 105, "high": 106, "low": 104, "close": 105.5, "volume": 60, "timestamp": 1300.0})
+        engine.ingest_candle(
+            {
+                "open": 105,
+                "high": 106,
+                "low": 104,
+                "close": 105.5,
+                "volume": 60,
+                "timestamp": 1300.0,
+            }
+        )
         assert len(engine.candles) == 2
 
     def test_configurable_regime_thresholds(self):
@@ -453,12 +499,20 @@ class TestHydraEngine:
         for i in range(20):
             p = calm[-1] + (10.0 if i % 2 == 0 else -10.0)
             calm.append(p)
-            calm_candles.append(Candle(open=p, high=p+12, low=p-12, close=p, volume=100, timestamp=float(80+i)))
+            calm_candles.append(
+                Candle(
+                    open=p, high=p + 12, low=p - 12, close=p, volume=100, timestamp=float(80 + i)
+                )
+            )
         # With very low multiplier (1.01), small variance triggers VOLATILE
-        regime = RegimeDetector.detect(calm_candles, calm, volatile_atr_mult=1.01, volatile_bb_mult=1.01)
+        regime = RegimeDetector.detect(
+            calm_candles, calm, volatile_atr_mult=1.01, volatile_bb_mult=1.01
+        )
         assert regime == Regime.VOLATILE
         # With very high multiplier, even the spike is not "exceptional" enough
-        regime2 = RegimeDetector.detect(calm_candles, calm, volatile_atr_mult=999.0, volatile_bb_mult=999.0)
+        regime2 = RegimeDetector.detect(
+            calm_candles, calm, volatile_atr_mult=999.0, volatile_bb_mult=999.0
+        )
         assert regime2 != Regime.VOLATILE
 
     def test_atr_pct_series_length(self):
@@ -485,10 +539,16 @@ class TestHydraEngine:
             prices.append(150.0 + 8.0 * math.sin(i * 0.5))
         candles = []
         for i, p in enumerate(prices):
-            candles.append(Candle(
-                open=p - 4.0, high=p + 5.0, low=p - 5.0, close=p,
-                volume=100.0, timestamp=float(i),
-            ))
+            candles.append(
+                Candle(
+                    open=p - 4.0,
+                    high=p + 5.0,
+                    low=p - 5.0,
+                    close=p,
+                    volume=100.0,
+                    timestamp=float(i),
+                )
+            )
         regime = RegimeDetector.detect(candles, prices)
         # With adaptive detection, steady high-vol should be RANGING (or TREND),
         # NOT perpetually VOLATILE
@@ -500,18 +560,30 @@ class TestHydraEngine:
         prices = [50000.0 + 50.0 * math.sin(i * 0.2) for i in range(80)]
         candles = []
         for i, p in enumerate(prices):
-            candles.append(Candle(
-                open=p - 100, high=p + 200, low=p - 200, close=p,
-                volume=100.0, timestamp=float(i),
-            ))
+            candles.append(
+                Candle(
+                    open=p - 100,
+                    high=p + 200,
+                    low=p - 200,
+                    close=p,
+                    volume=100.0,
+                    timestamp=float(i),
+                )
+            )
         # 20 spiking candles (ATR jumps 5x)
         for i in range(20):
             p = prices[-1] + (2000 if i % 2 == 0 else -2000)
             prices.append(p)
-            candles.append(Candle(
-                open=p, high=p + 3000, low=p - 3000, close=p,
-                volume=100.0, timestamp=float(80 + i),
-            ))
+            candles.append(
+                Candle(
+                    open=p,
+                    high=p + 3000,
+                    low=p - 3000,
+                    close=p,
+                    volume=100.0,
+                    timestamp=float(80 + i),
+                )
+            )
         regime = RegimeDetector.detect(candles, prices)
         assert regime == Regime.VOLATILE
 
@@ -521,10 +593,16 @@ class TestHydraEngine:
         prices = [100.0 + 0.01 * i for i in range(100)]
         candles = []
         for i, p in enumerate(prices):
-            candles.append(Candle(
-                open=p, high=p + 2.0, low=p - 2.0, close=p,
-                volume=100.0, timestamp=float(i),
-            ))
+            candles.append(
+                Candle(
+                    open=p,
+                    high=p + 2.0,
+                    low=p - 2.0,
+                    close=p,
+                    volume=100.0,
+                    timestamp=float(i),
+                )
+            )
         regime = RegimeDetector.detect(candles, prices)
         assert regime != Regime.VOLATILE
 
@@ -534,10 +612,16 @@ class TestHydraEngine:
         prices = [1.000 + 0.0001 * math.sin(i * 0.3) for i in range(100)]
         candles = []
         for i, p in enumerate(prices):
-            candles.append(Candle(
-                open=p, high=p + 0.0002, low=p - 0.0002, close=p,
-                volume=100.0, timestamp=float(i),
-            ))
+            candles.append(
+                Candle(
+                    open=p,
+                    high=p + 0.0002,
+                    low=p - 0.0002,
+                    close=p,
+                    volume=100.0,
+                    timestamp=float(i),
+                )
+            )
         regime = RegimeDetector.detect(candles, prices)
         assert regime != Regime.VOLATILE
 
@@ -548,14 +632,42 @@ class TestHydraEngine:
         bar is already old is closed.
         """
         import time as _time
+
         engine = HydraEngine(initial_balance=10000, asset="SOL/USDC", candle_interval=5)
-        engine.ingest_candle({"open": 100, "high": 101, "low": 99, "close": 100, "volume": 50, "timestamp": _time.time()})
+        engine.ingest_candle(
+            {
+                "open": 100,
+                "high": 101,
+                "low": 99,
+                "close": 100,
+                "volume": 50,
+                "timestamp": _time.time(),
+            }
+        )
         assert engine._candle_status() == "forming"
-        engine.ingest_candle({"open": 50, "high": 51, "low": 49, "close": 50, "volume": 50, "timestamp": _time.time() - 600})
+        engine.ingest_candle(
+            {
+                "open": 50,
+                "high": 51,
+                "low": 49,
+                "close": 50,
+                "volume": 50,
+                "timestamp": _time.time() - 600,
+            }
+        )
         assert engine.prices[-1] == 100
         assert engine._candle_status() == "forming"
         older = HydraEngine(initial_balance=10000, asset="SOL/USDC", candle_interval=5)
-        older.ingest_candle({"open": 100, "high": 101, "low": 99, "close": 100, "volume": 50, "timestamp": _time.time() - 600})
+        older.ingest_candle(
+            {
+                "open": 100,
+                "high": 101,
+                "low": 99,
+                "close": 100,
+                "volume": 50,
+                "timestamp": _time.time() - 600,
+            }
+        )
         assert older._candle_status() == "closed"
 
     def test_circuit_breaker(self):
@@ -565,34 +677,51 @@ class TestHydraEngine:
         engine.balance = 8000  # 20% loss
         engine.position.size = 0
         for i in range(60):
-            engine.ingest_candle({
-                "open": 50000, "high": 50100, "low": 49900, "close": 50000, "volume": 100,
-            })
+            engine.ingest_candle(
+                {
+                    "open": 50000,
+                    "high": 50100,
+                    "low": 49900,
+                    "close": 50000,
+                    "volume": 100,
+                }
+            )
         state = engine.tick()
         assert state["halted"] is True
         assert "CIRCUIT BREAKER" in state["halt_reason"]
 
     def test_buy_updates_position(self):
         # hold_through default ON blocks MR/RANGING buys — base-path test
-        engine = HydraEngine(
-            initial_balance=10000, asset="SOL/USDC", hold_through=False
-        )
+        engine = HydraEngine(initial_balance=10000, asset="SOL/USDC", hold_through=False)
         # Phase 1: stable ranging to establish Bollinger Bands
         import random
+
         rng = random.Random(42)
         for i in range(55):
             p = 100.0 + rng.uniform(-0.3, 0.3)
-            engine.ingest_candle({
-                "open": p - 0.1, "high": p + 0.2, "low": p - 0.2, "close": p, "volume": 100,
-            })
+            engine.ingest_candle(
+                {
+                    "open": p - 0.1,
+                    "high": p + 0.2,
+                    "low": p - 0.2,
+                    "close": p,
+                    "volume": 100,
+                }
+            )
             engine.tick()
         # Phase 2: price dips below BB lower with RSI < 35 to trigger mean reversion BUY
         p = 100.0
         for i in range(20):
             p -= 0.5
-            engine.ingest_candle({
-                "open": p + 0.1, "high": p + 0.2, "low": p - 0.2, "close": p, "volume": 100,
-            })
+            engine.ingest_candle(
+                {
+                    "open": p + 0.1,
+                    "high": p + 0.2,
+                    "low": p - 0.2,
+                    "close": p,
+                    "volume": 100,
+                }
+            )
             engine.tick()
         # Engine should have opened a position via mean reversion buy
         assert engine.position.size > 0, "Expected position to be open"
@@ -602,18 +731,30 @@ class TestHydraEngine:
     def test_candle_memory_bound(self):
         engine = HydraEngine(initial_balance=10000, asset="BTC/USD")
         for i in range(500):
-            engine.ingest_candle({
-                "open": 95000, "high": 95100, "low": 94900, "close": 95000, "volume": 100,
-            })
+            engine.ingest_candle(
+                {
+                    "open": 95000,
+                    "high": 95100,
+                    "low": 94900,
+                    "close": 95000,
+                    "volume": 100,
+                }
+            )
         assert len(engine.candles) <= engine.MAX_CANDLES
         assert len(engine.prices) <= engine.MAX_CANDLES
 
     def test_performance_report(self):
         engine = HydraEngine(initial_balance=10000, asset="BTC/USD")
         for i in range(60):
-            engine.ingest_candle({
-                "open": 95000, "high": 95100, "low": 94900, "close": 95000, "volume": 100,
-            })
+            engine.ingest_candle(
+                {
+                    "open": 95000,
+                    "high": 95100,
+                    "low": 94900,
+                    "close": 95000,
+                    "volume": 100,
+                }
+            )
             engine.tick()
         report = engine.get_performance_report()
         assert "HYDRA PERFORMANCE REPORT" in report
@@ -623,9 +764,15 @@ class TestHydraEngine:
     def test_state_has_candles(self):
         engine = HydraEngine(initial_balance=10000, asset="SOL/USDC")
         for i in range(30):
-            engine.ingest_candle({
-                "open": 80.0, "high": 81.0, "low": 79.0, "close": 80.0, "volume": 100,
-            })
+            engine.ingest_candle(
+                {
+                    "open": 80.0,
+                    "high": 81.0,
+                    "low": 79.0,
+                    "close": 80.0,
+                    "volume": 100,
+                }
+            )
         state = engine.tick()
         assert len(state["candles"]) == 30
         assert "o" in state["candles"][0]
@@ -637,9 +784,15 @@ class TestHydraEngine:
         engine = HydraEngine(initial_balance=10000, asset="SOL/USDC")
         # Feed enough candle data for indicators
         for i in range(60):
-            engine.ingest_candle({
-                "open": 100.0, "high": 101.0, "low": 99.0, "close": 100.0, "volume": 100,
-            })
+            engine.ingest_candle(
+                {
+                    "open": 100.0,
+                    "high": 101.0,
+                    "low": 99.0,
+                    "close": 100.0,
+                    "volume": 100,
+                }
+            )
         # Manually set a position (bought at 90, now at 100 → profitable)
         engine.position.size = 10.0
         engine.position.avg_entry = 90.0
@@ -660,13 +813,20 @@ class TestSnapshotAndRollback:
         """Create engine with enough candle data for trading."""
         engine = HydraEngine(initial_balance=balance, asset=asset)
         import random
+
         rng = random.Random(99)
         for i in range(55):
             p = 100.0 + rng.uniform(-0.3, 0.3)
-            engine.ingest_candle({
-                "open": p - 0.1, "high": p + 0.2, "low": p - 0.2,
-                "close": p, "volume": 100, "timestamp": float(i),
-            })
+            engine.ingest_candle(
+                {
+                    "open": p - 0.1,
+                    "high": p + 0.2,
+                    "low": p - 0.2,
+                    "close": p,
+                    "volume": 100,
+                    "timestamp": float(i),
+                }
+            )
         return engine
 
     def test_snapshot_position_roundtrip(self):
@@ -718,10 +878,16 @@ class TestSnapshotAndRollback:
         engine.position.params_at_entry = engine.snapshot_params()
         engine.balance = 9100.0
         for i in range(60):
-            engine.ingest_candle({
-                "open": 100.0, "high": 101.0, "low": 99.0, "close": 100.0,
-                "volume": 100, "timestamp": float(i),
-            })
+            engine.ingest_candle(
+                {
+                    "open": 100.0,
+                    "high": 101.0,
+                    "low": 99.0,
+                    "close": 100.0,
+                    "volume": 100,
+                    "timestamp": float(i),
+                }
+            )
 
         # Mid-confidence SELL (0.66 > min_confidence=0.65) — used to do 50%,
         # now full-closes. Win/loss is counted because the position is closed.
@@ -736,10 +902,16 @@ class TestSnapshotAndRollback:
         """Full round trip (BUY → SELL close) with profit counts as WIN."""
         engine = HydraEngine(initial_balance=10000, asset="SOL/USDC")
         for i in range(60):
-            engine.ingest_candle({
-                "open": 100.0, "high": 101.0, "low": 99.0, "close": 100.0,
-                "volume": 100, "timestamp": float(i),
-            })
+            engine.ingest_candle(
+                {
+                    "open": 100.0,
+                    "high": 101.0,
+                    "low": 99.0,
+                    "close": 100.0,
+                    "volume": 100,
+                    "timestamp": float(i),
+                }
+            )
         # Simulate a profitable trade
         engine.position.size = 1.0
         engine.position.avg_entry = 90.0
@@ -756,10 +928,16 @@ class TestSnapshotAndRollback:
         """Full close with loss counts as LOSS."""
         engine = HydraEngine(initial_balance=10000, asset="SOL/USDC")
         for i in range(60):
-            engine.ingest_candle({
-                "open": 100.0, "high": 101.0, "low": 99.0, "close": 100.0,
-                "volume": 100, "timestamp": float(i),
-            })
+            engine.ingest_candle(
+                {
+                    "open": 100.0,
+                    "high": 101.0,
+                    "low": 99.0,
+                    "close": 100.0,
+                    "volume": 100,
+                    "timestamp": float(i),
+                }
+            )
         engine.position.size = 1.0
         engine.position.avg_entry = 110.0  # entry above current price = loss
         engine.position.params_at_entry = engine.snapshot_params()
@@ -774,10 +952,16 @@ class TestSnapshotAndRollback:
         """Break-even trade (P&L == 0) counts as loss per industry standard."""
         engine = HydraEngine(initial_balance=10000, asset="SOL/USDC")
         for i in range(60):
-            engine.ingest_candle({
-                "open": 100.0, "high": 101.0, "low": 99.0, "close": 100.0,
-                "volume": 100, "timestamp": float(i),
-            })
+            engine.ingest_candle(
+                {
+                    "open": 100.0,
+                    "high": 101.0,
+                    "low": 99.0,
+                    "close": 100.0,
+                    "volume": 100,
+                    "timestamp": float(i),
+                }
+            )
         engine.position.size = 1.0
         engine.position.avg_entry = 100.0  # same as current price = break-even
         engine.position.params_at_entry = engine.snapshot_params()
@@ -794,10 +978,16 @@ class TestSnapshotAndRollback:
         """Rollback restores equity_history, peak_equity, and max_drawdown."""
         engine = HydraEngine(initial_balance=10000, asset="SOL/USDC")
         for i in range(60):
-            engine.ingest_candle({
-                "open": 100.0, "high": 101.0, "low": 99.0, "close": 100.0,
-                "volume": 100, "timestamp": float(i),
-            })
+            engine.ingest_candle(
+                {
+                    "open": 100.0,
+                    "high": 101.0,
+                    "low": 99.0,
+                    "close": 100.0,
+                    "volume": 100,
+                    "timestamp": float(i),
+                }
+            )
         snap = engine.snapshot_position()
         orig_eq_len = len(engine.equity_history)
         orig_peak = engine.peak_equity
@@ -818,14 +1008,18 @@ class TestSnapshotAndRollback:
     def test_rollback_restores_after_failed_buy(self):
         """Simulates engine commit + rollback for a failed BUY order."""
         # hold_through default ON would re-apply rails on execute_signal
-        engine = HydraEngine(
-            initial_balance=10000, asset="SOL/USDC", hold_through=False
-        )
+        engine = HydraEngine(initial_balance=10000, asset="SOL/USDC", hold_through=False)
         for i in range(60):
-            engine.ingest_candle({
-                "open": 100.0, "high": 101.0, "low": 99.0, "close": 100.0,
-                "volume": 100, "timestamp": float(i),
-            })
+            engine.ingest_candle(
+                {
+                    "open": 100.0,
+                    "high": 101.0,
+                    "low": 99.0,
+                    "close": 100.0,
+                    "volume": 100,
+                    "timestamp": float(i),
+                }
+            )
 
         # Snapshot before trade
         snap = engine.snapshot_position()
@@ -851,10 +1045,16 @@ class TestSnapshotAndRollback:
         """Simulates engine commit + rollback for a failed SELL order."""
         engine = HydraEngine(initial_balance=10000, asset="SOL/USDC")
         for i in range(60):
-            engine.ingest_candle({
-                "open": 100.0, "high": 101.0, "low": 99.0, "close": 100.0,
-                "volume": 100, "timestamp": float(i),
-            })
+            engine.ingest_candle(
+                {
+                    "open": 100.0,
+                    "high": 101.0,
+                    "low": 99.0,
+                    "close": 100.0,
+                    "volume": 100,
+                    "timestamp": float(i),
+                }
+            )
         engine.position.size = 5.0
         engine.position.avg_entry = 95.0
         engine.position.params_at_entry = engine.snapshot_params()
@@ -884,10 +1084,16 @@ class TestSnapshotAndRollback:
         holds."""
         engine = HydraEngine(initial_balance=10000, asset="SOL/USDC")
         for i in range(60):
-            engine.ingest_candle({
-                "open": 100.0, "high": 101.0, "low": 99.0, "close": 100.0,
-                "volume": 100, "timestamp": float(i),
-            })
+            engine.ingest_candle(
+                {
+                    "open": 100.0,
+                    "high": 101.0,
+                    "low": 99.0,
+                    "close": 100.0,
+                    "volume": 100,
+                    "timestamp": float(i),
+                }
+            )
         engine.position.size = 10.0
         engine.position.avg_entry = 90.0
         engine.position.params_at_entry = engine.snapshot_params()
@@ -901,7 +1107,10 @@ class TestSnapshotAndRollback:
         # half of the order actually filled on the exchange — reconcile to
         # reflect reality (5 units sold, 5 units still held).
         engine.reconcile_partial_fill(
-            side="SELL", placed_amount=10.0, vol_exec=5.0, limit_price=100.0,
+            side="SELL",
+            placed_amount=10.0,
+            vol_exec=5.0,
+            limit_price=100.0,
             pre_trade_snapshot=snap1,
         )
         assert engine.position.size == 5.0, "5 units remain after partial fill"
@@ -944,10 +1153,12 @@ class TestCompetitionMode:
 # 6. BRAIN TESTS (no API key needed — tests fallback behavior)
 # ═══════════════════════════════════════════════════════════════
 
+
 def _brain_available():
     """Check if brain dependencies (anthropic or openai SDK) are installed."""
     try:
         from hydra_brain import HAS_ANTHROPIC, HAS_OPENAI
+
         return HAS_ANTHROPIC or HAS_OPENAI
     except ImportError:
         return False
@@ -970,9 +1181,30 @@ class TestBrain:
             "strategy": "MOMENTUM",
             "signal": {"action": action, "confidence": confidence, "reason": "Test signal"},
             "position": {"size": 0, "avg_entry": 0, "unrealized_pnl": 0},
-            "portfolio": {"balance": 1000, "equity": 1000, "pnl_pct": 0, "max_drawdown_pct": 0, "peak_equity": 1000},
-            "performance": {"total_trades": 5, "win_count": 3, "loss_count": 2, "win_rate_pct": 60, "sharpe_estimate": 1.5},
-            "indicators": {"rsi": 55, "macd_line": 0.3, "macd_signal": -0.2, "macd_histogram": 0.5, "bb_upper": 105, "bb_middle": 100, "bb_lower": 95, "bb_width": 0.1},
+            "portfolio": {
+                "balance": 1000,
+                "equity": 1000,
+                "pnl_pct": 0,
+                "max_drawdown_pct": 0,
+                "peak_equity": 1000,
+            },
+            "performance": {
+                "total_trades": 5,
+                "win_count": 3,
+                "loss_count": 2,
+                "win_rate_pct": 60,
+                "sharpe_estimate": 1.5,
+            },
+            "indicators": {
+                "rsi": 55,
+                "macd_line": 0.3,
+                "macd_signal": -0.2,
+                "macd_histogram": 0.5,
+                "bb_upper": 105,
+                "bb_middle": 100,
+                "bb_lower": 95,
+                "bb_width": 0.1,
+            },
             "trend": {"ema20": 101.0, "ema50": 99.5},
             "volatility": {"atr": 2.5, "atr_pct": 2.5},
             "volume": {"current": 150.0, "avg_20": 120.0},
@@ -984,6 +1216,7 @@ class TestBrain:
     def test_fallback_decision(self):
         self._skip_if_no_sdk()
         from hydra_brain import HydraBrain
+
         # Create brain with dummy key (won't actually call API)
         brain = HydraBrain(anthropic_key="sk-ant-test-fake-key")
         state = self._make_state("BUY", 0.72)
@@ -998,6 +1231,7 @@ class TestBrain:
     def test_fallback_preserves_hold(self):
         self._skip_if_no_sdk()
         from hydra_brain import HydraBrain
+
         brain = HydraBrain(anthropic_key="sk-ant-test-fake-key")
         state = self._make_state("HOLD", 0.3)
         brain.api_available = False
@@ -1008,6 +1242,7 @@ class TestBrain:
     def test_budget_guard(self):
         self._skip_if_no_sdk()
         from hydra_brain import HydraBrain
+
         brain = HydraBrain(anthropic_key="sk-ant-test-fake-key", max_daily_cost=0.0)
         state = self._make_state("BUY", 0.8)
         decision = brain.deliberate(state)
@@ -1016,6 +1251,7 @@ class TestBrain:
     def test_get_stats(self):
         self._skip_if_no_sdk()
         from hydra_brain import HydraBrain
+
         brain = HydraBrain(anthropic_key="sk-ant-test-fake-key")
         stats = brain.get_stats()
         assert "active" in stats
@@ -1027,15 +1263,16 @@ class TestBrain:
     def test_json_parser(self):
         self._skip_if_no_sdk()
         from hydra_brain import HydraBrain
+
         brain = HydraBrain(anthropic_key="sk-ant-test-fake-key")
         # Direct JSON
         assert brain._parse_json('{"a": 1}') == {"a": 1}
         # Wrapped in markdown
         assert brain._parse_json('```json\n{"a": 1}\n```') == {"a": 1}
         # Invalid
-        assert brain._parse_json('not json') is None
+        assert brain._parse_json("not json") is None
         # Empty
-        assert brain._parse_json('') is None
+        assert brain._parse_json("") is None
 
     def test_json_parser_prose_wrapped_nested(self):
         """Prose-wrapped NESTED JSON must return
@@ -1043,17 +1280,19 @@ class TestBrain:
         fallback returned {"p_up": ...} and dropped force_hold/decision)."""
         self._skip_if_no_sdk()
         from hydra_brain import HydraBrain
+
         brain = HydraBrain(anthropic_key="sk-ant-test-fake-key")
-        text = ('Here is my analysis:\n'
-                '{"thesis": "up", "scenario": {"p_up": 0.6, "p_down": 0.4}, '
-                '"force_hold": true}\nHope that helps.')
+        text = (
+            "Here is my analysis:\n"
+            '{"thesis": "up", "scenario": {"p_up": 0.6, "p_down": 0.4}, '
+            '"force_hold": true}\nHope that helps.'
+        )
         out = brain._parse_json(text)
         assert out is not None
         assert out.get("force_hold") is True, out
         assert "scenario" in out and "thesis" in out
         # Braces inside strings must not break balance tracking
-        out2 = brain._parse_json(
-            'note {"reason": "range {20-45} rsi", "decision": "CONFIRM"} end')
+        out2 = brain._parse_json('note {"reason": "range {20-45} rsi", "decision": "CONFIRM"} end')
         assert out2 is not None and out2["decision"] == "CONFIRM"
         # Invalid first object, valid second — parser recovers
         assert brain._parse_json('{broken} then {"ok": 1}') == {"ok": 1}
@@ -1061,6 +1300,7 @@ class TestBrain:
     def test_prompt_builders(self):
         self._skip_if_no_sdk()
         from hydra_brain import HydraBrain
+
         brain = HydraBrain(anthropic_key="sk-ant-test-fake-key")
         state = self._make_state()
         prompt = brain._build_analyst_prompt(state)
@@ -1068,7 +1308,9 @@ class TestBrain:
         assert "TREND_UP" in prompt
         assert "RSI=" in prompt
 
-        risk_prompt = brain._build_risk_prompt(state, {"thesis": "test", "conviction": 0.7, "signal_agreement": True, "concern": None})
+        risk_prompt = brain._build_risk_prompt(
+            state, {"thesis": "test", "conviction": 0.7, "signal_agreement": True, "concern": None}
+        )
         assert "ENGINE SIGNAL" in risk_prompt
         assert "QUANT THESIS" in risk_prompt  # v2.14 renamed from "ANALYST THESIS"
         # New fields from enriched prompts
@@ -1090,10 +1332,15 @@ class TestBrain:
         """Indicators dict includes MACD line, signal, and histogram."""
         engine = HydraEngine(initial_balance=10000, asset="SOL/USDC")
         for i in range(60):
-            engine.ingest_candle({
-                "open": 100 + i * 0.1, "high": 101 + i * 0.1,
-                "low": 99 + i * 0.1, "close": 100 + i * 0.1, "volume": 100,
-            })
+            engine.ingest_candle(
+                {
+                    "open": 100 + i * 0.1,
+                    "high": 101 + i * 0.1,
+                    "low": 99 + i * 0.1,
+                    "close": 100 + i * 0.1,
+                    "volume": 100,
+                }
+            )
         state = engine.tick()
         ind = state["indicators"]
         assert "macd_line" in ind
@@ -1104,15 +1351,28 @@ class TestBrain:
         """Decision history is keyed per pair, not a shared flat list."""
         self._skip_if_no_sdk()
         from hydra_brain import HydraBrain
+
         brain = HydraBrain(anthropic_key="sk-ant-test-fake-key")
         # decision_history should be a dict (per-pair), not a list
         assert isinstance(brain.decision_history, dict)
         # Simulate recording decisions for different pairs
         brain.decision_history["SOL/USDC"] = [
-            {"tick": 1, "action": "CONFIRM", "signal": "BUY", "conviction": 0.7, "escalated": False},
+            {
+                "tick": 1,
+                "action": "CONFIRM",
+                "signal": "BUY",
+                "conviction": 0.7,
+                "escalated": False,
+            },
         ]
         brain.decision_history["BTC/USDC"] = [
-            {"tick": 1, "action": "OVERRIDE", "signal": "HOLD", "conviction": 0.3, "escalated": True},
+            {
+                "tick": 1,
+                "action": "OVERRIDE",
+                "signal": "HOLD",
+                "conviction": 0.3,
+                "escalated": True,
+            },
         ]
         # Verify per-pair isolation
         assert len(brain.decision_history["SOL/USDC"]) == 1
@@ -1126,9 +1386,11 @@ class TestBrain:
         assert "CONFIRM BUY" in prompt
         assert "OVERRIDE HOLD" not in prompt  # BTC/USDC history should not leak
 
+
 # ═══════════════════════════════════════════════════════════════
 # TEST: HF-002 — execute_signal must respect halted engine
 # ═══════════════════════════════════════════════════════════════
+
 
 class TestHaltedEngineExecuteSignal:
     """Regression tests for HF-002 (execute_signal bypasses halt check).
@@ -1141,18 +1403,22 @@ class TestHaltedEngineExecuteSignal:
 
     def _halted_engine(self):
         from hydra_engine import HydraEngine
+
         # hold_through default ON would convert mid-TREND_UP SELL → HOLD
-        eng = HydraEngine(
-            initial_balance=100.0, asset="SOL/USDC", hold_through=False
-        )
+        eng = HydraEngine(initial_balance=100.0, asset="SOL/USDC", hold_through=False)
         # Seed enough candles to pass warmup
         for i in range(60):
             price = 100.0 + i * 0.1
-            eng.ingest_candle({
-                "open": price, "high": price, "low": price,
-                "close": price, "volume": 100.0,
-                "timestamp": float(1700000000 + i * 300),
-            })
+            eng.ingest_candle(
+                {
+                    "open": price,
+                    "high": price,
+                    "low": price,
+                    "close": price,
+                    "volume": 100.0,
+                    "timestamp": float(1700000000 + i * 300),
+                }
+            )
         eng.halted = True
         eng.halt_reason = "test: simulated circuit breaker"
         return eng
@@ -1185,6 +1451,7 @@ class TestHaltedEngineExecuteSignal:
 # v2.11.0 — informational-only (tradable=False) engine guard
 # ═══════════════════════════════════════════════════════════════
 
+
 class TestTradableFlag:
     """Verifies HydraEngine's `tradable` gate (v2.11.0).
 
@@ -1199,11 +1466,16 @@ class TestTradableFlag:
         # Enough candles to clear warmup + enable sizer logic.
         for i in range(60):
             price = 0.0011 + i * 0.000001
-            eng.ingest_candle({
-                "open": price, "high": price, "low": price,
-                "close": price, "volume": 100.0,
-                "timestamp": float(1700000000 + i * 300),
-            })
+            eng.ingest_candle(
+                {
+                    "open": price,
+                    "high": price,
+                    "low": price,
+                    "close": price,
+                    "volume": 100.0,
+                    "timestamp": float(1700000000 + i * 300),
+                }
+            )
         return eng
 
     def test_default_tradable_true(self):
@@ -1221,18 +1493,26 @@ class TestTradableFlag:
     def test_execute_signal_sell_flattens_when_not_tradable(self):
         """PR-A: tradable=False blocks entries only. SELL must flatten."""
         import os
+
         os.environ["HYDRA_HOLD_THROUGH"] = "0"
         eng = HydraEngine(
-            initial_balance=1.0, asset="SOL/BTC", tradable=False,
+            initial_balance=1.0,
+            asset="SOL/BTC",
+            tradable=False,
             hold_through=False,
         )
         for i in range(60):
             price = 0.0011 + i * 0.000001
-            eng.ingest_candle({
-                "open": price, "high": price, "low": price,
-                "close": price, "volume": 100.0,
-                "timestamp": float(1700000000 + i * 300),
-            })
+            eng.ingest_candle(
+                {
+                    "open": price,
+                    "high": price,
+                    "low": price,
+                    "close": price,
+                    "volume": 100.0,
+                    "timestamp": float(1700000000 + i * 300),
+                }
+            )
         eng.position.size = 0.5
         eng.position.avg_entry = 0.001
         result = eng.execute_signal("SELL", 0.85, "test")
@@ -1260,10 +1540,15 @@ class TestTradableFlag:
         eng.balance = 8000
         eng.position.size = 0
         for i in range(60):
-            eng.ingest_candle({
-                "open": 50000, "high": 50100, "low": 49900,
-                "close": 50000, "volume": 100,
-            })
+            eng.ingest_candle(
+                {
+                    "open": 50000,
+                    "high": 50100,
+                    "low": 49900,
+                    "close": 50000,
+                    "volume": 100,
+                }
+            )
         state = eng.tick()
         assert state["halted"] is True
 
@@ -1304,6 +1589,7 @@ class TestTradableFlag:
 # TEST: HF-004 — snapshot_runtime/restore_runtime round-trip for trades
 # ═══════════════════════════════════════════════════════════════
 
+
 class TestSnapshotTradesRoundTrip:
     """Regression tests for HF-004 (trades list lost on --resume).
 
@@ -1314,33 +1600,65 @@ class TestSnapshotTradesRoundTrip:
     """
 
     def _make_engine_with_trades(self):
+
         from hydra_engine import HydraEngine, Trade
-        import time as _time
+
         eng = HydraEngine(initial_balance=100.0, asset="SOL/USDC")
         # Seed candles for price history
         for i in range(10):
             price = 100.0 + i
-            eng.ingest_candle({
-                "open": price, "high": price, "low": price,
-                "close": price, "volume": 100.0,
-                "timestamp": float(1700000000 + i * 300),
-            })
+            eng.ingest_candle(
+                {
+                    "open": price,
+                    "high": price,
+                    "low": price,
+                    "close": price,
+                    "volume": 100.0,
+                    "timestamp": float(1700000000 + i * 300),
+                }
+            )
         # Manually append trades
-        eng.trades.append(Trade(
-            action="BUY", asset="SOL/USDC", price=100.0, amount=0.5,
-            value=50.0, reason="test buy", confidence=0.75, strategy="MOMENTUM",
-            timestamp=1700000000.0,
-        ))
-        eng.trades.append(Trade(
-            action="SELL", asset="SOL/USDC", price=110.0, amount=0.5,
-            value=55.0, reason="test sell", confidence=0.80, strategy="MOMENTUM",
-            timestamp=1700000300.0, profit=5.0,
-        ))
-        eng.trades.append(Trade(
-            action="BUY", asset="SOL/USDC", price=108.0, amount=0.3,
-            value=32.4, reason="second buy", confidence=0.65, strategy="MEAN_REVERSION",
-            timestamp=1700000600.0, params_at_entry={"ema_short": 20, "ema_long": 50},
-        ))
+        eng.trades.append(
+            Trade(
+                action="BUY",
+                asset="SOL/USDC",
+                price=100.0,
+                amount=0.5,
+                value=50.0,
+                reason="test buy",
+                confidence=0.75,
+                strategy="MOMENTUM",
+                timestamp=1700000000.0,
+            )
+        )
+        eng.trades.append(
+            Trade(
+                action="SELL",
+                asset="SOL/USDC",
+                price=110.0,
+                amount=0.5,
+                value=55.0,
+                reason="test sell",
+                confidence=0.80,
+                strategy="MOMENTUM",
+                timestamp=1700000300.0,
+                profit=5.0,
+            )
+        )
+        eng.trades.append(
+            Trade(
+                action="BUY",
+                asset="SOL/USDC",
+                price=108.0,
+                amount=0.3,
+                value=32.4,
+                reason="second buy",
+                confidence=0.65,
+                strategy="MEAN_REVERSION",
+                timestamp=1700000600.0,
+                params_at_entry={"ema_short": 20, "ema_long": 50},
+            )
+        )
         eng.total_trades = 1
         eng.win_count = 1
         eng.loss_count = 0
@@ -1357,8 +1675,19 @@ class TestSnapshotTradesRoundTrip:
         snap = eng.snapshot_runtime()
         t0 = snap["trades"][0]
         # Every Trade field must be present
-        for key in ("action", "asset", "price", "amount", "value", "reason",
-                     "confidence", "strategy", "timestamp", "profit", "params_at_entry"):
+        for key in (
+            "action",
+            "asset",
+            "price",
+            "amount",
+            "value",
+            "reason",
+            "confidence",
+            "strategy",
+            "timestamp",
+            "profit",
+            "params_at_entry",
+        ):
             assert key in t0, f"trade dict missing key {key!r}"
         assert t0["action"] == "BUY"
         assert t0["price"] == 100.0
@@ -1366,6 +1695,7 @@ class TestSnapshotTradesRoundTrip:
 
     def test_restore_runtime_rebuilds_trades(self):
         from hydra_engine import HydraEngine
+
         eng = self._make_engine_with_trades()
         snap = eng.snapshot_runtime()
 
@@ -1386,6 +1716,7 @@ class TestSnapshotTradesRoundTrip:
 
     def test_restore_runtime_preserves_profit_field(self):
         from hydra_engine import HydraEngine
+
         eng = self._make_engine_with_trades()
         snap = eng.snapshot_runtime()
         fresh = HydraEngine(initial_balance=100.0, asset="SOL/USDC")
@@ -1395,6 +1726,7 @@ class TestSnapshotTradesRoundTrip:
 
     def test_restore_runtime_preserves_params_at_entry(self):
         from hydra_engine import HydraEngine
+
         eng = self._make_engine_with_trades()
         snap = eng.snapshot_runtime()
         fresh = HydraEngine(initial_balance=100.0, asset="SOL/USDC")
@@ -1406,19 +1738,29 @@ class TestSnapshotTradesRoundTrip:
         """A snapshot from before the HF-004 fix has no 'trades' key. Restore
         must silently fall back to an empty list without crashing."""
         from hydra_engine import HydraEngine
+
         eng = HydraEngine(initial_balance=100.0, asset="SOL/USDC")
         # Simulate a legacy snapshot (no "trades" key)
         legacy_snap = {
             "asset": "SOL/USDC",
             "initial_balance": 100.0,
             "balance": 90.0,
-            "position": {"asset": "SOL/USDC", "size": 0.1, "avg_entry": 100.0,
-                          "unrealized_pnl": 0.0, "realized_pnl": 0.0,
-                          "params_at_entry": None},
+            "position": {
+                "asset": "SOL/USDC",
+                "size": 0.1,
+                "avg_entry": 100.0,
+                "unrealized_pnl": 0.0,
+                "realized_pnl": 0.0,
+                "params_at_entry": None,
+            },
             "peak_equity": 100.0,
             "max_drawdown": 0.0,
-            "win_count": 0, "loss_count": 0, "total_trades": 0, "tick_count": 10,
-            "halted": False, "halt_reason": "",
+            "win_count": 0,
+            "loss_count": 0,
+            "total_trades": 0,
+            "tick_count": 10,
+            "halted": False,
+            "halt_reason": "",
             "equity_history": [],
             "candles": [],
         }
@@ -1429,45 +1771,84 @@ class TestSnapshotTradesRoundTrip:
         """restore_runtime must silently skip non-dict entries (string, None, list).
         Valid dicts with missing optional fields get defaults."""
         from hydra_engine import HydraEngine
+
         eng = HydraEngine(initial_balance=100.0, asset="SOL/USDC")
         snap = {
             "trades": [
-                {"action": "BUY", "asset": "SOL/USDC", "price": 100.0, "amount": 0.5,
-                 "value": 50.0, "reason": "ok", "confidence": 0.75, "strategy": "MOMENTUM",
-                 "timestamp": 1700000000.0},
+                {
+                    "action": "BUY",
+                    "asset": "SOL/USDC",
+                    "price": 100.0,
+                    "amount": 0.5,
+                    "value": 50.0,
+                    "reason": "ok",
+                    "confidence": 0.75,
+                    "strategy": "MOMENTUM",
+                    "timestamp": 1700000000.0,
+                },
                 "not-a-dict",  # skipped
                 None,  # skipped
                 ["not", "a", "dict"],  # skipped
-                {"action": "BUY", "asset": "SOL/USDC", "price": 110.0, "amount": 0.3,
-                 "value": 33.0, "reason": "ok2", "confidence": 0.65, "strategy": "MOMENTUM",
-                 "timestamp": 1700000300.0},
+                {
+                    "action": "BUY",
+                    "asset": "SOL/USDC",
+                    "price": 110.0,
+                    "amount": 0.3,
+                    "value": 33.0,
+                    "reason": "ok2",
+                    "confidence": 0.65,
+                    "strategy": "MOMENTUM",
+                    "timestamp": 1700000300.0,
+                },
             ],
         }
         eng.restore_runtime(snap)
-        assert len(eng.trades) == 2, f"expected 2 good trades after skipping non-dicts, got {len(eng.trades)}"
+        assert len(eng.trades) == 2, (
+            f"expected 2 good trades after skipping non-dicts, got {len(eng.trades)}"
+        )
 
     def test_restore_runtime_handles_unparseable_numeric_fields(self):
         """A dict whose 'price' isn't a number should be skipped via the
         try/except in the restore loop, not crash the whole restore."""
         from hydra_engine import HydraEngine
+
         eng = HydraEngine(initial_balance=100.0, asset="SOL/USDC")
         snap = {
             "trades": [
-                {"action": "BUY", "asset": "SOL/USDC", "price": "not-a-number",
-                 "amount": 0.5, "value": 50.0, "reason": "bad", "confidence": 0.75,
-                 "strategy": "MOMENTUM", "timestamp": 1700000000.0},
-                {"action": "BUY", "asset": "SOL/USDC", "price": 100.0, "amount": 0.5,
-                 "value": 50.0, "reason": "ok", "confidence": 0.75,
-                 "strategy": "MOMENTUM", "timestamp": 1700000000.0},
+                {
+                    "action": "BUY",
+                    "asset": "SOL/USDC",
+                    "price": "not-a-number",
+                    "amount": 0.5,
+                    "value": 50.0,
+                    "reason": "bad",
+                    "confidence": 0.75,
+                    "strategy": "MOMENTUM",
+                    "timestamp": 1700000000.0,
+                },
+                {
+                    "action": "BUY",
+                    "asset": "SOL/USDC",
+                    "price": 100.0,
+                    "amount": 0.5,
+                    "value": 50.0,
+                    "reason": "ok",
+                    "confidence": 0.75,
+                    "strategy": "MOMENTUM",
+                    "timestamp": 1700000000.0,
+                },
             ],
         }
         eng.restore_runtime(snap)
-        assert len(eng.trades) == 1, f"expected 1 good trade after skipping unparseable, got {len(eng.trades)}"
+        assert len(eng.trades) == 1, (
+            f"expected 1 good trade after skipping unparseable, got {len(eng.trades)}"
+        )
 
 
 # ═══════════════════════════════════════════════════════════════
 # RUNNER
 # ═══════════════════════════════════════════════════════════════
+
 
 def run_tests():
     """Simple test runner — no pytest dependency needed."""
@@ -1477,10 +1858,21 @@ def run_tests():
     errors = []
 
     test_classes = [
-        TestEMA, TestRSI, TestATR, TestBollingerBands, TestMACD,
-        TestRegimeDetection, TestSignalGeneration, TestPositionSizer,
-        TestHydraEngine, TestSnapshotAndRollback, TestCompetitionMode, TestBrain,
-        TestHaltedEngineExecuteSignal, TestTradableFlag, TestSnapshotTradesRoundTrip,
+        TestEMA,
+        TestRSI,
+        TestATR,
+        TestBollingerBands,
+        TestMACD,
+        TestRegimeDetection,
+        TestSignalGeneration,
+        TestPositionSizer,
+        TestHydraEngine,
+        TestSnapshotAndRollback,
+        TestCompetitionMode,
+        TestBrain,
+        TestHaltedEngineExecuteSignal,
+        TestTradableFlag,
+        TestSnapshotTradesRoundTrip,
     ]
 
     for cls in test_classes:
@@ -1504,9 +1896,11 @@ def run_tests():
                 errors.append((test_name, str(e)))
                 print(f"  ERROR {test_name}: {e}")
 
-    print(f"\n  {'='*50}")
-    print(f"  Results: {passed} passed, {failed} failed, {skipped} skipped, {passed + failed + skipped} total")
-    print(f"  {'='*50}")
+    print(f"\n  {'=' * 50}")
+    print(
+        f"  Results: {passed} passed, {failed} failed, {skipped} skipped, {passed + failed + skipped} total"
+    )
+    print(f"  {'=' * 50}")
 
     if errors:
         print("\n  Failures:")
