@@ -1503,9 +1503,9 @@ export function HydraDashboard({ jwtToken, onLogout, keysStatus = "", role = "",
       // Don't send an empty handshake — the first connect used to race
       // token fetch and land auth="" before a successful retry.
       if (!auth && !jwtToken) return;
-      // The server holds new sockets unauthenticated and sends NO state until
-      // this handshake succeeds, so it must go out before anything else.
-      // `connected` flips on auth_ack, not on socket open.
+      // Send auth before any other client message. Broadcasts reach a socket
+      // only after the server accepts it. `connected` flips on auth_ack, not
+      // on socket open.
       ws.send(JSON.stringify({ type: "auth", auth, jwt: jwtToken || "" }));
     };
     ws.onmessage = (event) => {
@@ -1513,10 +1513,11 @@ export function HydraDashboard({ jwtToken, onLogout, keysStatus = "", role = "",
       try {
         const msg = JSON.parse(event.data);
 
-        // Phase 6+ wrapped state: {type:"state", data:{...}}
-        // Ignore until this socket's auth_ack succeeds. The server already
-        // sends nothing before the handshake; this is the client half so a
-        // frame cannot paint balances while the header still says disconnected.
+        // Wrapped tick: {type:"state", data:{...}}. Apply only after this
+        // socket's auth_ack. On accept, the server replays latest_state
+        // (raw, then this wrapped form) before that ack, and both frames
+        // are dropped here. A sign-in after a tick was published waits
+        // for the next broadcast.
         if (msg && msg.type === "state" && msg.data) {
           if (wsRef.current === ws && shouldApplyLiveState(liveAuthedRef.current)) {
             applyLiveState(msg.data);
