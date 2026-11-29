@@ -54,7 +54,7 @@ REGISTRATION = "research/data/trend_sleeve_REGISTRATION.md"
 DEFAULT_OUT = ROOT / "research" / "data" / "trend_sleeve_gate.json"
 DEFAULT_CALIBRATION_OUT = ROOT / "research" / "data" / "trend_sleeve_gate_calibration.json"
 DEFAULT_DB = ROOT / "hydra_history.sqlite"
-DEFAULT_PAIRS = ("BTC/USD", "ETH/USD", "ZEC/USD")
+DEFAULT_PAIRS = ("BTC/USD", "ETH/USD")
 
 DAY = 86400
 CAP = float(SIZING_COMPETITION["max_position_pct"])

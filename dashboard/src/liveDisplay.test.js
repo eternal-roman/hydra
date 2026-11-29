@@ -14,7 +14,15 @@ import {
   currentDrawdownPct,
   deadManCell,
   finitePct,
+  accountPanelNotice,
+  engineModeOf,
+  loginModeDefault,
+  loginModeHint,
+  loginModeOrder,
   launchModesFor,
+  modeConfirmCopy,
+  modeSwitchPlan,
+  modeToggleOrder,
   LEGACY_WS_TOKEN_URL,
   reduceAuthAck,
   sessionUserMissing,
@@ -97,6 +105,65 @@ test("only an admin is offered live", () => {
   assert.deepEqual(launchModesFor("admin"), ["paper", "demo", "live"]);
   assert.deepEqual(launchModesFor("user"), ["paper", "demo"]);
   assert.deepEqual(launchModesFor(""), ["paper", "demo"]);
+});
+
+test("engine mode reads demo, then paper, otherwise live", () => {
+  assert.equal(engineModeOf(null), null);
+  assert.equal(engineModeOf({}), "live");
+  assert.equal(engineModeOf({ paper: true }), "paper");
+  assert.equal(engineModeOf({ demo: true, paper: true }), "demo");
+});
+
+test("login offers every mode and defaults to the running engine", () => {
+  assert.deepEqual(loginModeOrder(), ["live", "paper", "demo"]);
+  assert.equal(loginModeDefault("live"), "live");
+  assert.equal(loginModeDefault("paper"), "paper");
+  assert.equal(loginModeDefault("demo"), "demo");
+  assert.equal(loginModeDefault(null), "paper");
+  assert.match(loginModeHint("live", "live"), /real limit orders/i);
+  assert.match(loginModeHint("paper", "live"), /No real money/);
+  assert.match(loginModeHint("paper", "live"), /keeps running/i);
+  assert.match(loginModeHint("demo", "paper"), /No exchange account/);
+  assert.equal(accountPanelNotice({ ok: true, message: "stale" }), "");
+  assert.match(accountPanelNotice({ ok: false, message: "Kraken rejected the API key." }), /rejected/i);
+  assert.equal(accountPanelNotice(null), "");
+});
+
+test("the mode switch shows live while it is on screen", () => {
+  assert.deepEqual(modeToggleOrder("admin", "paper"), ["live", "paper", "demo"]);
+  assert.deepEqual(modeToggleOrder("user", "live"), ["live", "paper", "demo"]);
+  assert.deepEqual(modeToggleOrder("user", "paper"), ["paper", "demo"]);
+});
+
+test("choosing the attached engine follows it and does not start another", () => {
+  const onLive = { current: "live", hostMode: "live", followingChild: false, canLive: true };
+  assert.equal(modeSwitchPlan({ ...onLive, target: "live" }).action, "stay");
+  assert.equal(modeSwitchPlan({ ...onLive, target: "paper" }).action, "start");
+  const onPaperChild = { current: "paper", hostMode: "live", followingChild: true, canLive: true };
+  const back = modeSwitchPlan({ ...onPaperChild, target: "live" });
+  assert.equal(back.action, "follow-host");
+  assert.equal(back.stopChild, true);
+  assert.equal(modeSwitchPlan({ ...onPaperChild, target: "demo" }).action, "replace");
+  assert.equal(modeSwitchPlan({ ...onPaperChild, target: "paper" }).action, "stay");
+  const unknownHost = modeSwitchPlan({
+    current: "paper", target: "live", hostMode: null, followingChild: true, canLive: true,
+  });
+  assert.equal(unknownHost.action, "follow-host");
+  assert.equal(modeSwitchPlan({
+    current: "paper", target: "live", hostMode: "paper", followingChild: false, canLive: false,
+  }).action, "deny");
+  assert.equal(modeSwitchPlan({
+    current: null, target: "paper", hostMode: "live", followingChild: false, canLive: true,
+  }).action, "deny");
+  const copy = modeConfirmCopy("live", back, "live");
+  assert.match(copy.body, /already running/i);
+  assert.match(copy.body, /real limit orders/i);
+  assert.doesNotMatch(copy.body, /Start the live engine/);
+  const fresh = modeConfirmCopy("live", { action: "start", target: "live" }, "paper");
+  assert.match(fresh.body, /Start the live engine/);
+  const paper = modeConfirmCopy("paper", { action: "start", target: "paper" }, "live");
+  assert.match(paper.body, /keeps running/i);
+  assert.match(paper.body, /No real money/);
 });
 
 test("the Lab lists the running pairs, not a hardcoded SOL triangle", () => {

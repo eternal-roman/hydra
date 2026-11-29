@@ -387,7 +387,7 @@ def main(argv: Optional[Iterable[str]] = None) -> int:
     ap = argparse.ArgumentParser(
         description="Show which pairs Hydra will trade with the daily trend sleeve, and why."
     )
-    ap.add_argument("--pairs", default="BTC/USD,ETH/USD,ZEC/USD")
+    ap.add_argument("--pairs", default="BTC/USD,ETH/USD")
     ap.add_argument(
         "--gate",
         default=None,

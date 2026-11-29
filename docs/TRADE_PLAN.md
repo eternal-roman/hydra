@@ -52,7 +52,7 @@ and cut the position when the trend breaks.**
 
 | Rule | Value |
 |---|---|
-| Universe | BTC/USD, ETH/USD, ZEC/USD (`--pairs auto` adds held assets). Each pair is independent. |
+| Universe | BTC/USD, ETH/USD (`--pairs auto` adds other held assets; ZEC is not added). Each pair is independent. |
 | Clock | One decision per UTC day, on the **completed** daily close. The forming day is never read. |
 | Signal | `0.4·[close > SMA200] + 0.4·[EMA20 > EMA100] + 0.2·[Donchian 55-in / 20-out long]` |
 | Long | Score ≥ 0.6, i.e. any two of the three terms |

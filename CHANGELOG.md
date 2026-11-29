@@ -8,6 +8,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed
+
+- **LIVE, PAPER and DEMO are one switch with a confirm.** The control is on the login screen, in the header, and in Settings. The login choice defaults to the engine already running. Choosing the mode this dashboard is already attached to follows that engine. `start_agent` for that mode returns `already_attached` and does not start a second process on the same snapshot and journal. PAPER and DEMO still start their own engine. Live still needs an admin, and the switch sends the word `LIVE` only after the operator confirms. A directory held by another process is still refused.
+- **Live and paper show the Kraken account, and say why when they cannot.** A failed balance read used to leave the account panel empty for the rest of the session. The card now shows the Kraken error (a rejected key, or a temporary lockout). Hydra reads the account again after that lockout, and on a slow cadence after a good read, without reseeding engine cash. A healthy live balance stream still wins over another CLI read. Demo has no exchange account.
+
 ### Removed
 
 - **SOL does not run the daily trend sleeve or the daily trend overlay.** The base is withdrawn: `HYDRA_TREND_SLEEVE=1`, a PASS in the gate report, and `HydraEngine(..., trend_sleeve=True)` all leave a SOL pair on the 1h engine. `HYDRA_TREND_OVERLAY` stays off for SOL, so the daily score does not block, flatten, or resize it. The gate skips SOL and does not write a report when SOL is the only pair. The paper flywheel is a BTC/USD trend book only: no carry sleeve, and `tools/carry_backtest.py` is gone. A saved SOL trend balance is dropped on load and a saved carry notional is cleared to cash. `tools/flywheel_validation.py` replays BTC only. The SOL rows are gone from `research/data/trend_results.json`.

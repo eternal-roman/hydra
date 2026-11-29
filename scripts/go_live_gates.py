@@ -131,10 +131,10 @@ def main() -> int:
         print(f"FAIL: missing history db {db}")
         return 2
 
-    # v2.29: gate every default core pair (BTC/ETH/ZEC), not just the
-    # legacy SOL default. Each core runs its own 90d window from its own
-    # coverage — the archives have different depths.
-    core_pairs = ("BTC/USD", "ETH/USD", "ZEC/USD")
+    # Gate every default core. ZEC is not in the live set. Each core runs
+    # its own 90d window from its own coverage — the archives have
+    # different depths.
+    core_pairs = ("BTC/USD", "ETH/USD")
     cov = _coverage(db)
     failures = []
     results = {}

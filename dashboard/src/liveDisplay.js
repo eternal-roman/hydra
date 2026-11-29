@@ -95,9 +95,147 @@ export function launchModesFor(role) {
   return role === "admin" ? ["paper", "demo", "live"] : ["paper", "demo"];
 }
 
+/** The engine on screen: demo wins, then paper, otherwise live. Null with no state. */
+export function engineModeOf(state) {
+  if (!state || typeof state !== "object") return null;
+  if (state.demo) return "demo";
+  if (state.paper) return "paper";
+  return "live";
+}
+
+/**
+ * Segments for the mode switch. Live stays visible while it is the engine
+ * on screen, so a non-admin can see it and leave it. They cannot select it
+ * from paper or demo.
+ */
+export function modeToggleOrder(role, current) {
+  const offered = new Set(launchModesFor(role));
+  if (current === "live" || current === "paper" || current === "demo") offered.add(current);
+  return ["live", "paper", "demo"].filter((m) => offered.has(m));
+}
+
+/**
+ * What the mode switch should do.
+ *
+ * `current` is the engine on screen. `hostMode` is the engine on the main
+ * port. `followingChild` means the socket is an engine Settings started.
+ * Choosing the host follows that process. It does not start a second writer
+ * on the same snapshot and journal.
+ */
+export function modeSwitchPlan({ current, target, hostMode, followingChild, canLive }) {
+  if (target !== "live" && target !== "paper" && target !== "demo") {
+    return { action: "deny", reason: "Choose live, paper or demo." };
+  }
+  if (!current) {
+    if (followingChild && (hostMode === target || (target === "live" && hostMode == null))) {
+      return { action: "follow-host", stopChild: true, target };
+    }
+    return { action: "deny", reason: "Wait until the engine connects, then switch." };
+  }
+  if (target === current) return { action: "stay" };
+  if (target === "live" && !canLive) {
+    return { action: "deny", reason: "Only an admin can switch to live." };
+  }
+  const hostKnown = hostMode === "live" || hostMode === "paper" || hostMode === "demo";
+  if ((hostKnown && hostMode === target) || (followingChild && target === "live" && !hostKnown)) {
+    return { action: "follow-host", stopChild: !!followingChild, target };
+  }
+  if (followingChild) return { action: "replace", target };
+  return { action: "start", target };
+}
+
+/** Modes offered on the login screen. The server still refuses live for a non-admin. */
+export function loginModeOrder() {
+  return ["live", "paper", "demo"];
+}
+
+/** Login toggle default: the engine already running, otherwise paper. */
+export function loginModeDefault(engineMode) {
+  if (engineMode === "live" || engineMode === "paper" || engineMode === "demo") return engineMode;
+  return "paper";
+}
+
+/** One line under the login mode toggle. */
+export function loginModeHint(mode, hostMode) {
+  const stays = hostMode === "live" && mode !== "live"
+    ? " The live engine on this machine keeps running."
+    : "";
+  if (mode === "live") {
+    return "Live places real limit orders on Kraken. An admin confirms after sign-in.";
+  }
+  if (mode === "paper") {
+    return "Paper shows this Kraken account and simulates fills. No real money." + stays;
+  }
+  return "Demo uses synthetic prices. No exchange account." + stays;
+}
+
+/** Account-panel error. Empty when the last read succeeded. */
+export function accountPanelNotice(status) {
+  if (!status || status.ok === true) return "";
+  return typeof status.message === "string" ? status.message.trim() : "";
+}
+
+/** Confirm-dialog copy for a plan from `modeSwitchPlan`. */
+export function modeConfirmCopy(target, plan, hostMode) {
+  const stop = !!(plan && (plan.action === "replace" || plan.stopChild));
+  const tail = stop
+    ? " The engine started from this dashboard shuts down first and cancels its resting orders."
+    : "";
+  const liveStays = hostMode === "live" && target !== "live"
+    ? " The live engine on this machine keeps running."
+    : "";
+  if (plan && plan.action === "follow-host") {
+    if (hostMode === "live") {
+      return {
+        title: "Switch to LIVE",
+        body: "Follow the live engine already running on this machine. It places real limit orders on Kraken." + tail,
+        confirm: "Switch to LIVE",
+      };
+    }
+    if (hostMode === "paper") {
+      return {
+        title: "Switch to PAPER",
+        body: "Follow the paper engine already running on this machine. Simulated fills, no real orders." + tail,
+        confirm: "Switch to PAPER",
+      };
+    }
+    if (hostMode === "demo") {
+      return {
+        title: "Switch to DEMO",
+        body: "Follow the demo engine already running on this machine. Synthetic prices, nothing saved." + tail,
+        confirm: "Switch to DEMO",
+      };
+    }
+    return {
+      title: "Back to the main engine",
+      body: "Follow the engine on the main port." + tail,
+      confirm: "Follow main engine",
+    };
+  }
+  if (target === "live") {
+    return {
+      title: "Switch to LIVE",
+      body: "Start the live engine for this account. It places real limit orders on Kraken." + tail,
+      confirm: "Switch to LIVE",
+    };
+  }
+  if (target === "paper") {
+    return {
+      title: "Switch to PAPER",
+        body: "Paper shows this Kraken account and uses Kraken prices with simulated fills. No real money." + liveStays + tail,
+      confirm: "Switch to PAPER",
+    };
+  }
+  return {
+    title: "Switch to DEMO",
+      body: "Demo uses synthetic prices and fills. No keys, no orders, nothing saved." + liveStays + tail,
+    confirm: "Switch to DEMO",
+  };
+}
+
 // ─── Research Lab (M9, L9; v2.36.0) ────────────────────────────────────
 
-export const DEFAULT_LAB_PAIRS = ["BTC/USD", "ETH/USD", "ZEC/USD"];
+export const DEFAULT_LAB_PAIRS = ["BTC/USD", "ETH/USD"];
 
 /** Pairs the Lab offers: the ones this agent runs, else the default cores. */
 export function labPairs(activePairs) {

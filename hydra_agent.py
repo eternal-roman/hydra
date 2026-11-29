@@ -4,10 +4,10 @@ HYDRA Agent — Kraken CLI Integration Layer (Live Trading)
 
 Connects the HYDRA engine to live Kraken market data via kraken-cli
 (through WSL on Windows; ``kraken`` on PATH on Linux and macOS).
-Trades BTC/USD, ETH/USD, and ZEC/USD by default (v2.29 — three independent
-stable-quoted pairs, no triangle/coordinator; 90-day real-tape studies
-showed no SOL edge and the SOL/BTC bridge was already proven dead).
-Explicit SOL pairs remain fully supported via --pairs, and passing a
+Trades BTC/USD and ETH/USD by default (independent stable-quoted pairs,
+no triangle/coordinator). ZEC/USD is not in that set: the flow gate failed
+and its heartbeat status does not stay up. An explicit --pairs ZEC/USD
+still trades it. Explicit SOL pairs remain fully supported, and passing a
 SOL/quote + SOL/BTC + BTC/quote trio re-activates the TradingTriangle
 and CrossPairCoordinator unchanged.
 Broadcasts state over WebSocket for the React dashboard.
@@ -15,7 +15,7 @@ Broadcasts state over WebSocket for the React dashboard.
 Usage:
     python hydra_agent.py --demo --duration 30          # offline, no keys / no WSL
     python hydra_agent.py --pairs BTC/USD,ETH/USD --balance 100 --duration 600
-    python hydra_agent.py --pairs BTC/USD,ETH/USD,ZEC/USD --interval 60
+    python hydra_agent.py --pairs BTC/USD,ETH/USD --interval 60
     python hydra_agent.py --pairs SOL/USD,SOL/BTC,BTC/USD --interval 60   # legacy SOL triangle
 """
 
@@ -56,8 +56,15 @@ for _stream in (sys.stdout, sys.stderr):
 # operator profile.
 import hydra_platform
 
+# Names set before `.env` is read. None when this module is imported:
+# in-process callers keep fill-if-empty. The `__main__` path snapshots
+# the process environment so a Settings key can replace a stale `.env`.
+_CREDENTIALS_PRESET = None
 if __name__ == "__main__":
     hydra_platform.apply_runtime_secret_env()
+    _CREDENTIALS_PRESET = frozenset(
+        name for name in hydra_platform.CREDENTIAL_ENV if os.environ.get(name)
+    )
     hydra_platform.load_dotenv_file()
 else:
     _repo_env = hydra_platform.repo_root() / ".env"
@@ -86,7 +93,13 @@ except ImportError:
     HAS_BRAIN = False
 
 from hydra_config import TradingTriangle, add_config_args
-from hydra_kraken_cli import KRAKEN_CLI_PINNED, KrakenCLI, describe_error
+from hydra_kraken_cli import (
+    KRAKEN_CLI_PINNED,
+    KrakenCLI,
+    balance_failure_notice,
+    balance_retry_delay_s,
+    describe_error,
+)
 from hydra_pair_registry import STABLE_QUOTES
 from hydra_streams import (
     BalanceStream,
@@ -809,6 +822,15 @@ class HydraAgent:
         # Shape: {"volume_30d_usd": float|None, "pair_fees": {pair: {"maker_pct","taker_pct"}}}
         self._fee_tier_cache: dict = {}
         self._fee_tier_fetched_at: float = 0.0
+
+        # Last Kraken account read. Empty until a successful balance() or a
+        # balance-stream snapshot. A failed boot read used to leave this
+        # unset for the whole session, so the panel said "No balances".
+        self._cached_balance: dict = {}
+        self._balance_notice: str = ""
+        self._balance_source: str = ""
+        self._balance_retry_mono: float = 0.0
+        self._balance_ok_until: float = 0.0
 
         # Track previous regime for cross-pair swap triggers
         self.prev_regimes: Dict[str, str] = {}
@@ -2045,7 +2067,7 @@ class HydraAgent:
                 # `tradable` flag initialization can read real BTC/quote holdings.
                 # Prior ordering marked every non-USD pair info-only at startup
                 # until the first tick's _refresh_tradable_flags() self-corrected.
-                self._cached_balance = bal
+                self._remember_account_balance(bal)
 
                 # Spendable (hold-netted) view, used only for sizing decisions.
                 # `_cached_balance` stays GROSS because equity, peak-equity and
@@ -2094,9 +2116,8 @@ class HydraAgent:
                             f"  [WARN] No tradable balance — using --balance fallback: ${self.initial_balance:,.2f}"
                         )
             else:
-                print(
-                    f"  [WARN] Balance check failed: {bal} — using --balance fallback: ${self.initial_balance:,.2f}"
-                )
+                self._note_balance_failure(bal if isinstance(bal, dict) else {})
+                print(f"  [WARN] Using --balance fallback: ${self.initial_balance:,.2f}")
 
         # Convert engine balances from USD to quote currency for non-USD pairs
         # (e.g. SOL/BTC engine needs balance in BTC, not USD).
@@ -6357,6 +6378,80 @@ class HydraAgent:
         if books_equity is not None:
             self._note_portfolio_equity(books_equity)
 
+    def _balance_status_payload(self, bal: dict) -> dict:
+        """What the account panel should say. Demo has no exchange account."""
+        if getattr(self, "demo", False):
+            return {"ok": False, "source": "demo", "message": ""}
+        notice = getattr(self, "_balance_notice", "") or ""
+        source = getattr(self, "_balance_source", "") or ""
+        has_rows = isinstance(bal, dict) and bool(bal) and "error" not in bal
+        if notice:
+            return {"ok": False, "source": source or "unavailable", "message": notice}
+        if source or has_rows:
+            return {"ok": True, "source": source or "exchange", "message": ""}
+        return {"ok": False, "source": "unavailable", "message": ""}
+
+    def _remember_account_balance(self, bal: dict) -> None:
+        """Store a successful account read. Does not reseed engine cash."""
+        self._cached_balance = bal if isinstance(bal, dict) else {}
+        self._balance_notice = ""
+        self._balance_source = "exchange"
+        self._balance_retry_mono = 0.0
+        self._balance_ok_until = time.monotonic() + 300.0
+
+    def _note_balance_failure(self, bal: dict) -> None:
+        """Remember why the account read failed, and when to try again."""
+        self._balance_notice = balance_failure_notice(bal)
+        self._balance_source = ""
+        self._balance_retry_mono = time.monotonic() + balance_retry_delay_s(bal)
+        print(f"  [HYDRA] {self._balance_notice}")
+
+    def _refresh_account_balance(self) -> None:
+        """Read the Kraken account when the panel has no fresh snapshot.
+
+        The live balance stream wins while it has a snapshot. Paper has no
+        stream, so it uses the same CLI read as boot. A rejected key or a
+        lockout waits 15 minutes. A later read updates the panel only.
+        """
+        if getattr(self, "demo", False):
+            return
+        now = time.monotonic()
+        if not getattr(self, "paper", False):
+            stream = getattr(self, "balance_stream", None)
+            if stream is not None and getattr(stream, "healthy", False):
+                latest = stream.latest_balances() if hasattr(stream, "latest_balances") else {}
+                complete = False
+                if hasattr(stream, "free_view_is_complete"):
+                    complete = bool(stream.free_view_is_complete())
+                if latest or complete:
+                    self._cached_balance = latest if isinstance(latest, dict) else {}
+                    self._balance_notice = ""
+                    self._balance_source = "stream"
+                    self._balance_retry_mono = 0.0
+                    return
+        if now < float(getattr(self, "_balance_retry_mono", 0.0) or 0.0):
+            return
+        if now < float(getattr(self, "_balance_ok_until", 0.0) or 0.0):
+            return
+        before = getattr(self, "_cached_balance", None) or {}
+        before_n = len(before) if isinstance(before, dict) else 0
+        had_notice = bool(getattr(self, "_balance_notice", ""))
+        bal = KrakenCLI.balance()
+        if isinstance(bal, dict) and "error" not in bal:
+            self._remember_account_balance(bal)
+            if had_notice or before_n != len(bal):
+                print(f"  [HYDRA] Account read: {len(bal)} assets")
+            if not getattr(self, "paper", False):
+                try:
+                    free = KrakenCLI.free_balance()
+                except Exception as exc:
+                    print(f"  [HYDRA] Spendable balance read failed: {type(exc).__name__}")
+                    free = None
+                if isinstance(free, dict) and free and "error" not in free:
+                    self._cached_free_balance = free
+            return
+        self._note_balance_failure(bal if isinstance(bal, dict) else {})
+
     def _publish_tick_state(self, tick: int, all_states: dict, elapsed: float) -> None:
         """Refresh pair books and broadcast. Drops `_pre_trade_snapshot` first."""
         # Strip internal rollback data before broadcasting to dashboard
@@ -6408,15 +6503,17 @@ class HydraAgent:
                 "unrealized_pnl": round(engine.position.unrealized_pnl, vd),
             }
 
-        # Broadcast state to dashboard (uses cached balance, no extra API call)
+        # Account read is CLI or the balance stream, never a REST poll.
+        # A failed boot read retries here on a backoff. Engine cash is not reseeded.
+        self._refresh_account_balance()
         dashboard_state = self._build_dashboard_state(tick, all_states, elapsed)
         self.broadcaster.broadcast(dashboard_state)
 
     def _build_dashboard_state(self, tick: int, all_states: dict, elapsed: float) -> dict:
         """Build the full state dict for the dashboard WebSocket."""
-        # Balance: prefer WS stream when healthy (real-time, no API call).
-        # When the stream is unhealthy, hold the last cached balance — no REST
-        # fallback (Hydra policy: no REST for market/account polling).
+        # Balance: the live stream wins when it has a snapshot. Otherwise hold
+        # the last CLI read. `_refresh_account_balance` owns the next CLI try.
+        # This builder does not call Kraken.
         ws_bal = (
             self.balance_stream.latest_balances()
             if not self.paper and self.balance_stream.healthy
@@ -6440,8 +6537,8 @@ class HydraAgent:
                     self._fee_tier_cache = self._extract_fee_tier(vol)
                     self._fee_tier_fetched_at = now
                 else:
-                    err = vol.get("error") if isinstance(vol, dict) else str(vol)
-                    print(f"  [FEES] volume fetch failed: {err}")
+                    err = describe_error(vol) if isinstance(vol, dict) else str(vol)
+                    print(f"  [FEES] volume fetch failed: {err or 'unknown'}")
 
         # Compute USD-equivalent balance breakdown
         balance_usd = (
@@ -6628,8 +6725,9 @@ class HydraAgent:
             "timestamp": datetime.now(timezone.utc).isoformat(),
             "elapsed": round(elapsed, 1),
             "remaining": 0 if self.duration == 0 else round(self.duration - elapsed, 1),
-            "balance": bal if "error" not in bal else {},
+            "balance": bal if isinstance(bal, dict) and "error" not in bal else {},
             "balance_usd": balance_usd,
+            "balance_status": self._balance_status_payload(bal),
             "portfolio_drawdown": {
                 "peak_usd": round(self._portfolio_peak_usd, 2),
                 "current_pct": round(self._portfolio_current_drawdown_pct, 4),
@@ -7028,20 +7126,31 @@ class HydraAgent:
 # PORTFOLIO PAIR DISCOVERY (--pairs auto)
 # ═══════════════════════════════════════════════════════════════
 
+# Live default cores. ZEC is listed on Kraken but stays out of this set:
+# the flow gate failed, and the heartbeat status for it does not stay up.
+# A ZEC holding is not re-added as a satellite. An explicit --pairs
+# ZEC/USD still trades that pair.
+_DEFAULT_CORE_BASES = ("BTC", "ETH")
+_AUTO_EXCLUDED_BASES = frozenset({"ZEC"})
+
+
+def default_core_pairs(quote: str = "USD") -> List[str]:
+    """BTC and ETH quoted in `quote`. The live default and the auto cores."""
+    return [f"{base}/{quote}" for base in _DEFAULT_CORE_BASES]
+
 
 def discover_portfolio_pairs(default_quote: str = "USD") -> List[str]:
     """Resolve every held Kraken asset into a tradable stable-quoted pair.
 
-    Universe = the default cores (BTC/quote, ETH/quote, ZEC/quote — v2.29,
-    always seeded so the highest-conviction pairs trade regardless of what
-    is currently held) plus one satellite pair per additional held base
-    asset. Held SOL is a satellite like any other asset — it trades freely
-    (all balance is operational) but is no longer a default core.
+    Universe = the default cores (BTC/quote, ETH/quote, always seeded)
+    plus one satellite pair per additional held base asset. Held SOL is a
+    satellite like any other asset. ZEC is neither a core nor a satellite.
 
     Core quote: keep `default_quote` when that stable's holding exceeds
     costmin; otherwise switch cores to the largest funded stable (USDC
     typically) so engines are not sized against a $0 USD pool while
-    USDC sits idle. Unlisted cores (ZEC/USDC) still fall back to BASE/USD.
+    USDC sits idle. A core base that Kraken does not list in that quote
+    falls back to BASE/USD.
 
     Quote selection per satellite:
 
@@ -7058,7 +7167,7 @@ def discover_portfolio_pairs(default_quote: str = "USD") -> List[str]:
 
     Staked/bonded holdings (.S/.B suffixes) are excluded: they cannot be
     sold and must not spawn engines. Fails soft: any balance/pair-info
-    error returns just the triangle so a Kraken hiccup cannot brick boot.
+    error returns just the default cores so a Kraken hiccup cannot brick boot.
     """
     from hydra_pair_registry import STABLE_QUOTES, default_registry
 
@@ -7068,8 +7177,7 @@ def discover_portfolio_pairs(default_quote: str = "USD") -> List[str]:
             f"  [AUTO-PAIRS] balance fetch failed ({bal!r}) — "
             f"falling back to the default core pairs"
         )
-        cores = [f"BTC/{default_quote}", f"ETH/{default_quote}", f"ZEC/{default_quote}"]
-        return cores
+        return default_core_pairs(default_quote)
 
     # Aggregate spot holdings by canonical asset name.
     holdings: Dict[str, float] = {}
@@ -7086,7 +7194,7 @@ def discover_portfolio_pairs(default_quote: str = "USD") -> List[str]:
     # Cores must spend a stable the account actually holds. `--pairs auto`
     # help text and the satellite path already say "USDC if funded"; cores
     # used to ignore that and stay on DEFAULT_QUOTE (USD). A USDC-only
-    # book then printed live prices on BTC/USD+ETH/USD+ZEC/USD with $0
+    # book then printed live prices on USD cores with $0
     # engine cash — sizer refused every BUY, equity printed 0, dashboard
     # looked dead. Keep the requested quote when its pool is funded.
     _costmin = 0.5
@@ -7106,12 +7214,11 @@ def discover_portfolio_pairs(default_quote: str = "USD") -> List[str]:
             )
             default_quote = alt
 
-    cores = [f"BTC/{default_quote}", f"ETH/{default_quote}", f"ZEC/{default_quote}"]
+    cores = default_core_pairs(default_quote)
     if default_quote != "USD":
-        # Not every core base has every stable-quoted listing on Kraken
-        # (e.g. ZEC/USDC does not exist). Verify and fall back per-core to
-        # BASE/USD; on a constants fetch error keep the requested quote
-        # (fail soft — boot must not brick on a Kraken hiccup).
+        # Verify each core is actually listed in this quote and fall back
+        # per-core to BASE/USD. On a constants fetch error keep the
+        # requested quote (fail soft — boot must not brick on a Kraken hiccup).
         try:
             listed = KrakenCLI.load_pair_constants(cores) or {}
             cores = [c if c in listed else f"{c.split('/')[0]}/USD" for c in cores]
@@ -7133,8 +7240,8 @@ def discover_portfolio_pairs(default_quote: str = "USD") -> List[str]:
     satellites: List[str] = []
     reg = default_registry()
     for base, amount in sorted(holdings.items()):
-        if base in STABLE_QUOTES or base in ("BTC", "ETH", "ZEC"):
-            continue  # stables fund quotes; BTC/ETH/ZEC are the cores
+        if base in STABLE_QUOTES or base in _DEFAULT_CORE_BASES or base in _AUTO_EXCLUDED_BASES:
+            continue  # stables fund quotes; cores are already seeded; ZEC stays out
         if forced_quote:
             quote_order = [forced_quote]
         elif usdc_funded:
@@ -7207,16 +7314,16 @@ def main():
     parser = argparse.ArgumentParser(
         description="HYDRA — Live Regime-Adaptive Trading Agent for Kraken CLI",
     )
+    _default_pairs = ",".join(default_core_pairs())
     parser.add_argument(
         "--pairs",
         type=str,
-        default="BTC/USD,ETH/USD,ZEC/USD",
-        help="Comma-separated trading pairs (default: BTC/USD,ETH/USD,ZEC/USD; "
-        "v2.29 dropped the SOL triangle — pass "
-        "SOL/USD,SOL/BTC,BTC/USD explicitly to restore it). Pass 'auto' "
-        "to discover every held Kraken asset and trade it against USDC "
-        "(preferred, earns yield) or USD (fill-rate / USD-only listings) "
-        "— see discover_portfolio_pairs.",
+        default=_default_pairs,
+        help="Comma-separated trading pairs (default: "
+        f"{_default_pairs}; pass SOL/USD,SOL/BTC,BTC/USD to restore the "
+        "legacy triangle). Pass 'auto' to seed those cores in the funded "
+        "stable quote and add one satellite per other held asset. ZEC is "
+        "not included — see discover_portfolio_pairs.",
     )
     parser.add_argument(
         "--balance",
@@ -7307,11 +7414,36 @@ def main():
     elif not args.demo:
         # Saved keys stay encrypted on disk. This process reads them
         # into its own environment and does not write them out.
-        hydra_auth.apply_saved_profile_to_environ()
+        # Names that were already exported win. A key that came only
+        # from `.env` does not: Settings is where a rotated key lands,
+        # and Kraken rejects the stale file with EAPI:Invalid key.
+        replaced = hydra_auth.apply_saved_profile_to_environ(protected=_CREDENTIALS_PRESET)
+        if "KRAKEN_API_KEY" in replaced or "KRAKEN_API_SECRET" in replaced:
+            print("  [AUTH] Kraken credentials loaded from the saved account profile.")
+    if args.user and not args.demo:
+        # Before auto-discovery. A key injected after the balance call
+        # would let pair selection run on a stale inherited key.
+        if operator:
+            hydra_auth.apply_ai_keys_for_username(args.user)
+        keys = hydra_auth.get_api_keys_by_username(args.user, "kraken")
+        if keys:
+            os.environ["KRAKEN_API_KEY"] = keys["api_key"]
+            os.environ["KRAKEN_API_SECRET"] = keys["api_secret"]
+            print(f"  [AUTH] Injected Kraken API keys for user '{args.user}'")
+        elif operator:
+            print(
+                f"  [AUTH] WARNING: No API keys found for user '{args.user}'. "
+                "Falling back to default env."
+            )
+        else:
+            print(
+                f"  [AUTH] No Kraken key saved for '{args.user}'. This engine runs "
+                "without exchange credentials."
+            )
     if args.pairs.strip().lower() == "auto":
         if args.demo:
             print("  [AUTO-PAIRS] --demo has no exchange account; using the default core pairs")
-            pairs = ["BTC/USD", "ETH/USD", "ZEC/USD"]
+            pairs = default_core_pairs()
         else:
             _dq = args.quote
             print(
@@ -7325,7 +7457,7 @@ def main():
                     f"  [AUTO-PAIRS] discovery failed ({type(e).__name__}: {e}) "
                     f"— using the default cores. Sign-in stays up."
                 )
-                pairs = [f"BTC/{_dq}", f"ETH/{_dq}", f"ZEC/{_dq}"]
+                pairs = default_core_pairs(_dq)
     else:
         pairs = [p.strip() for p in args.pairs.split(",")]
     candle_interval = args.candle_interval
@@ -7348,25 +7480,6 @@ def main():
     print(f"  Duration: {args.duration}s")
     if not args.paper and not args.demo:
         print("  Dead man's switch will be active.")
-    if args.user and not args.demo:
-        if operator:
-            # The account's own AI keys (Settings), unless the environment has them.
-            hydra_auth.apply_ai_keys_for_username(args.user)
-        keys = hydra_auth.get_api_keys_by_username(args.user, "kraken")
-        if keys:
-            os.environ["KRAKEN_API_KEY"] = keys["api_key"]
-            os.environ["KRAKEN_API_SECRET"] = keys["api_secret"]
-            print(f"  [AUTH] Injected Kraken API keys for user '{args.user}'")
-        elif operator:
-            print(
-                f"  [AUTH] WARNING: No API keys found for user '{args.user}'. Falling back to default env."
-            )
-        else:
-            # Fail closed: never the operator's key for another account.
-            print(
-                f"  [AUTH] No Kraken key saved for '{args.user}'. This engine runs "
-                "without exchange credentials."
-            )
     print()
     _hold_agent_lock(run_mode, args.ws_port, args.user)
 

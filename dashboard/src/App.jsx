@@ -10,7 +10,14 @@ import {
   fmtPrice,
   deadManCell,
   finitePct,
-  launchModesFor,
+  accountPanelNotice,
+  engineModeOf,
+  loginModeDefault,
+  loginModeHint,
+  loginModeOrder,
+  modeConfirmCopy,
+  modeSwitchPlan,
+  modeToggleOrder,
   engineBelongsToOther,
   reduceAuthAck,
   sessionUserMissing,
@@ -35,6 +42,23 @@ const DEFAULT_WS_URL = import.meta.env.VITE_HYDRA_WS_URL || "ws://127.0.0.1:8765
 // query trusts `RegExp.test()` on an anchored pattern as a guard, whereas it
 // does not follow string round-trips through `new URL(...)`.
 const SAFE_WS_URL_RE = /^wss?:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::\d{1,5})?(?:\/[\w\-./]*)?$/;
+
+async function fetchWsToken(url) {
+  let lastError = null;
+  for (const tokenUrl of tokenUrlsFor(url)) {
+    try {
+      const r = await fetch(`${tokenUrl}?t=${Date.now()}`, { cache: "no-store" });
+      if (!r.ok) throw new Error(`status ${r.status}`);
+      const j = await r.json();
+      return typeof j.token === "string" ? j.token : "";
+    } catch (e) {
+      lastError = e;
+    }
+  }
+  console.error("[HYDRA] WS token fetch failed:", lastError);
+  return "";
+}
+
 function sanitizeWsUrl(candidate) {
   if (typeof candidate === "string" && SAFE_WS_URL_RE.test(candidate)) {
     return candidate;
@@ -84,7 +108,8 @@ const pairPrefix = (pair) => {
 
 
 /** Kraken Account empty-state. "Loading..." only while connected with no tick yet. */
-function krakenAccountEmptyCopy({ connected, isLoaded, demo }) {
+function krakenAccountEmptyCopy({ connected, isLoaded, demo, notice }) {
+  if (notice) return notice;
   if (!isLoaded) return connected ? "Loading..." : "No balances";
   if (demo) return "Offline demo — no exchange account";
   return "No balances";
@@ -1367,7 +1392,7 @@ function LoadingScreen({ connected, wsUrl = DEFAULT_WS_URL, authProblem = "" }) 
 
       <div role="status" style={{ fontSize: 12, color: authProblem ? COLORS.warn : COLORS.textMuted, fontFamily: mono, marginTop: 8, maxWidth: "90vw", textAlign: "center", lineHeight: 1.5 }}>
         {authProblem
-          ? `The agent at ${wsUrl} refused this dashboard (${authProblem}). Reload the page. If it persists, serve the dashboard from the same checkout as the agent, or go to Settings and choose Back to the main engine.`
+          ? `The agent at ${wsUrl} refused this dashboard (${authProblem}). Reload the page. If it persists, serve the dashboard from the same checkout as the agent, or use the mode switch to return to the main engine.`
           : connected
             ? "Signed in. Waiting for the agent's first tick."
             : `Waiting for the agent at ${wsUrl}. Start it with start_demo or start_hydra.`}
@@ -1378,7 +1403,7 @@ function LoadingScreen({ connected, wsUrl = DEFAULT_WS_URL, authProblem = "" }) 
 
 // ─── Main App ───
 
-export function HydraDashboard({ jwtToken, onLogout, keysStatus = "", role = "" }) {
+export function HydraDashboard({ jwtToken, onLogout, keysStatus = "", role = "", launchMode = "" }) {
   const [connected, setConnected] = useState(false);
   const [state, setState] = useState(null);
   const [history, setHistory] = useState([]);
@@ -1529,6 +1554,8 @@ export function HydraDashboard({ jwtToken, onLogout, keysStatus = "", role = "" 
   // in StrictMode which double-mounts in dev). WS callbacks capture the
   // ref closure and bail out cleanly when the component has unmounted.
   const mountedRef = useRef(true);
+  const modeSwitchLock = useRef(false);
+  const launchApplied = useRef(false);
   const onLogoutRef = useRef(onLogout);
   onLogoutRef.current = onLogout;
 
@@ -1558,23 +1585,23 @@ export function HydraDashboard({ jwtToken, onLogout, keysStatus = "", role = "" 
   // in v2.15.0 until this was hoisted).
   const refreshWsToken = useCallback(async (url) => {
     const target = typeof url === "string" ? url : wsUrlRef.current;
-    let lastError = null;
-    for (const tokenUrl of tokenUrlsFor(target)) {
-      try {
-        const r = await fetch(`${tokenUrl}?t=${Date.now()}`, { cache: "no-store" });
-        if (!r.ok) throw new Error(`status ${r.status}`);
-        const j = await r.json();
-        wsTokenRef.current = j.token || "";
-        return wsTokenRef.current;
-      } catch (e) {
-        lastError = e;
-      }
-    }
-    console.error("[HYDRA] WS token fetch failed:", lastError);
-    return "";
+    const token = await fetchWsToken(target);
+    wsTokenRef.current = token;
+    return token;
   }, []);
 
   const [wsUrl, setWsUrl] = useState(() => sanitizeWsUrl(localStorage.getItem("hydra_ws_url")));
+  const [hostMode, setHostMode] = useState(() => {
+    try {
+      const saved = sessionStorage.getItem("hydra_host_mode");
+      return saved === "live" || saved === "paper" || saved === "demo" ? saved : null;
+    } catch {
+      return null;
+    }
+  });
+  const [modeNotice, setModeNotice] = useState(null);
+  const [modeConfirm, setModeConfirm] = useState(null);
+  const [switching, setSwitching] = useState(false);
 
   const connect = useCallback(() => {
     const cur = wsRef.current;
@@ -1910,14 +1937,32 @@ export function HydraDashboard({ jwtToken, onLogout, keysStatus = "", role = "" 
               try {
                 window.dispatchEvent(new CustomEvent("hydra_start_agent_ack", { detail: msg }));
               } catch { /* ignore */ }
+              setSwitching(false);
+              modeSwitchLock.current = false;
+              if (msg.success) {
+                const label = String(msg.mode || "engine").toUpperCase();
+                setModeNotice({
+                  type: "success",
+                  msg: msg.already_attached
+                    ? `Already on ${label}. This dashboard follows that engine.`
+                    : msg.already_running
+                      ? `Already running: ${label} on port ${msg.port}.`
+                      : `Switched to ${label}.`,
+                });
+              } else {
+                setModeNotice({ type: "error", msg: msg.error || "Switch failed." });
+              }
               if (msg.success && Number.isInteger(msg.port) && msg.port > 0 && msg.port < 65536) {
                 const newUrl = sanitizeWsUrl(`ws://127.0.0.1:${msg.port}`);
-                localStorage.setItem("hydra_ws_url", newUrl);
-                // The new agent binds a few seconds after the ack; start the
-                // retry budget and the backoff from zero.
                 agentSwitchFailuresRef.current = 0;
                 reconnectAttemptsRef.current = 0;
-                setWsUrl(newUrl);
+                if (msg.already_attached && newUrl === DEFAULT_WS_URL) {
+                  localStorage.removeItem("hydra_ws_url");
+                  setWsUrl(DEFAULT_WS_URL);
+                } else {
+                  localStorage.setItem("hydra_ws_url", newUrl);
+                  setWsUrl(newUrl);
+                }
               }
               return;
             case "stop_agent_ack":
@@ -2001,13 +2046,139 @@ export function HydraDashboard({ jwtToken, onLogout, keysStatus = "", role = "" 
 
   useEffect(() => { refreshWsToken(wsUrl); }, [refreshWsToken, wsUrl]);
 
-  // Settings → "Back to the main engine": follow the default agent again.
+  // Settings mode switch → follow the default agent again.
   const followMainEngine = useCallback(() => {
     agentSwitchFailuresRef.current = 0;
     reconnectAttemptsRef.current = 0;
     localStorage.removeItem("hydra_ws_url");
     setWsUrl(DEFAULT_WS_URL);
   }, []);
+
+  const followPort = useCallback((port) => {
+    const url = sanitizeWsUrl(`ws://127.0.0.1:${port}`);
+    if (!Number.isInteger(port) || url === DEFAULT_WS_URL) {
+      followMainEngine();
+      return;
+    }
+    agentSwitchFailuresRef.current = 0;
+    reconnectAttemptsRef.current = 0;
+    localStorage.setItem("hydra_ws_url", url);
+    setWsUrl(url);
+  }, [followMainEngine]);
+
+  // Remember the main engine's mode while we are looking at it, so a later
+  // switch back from PAPER or DEMO follows that process.
+  useEffect(() => {
+    if (wsUrl !== DEFAULT_WS_URL) return;
+    const mode = engineModeOf(state);
+    if (!mode) return;
+    setHostMode(mode);
+    try { sessionStorage.setItem("hydra_host_mode", mode); } catch { /* ignore */ }
+  }, [state, wsUrl]);
+
+  const commandMainEngine = useCallback(async (steps) => {
+    const token = await fetchWsToken(DEFAULT_WS_URL);
+    if (!token) {
+      return { success: false, error: "Could not read the main engine's dashboard token." };
+    }
+    const jwt = jwtToken || "";
+    return await new Promise((resolve) => {
+      let ws = null;
+      let step = 0;
+      let settled = false;
+      let timer = 0;
+      const finish = (result) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        try { ws?.close(); } catch { /* ignore */ }
+        resolve(result);
+      };
+      timer = setTimeout(() => {
+        finish({ success: false, error: "The main engine did not answer." });
+      }, 8000);
+      const sendStep = () => {
+        if (!ws || step >= steps.length) {
+          finish({ success: true });
+          return;
+        }
+        try {
+          ws.send(JSON.stringify({ ...steps[step], auth: token, jwt }));
+        } catch {
+          finish({ success: false, error: "Could not reach the main engine." });
+        }
+      };
+      try {
+        ws = new WebSocket(DEFAULT_WS_URL);
+      } catch {
+        finish({ success: false, error: "Could not reach the main engine." });
+        return;
+      }
+      ws.onopen = () => {
+        try {
+          ws.send(JSON.stringify({ type: "auth", auth: token, jwt }));
+        } catch {
+          finish({ success: false, error: "Could not reach the main engine." });
+        }
+      };
+      ws.onmessage = (event) => {
+        let msg;
+        try { msg = JSON.parse(event.data); } catch { return; }
+        if (msg.type === "auth_ack") {
+          if (!msg.success) {
+            finish({ success: false, error: msg.error || "The main engine refused this dashboard." });
+            return;
+          }
+          sendStep();
+          return;
+        }
+        const expect = steps[step] ? `${steps[step].type}_ack` : "";
+        if (msg.type !== expect) return;
+        if (!msg.success) {
+          const gone = steps[step].type === "stop_agent" && /not running/i.test(msg.error || "");
+          if (!gone) {
+            finish(msg);
+            return;
+          }
+          msg = { success: true, already_stopped: true };
+        }
+        step += 1;
+        if (step >= steps.length) finish(msg);
+        else sendStep();
+      };
+      ws.onerror = () => finish({ success: false, error: "Could not reach the main engine." });
+      ws.onclose = () => finish({ success: false, error: "The main engine closed the connection." });
+    });
+  }, [jwtToken]);
+
+  const requestMode = useCallback((target) => {
+    const followingChild = wsUrl !== DEFAULT_WS_URL;
+    const plan = modeSwitchPlan({
+      current: engineModeOf(state),
+      target,
+      hostMode: followingChild ? hostMode : engineModeOf(state),
+      followingChild,
+      canLive: role === "admin",
+    });
+    if (plan.action === "stay") return;
+    if (plan.action === "deny") {
+      setModeNotice({ type: "error", msg: plan.reason });
+      return;
+    }
+    setModeConfirm({
+      target,
+      plan,
+      copy: modeConfirmCopy(target, plan, followingChild ? hostMode : engineModeOf(state)),
+    });
+  }, [hostMode, role, state, wsUrl]);
+
+  // The login screen's mode is applied once, after the first frame, through
+  // the same confirm switch. A reload does not ask again.
+  useEffect(() => {
+    if (launchApplied.current || !launchMode || !state) return;
+    launchApplied.current = true;
+    if (engineModeOf(state) !== launchMode) requestMode(launchMode);
+  }, [launchMode, state, requestMode]);
 
   // Phase 8: send a typed WS message.
   // v2.15.0: every send carries the per-session auth token.
@@ -2026,6 +2197,77 @@ export function HydraDashboard({ jwtToken, onLogout, keysStatus = "", role = "" 
       return false;
     }
   }, [jwtToken]);
+
+  const runConfirmedMode = useCallback(async () => {
+    const pending = modeConfirm;
+    if (!pending || switching || modeSwitchLock.current) return;
+    modeSwitchLock.current = true;
+    const { target, plan } = pending;
+    const followingChild = wsUrl !== DEFAULT_WS_URL;
+    setModeConfirm(null);
+    setSwitching(true);
+    setModeNotice({ type: "info", msg: `Switching to ${String(target).toUpperCase()}...` });
+    const detachView = () => {
+      const ws = wsRef.current;
+      if (!ws) return;
+      ws.onclose = null;
+      ws.onerror = null;
+      ws.onmessage = null;
+    };
+    const request = { type: "start_agent", mode: target };
+    if (target === "live") request.confirm = "LIVE";
+    try {
+      if (plan.action === "follow-host") {
+        if (followingChild) detachView();
+        followMainEngine();
+        if (plan.stopChild) {
+          const stopped = await commandMainEngine([{ type: "stop_agent" }]);
+          if (!mountedRef.current) return;
+          if (!stopped.success && !/not running/i.test(stopped.error || "")) {
+            setModeNotice({ type: "error", msg: stopped.error || "Could not stop the other engine." });
+            return;
+          }
+        }
+        if (!mountedRef.current) return;
+        setModeNotice({ type: "success", msg: "Following the main engine." });
+        return;
+      }
+      if (plan.action === "replace") {
+        if (followingChild) detachView();
+        const ack = await commandMainEngine([{ type: "stop_agent" }, request]);
+        if (!mountedRef.current) return;
+        if (!ack.success) {
+          followMainEngine();
+          setModeNotice({ type: "error", msg: ack.error || "Switch failed." });
+          return;
+        }
+        followPort(ack.port);
+        setModeNotice({
+          type: "success",
+          msg: ack.already_attached
+            ? `Already on ${String(target).toUpperCase()}. This dashboard follows that engine.`
+            : `Switched to ${String(target).toUpperCase()}.`,
+        });
+        return;
+      }
+      const ok = sendMessage(request);
+      if (!ok) {
+        modeSwitchLock.current = false;
+        setSwitching(false);
+        setModeNotice({ type: "error", msg: "WebSocket not connected." });
+        return;
+      }
+      setTimeout(() => {
+        modeSwitchLock.current = false;
+        if (mountedRef.current) setSwitching(false);
+      }, 8000);
+    } finally {
+      if (plan.action !== "start") {
+        modeSwitchLock.current = false;
+        if (mountedRef.current) setSwitching(false);
+      }
+    }
+  }, [commandMainEngine, followMainEngine, followPort, modeConfirm, sendMessage, switching, wsUrl]);
 
   // ─── Companion send/switch + connect kickoff ───
   const companionConnect = useCallback(() => {
@@ -2229,6 +2471,7 @@ export function HydraDashboard({ jwtToken, onLogout, keysStatus = "", role = "" 
   }, [isLoaded]);
   const balance = state?.balance || {};
   const balanceUsd = state?.balance_usd || null;
+  const accountNotice = accountPanelNotice(state?.balance_status);
   const aiBrain = state?.ai_brain || null;
   const tick = state?.tick || 0;
   const elapsed = state?.elapsed || 0;
@@ -2324,21 +2567,12 @@ export function HydraDashboard({ jwtToken, onLogout, keysStatus = "", role = "" 
             {aiChipLabel(state)}
           </button>
           <ConnectionStatus connected={connected} tick={tick} />
-          {/* Paper/demo sessions were visually indistinguishable from live —
-              and in paper mode the Total Balance card shows the REAL Kraken
-              account while P&L and fills are simulated. Say which it is. */}
-          {(state?.demo || state?.paper) && (
-            <span style={{
-              fontSize: 10, fontFamily: mono, fontWeight: 700,
-              letterSpacing: 0.6, padding: "2px 7px", borderRadius: 4,
-              color: COLORS.onVivid, background: state?.demo ? COLORS.demo : COLORS.paper,
-            }}
-            title={state?.demo
-              ? "Offline demo — synthetic fills, no exchange contact"
-              : "Paper mode — simulated fills; the balance card still shows your REAL account"}>
-              {state?.demo ? "DEMO" : "PAPER"}
-            </span>
-          )}
+          <ModeToggle
+            mode={engineModeOf(state)}
+            role={role}
+            disabled={switching}
+            onPick={requestMode}
+          />
           {elapsed > 0 && (
             <span style={{ fontSize: 11, fontFamily: mono, color: COLORS.textDim }}>
               {Math.floor(elapsed / 60)}m{Math.floor(elapsed % 60)}s{remaining > 0 ? ` / ${Math.floor((elapsed + remaining) / 60)}m` : ""}
@@ -2346,6 +2580,18 @@ export function HydraDashboard({ jwtToken, onLogout, keysStatus = "", role = "" 
           )}
         </div>
       </div>
+
+      {modeNotice && (
+        <div role="status" style={{
+          margin: "12px 24px 0", padding: "10px 14px", borderRadius: 6,
+          border: `1px solid ${modeNotice.type === "error" ? COLORS.danger : modeNotice.type === "success" ? COLORS.accent : COLORS.blue}55`,
+          background: `${modeNotice.type === "error" ? COLORS.danger : modeNotice.type === "success" ? COLORS.accent : COLORS.blue}14`,
+          color: modeNotice.type === "error" ? COLORS.danger : modeNotice.type === "success" ? COLORS.accent : COLORS.blue,
+          fontFamily: mono, fontSize: 12,
+        }}>
+          {modeNotice.msg}
+        </div>
+      )}
 
       {engineNotYours && (
         <div role="status" style={{
@@ -2426,9 +2672,9 @@ export function HydraDashboard({ jwtToken, onLogout, keysStatus = "", role = "" 
                   wsSend={sendMessage}
                   isAdmin={role === "admin"}
                   role={role}
-                  wsUrl={wsUrl}
-                  defaultWsUrl={DEFAULT_WS_URL}
-                  onUseMainEngine={followMainEngine}
+                  engineMode={engineModeOf(state)}
+                  switching={switching}
+                  onPickMode={requestMode}
                 />
               </div>
             )}
@@ -3087,10 +3333,15 @@ export function HydraDashboard({ jwtToken, onLogout, keysStatus = "", role = "" 
               <div style={{ background: COLORS.panel, border: `1px solid ${COLORS.panelBorder}`, borderRadius: 8, padding: 12 }}>
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
                   <div style={{ fontSize: 10, color: COLORS.textDim, textTransform: "uppercase", letterSpacing: "0.08em", fontFamily: mono }}>Kraken Account</div>
-                  {balanceUsd && !state?.demo && (
+                  {balanceUsd && !state?.demo && (state?.balance_status?.ok || balanceUsd.assets?.length > 0) && (
                     <div style={{ fontSize: 11, color: COLORS.text, fontWeight: 700, fontFamily: mono }}>${balanceUsd.total_usd?.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
                   )}
                 </div>
+                {state?.balance_status?.ok && !state?.demo && (
+                  <div style={{ fontSize: 9, color: COLORS.textMuted, fontFamily: mono, marginTop: -4, marginBottom: 6 }}>
+                    {state.paper ? "Exchange account · paper fills" : "Exchange account"}
+                  </div>
+                )}
                 {balanceUsd?.assets?.length > 0 ? balanceUsd.assets.map((a) => (
                   <div key={a.asset} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontFamily: mono, fontSize: 11, padding: "2px 0", opacity: a.staked ? 0.5 : 1 }}>
                     <span style={{ color: COLORS.textDim }}>
@@ -3107,8 +3358,13 @@ export function HydraDashboard({ jwtToken, onLogout, keysStatus = "", role = "" 
                     <span style={{ color: COLORS.text, fontWeight: 600 }}>{typeof amount === "number" ? amount.toFixed(6) : amount}</span>
                   </div>
                 )) : (
-                  <div style={{ fontSize: 9, color: COLORS.textMuted, fontFamily: mono }}>
-                    {krakenAccountEmptyCopy({ connected, isLoaded, demo: !!state?.demo })}
+                  <div style={{ fontSize: accountNotice ? 11 : 9, color: accountNotice ? COLORS.warn : COLORS.textMuted, fontFamily: mono, lineHeight: 1.45 }}>
+                    {krakenAccountEmptyCopy({ connected, isLoaded, demo: !!state?.demo, notice: accountNotice })}
+                  </div>
+                )}
+                {accountNotice && (balanceUsd?.assets?.length > 0 || Object.keys(balance).length > 0) && (
+                  <div style={{ marginTop: 6, fontSize: 11, color: COLORS.warn, fontFamily: mono, lineHeight: 1.45 }}>
+                    {accountNotice}
                   </div>
                 )}
                 {balanceUsd && balanceUsd.staked_usd > 0 && (
@@ -3341,6 +3597,16 @@ export function HydraDashboard({ jwtToken, onLogout, keysStatus = "", role = "" 
             : "Real money at risk."}
         </div>
       </div>
+
+      {modeConfirm && (
+        <ModeConfirmDialog
+          copy={modeConfirm.copy}
+          target={modeConfirm.target}
+          busy={switching}
+          onCancel={() => { if (!switching) setModeConfirm(null); }}
+          onConfirm={runConfirmedMode}
+        />
+      )}
     </div>
   );
 }
@@ -3358,7 +3624,10 @@ function AuthSurface({ onLogin }) {
   const [error, setError] = useState("");
   // null until setup_status answers. True only on a fresh local install.
   const [pendingSetup, setPendingSetup] = useState(null);
+  const [loginMode, setLoginMode] = useState("paper");
+  const [hostEngine, setHostEngine] = useState("");
   const loginWsRef = useRef(null);
+  const modeTouched = useRef(false);
 
   // The login socket is short-lived but was never closed on error and was
   // replaced on every submit, so failed attempts accumulated open sockets.
@@ -3391,6 +3660,8 @@ function AuthSurface({ onLogin }) {
         if (msg.type !== "setup_status_ack") return;
         settled = true;
         setPendingSetup(setupIsPending(msg));
+        setHostEngine(msg.engine_mode || "");
+        if (!modeTouched.current) setLoginMode(loginModeDefault(msg.engine_mode));
         try { ws.close(); } catch { /* already closed */ }
       };
       ws.onerror = fail;
@@ -3413,7 +3684,7 @@ function AuthSurface({ onLogin }) {
       try { ws?.close(); } catch { /* already closed */ }
       if (loginWsRef.current === ws) loginWsRef.current = null;
       setLoading(false);
-      if (token) onLogin(token, keysStatus, role);
+      if (token) onLogin(token, keysStatus, role, loginMode);
     };
 
     try {
@@ -3495,7 +3766,7 @@ function AuthSurface({ onLogin }) {
         backdropFilter: "blur(12px)",
         border: `1px solid ${COLORS.panelBorder}`,
         borderRadius: 12,
-        width: 420,
+        width: 460,
         boxShadow: `0 8px 32px rgba(0,0,0,0.5), inset 0 0 20px ${COLORS.accent}11`,
         textAlign: "center"
       }}>
@@ -3561,6 +3832,23 @@ function AuthSurface({ onLogin }) {
               }}
             />
           )}
+          <div style={{ textAlign: "left" }}>
+            <div style={{ fontSize: 10, color: COLORS.textDim, letterSpacing: "0.08em", textTransform: "uppercase", marginBottom: 8, fontFamily: mono }}>
+              Session
+            </div>
+            <ModeToggle
+              mode={loginMode}
+              choices={loginModeOrder()}
+              disabled={loading || pendingSetup === null}
+              onPick={(next) => {
+                modeTouched.current = true;
+                setLoginMode(next);
+              }}
+            />
+            <p style={{ fontSize: 12, color: COLORS.textDim, lineHeight: 1.45, margin: "8px 0 0" }}>
+              {loginModeHint(loginMode, hostEngine)}
+            </p>
+          </div>
           {error && <div style={{ color: COLORS.danger, fontSize: 12, marginTop: -4, lineHeight: 1.45, overflowWrap: "anywhere" }}>{error}</div>}
           <button
             type="submit"
@@ -3581,7 +3869,7 @@ function AuthSurface({ onLogin }) {
                 ? (pendingSetup ? "Saving..." : "Authenticating...")
                 : pendingSetup
                   ? "Save account"
-                  : "Initialize Session"}
+                  : "Sign in"}
           </button>
         </form>
       </div>
@@ -3589,19 +3877,138 @@ function AuthSurface({ onLogin }) {
   );
 }
 
-const LAUNCH_MODE_COPY = {
-  paper: "Paper: Kraken public prices, simulated fills. No real money. Needs kraken-cli.",
-  demo: "Demo: synthetic prices and fills. No keys, no kraken-cli, nothing saved.",
-  live: "Live: REAL limit orders on Kraken with this account's saved key.",
-};
+function modeAccent(mode) {
+  if (mode === "live") return COLORS.danger;
+  if (mode === "paper") return COLORS.paper;
+  return COLORS.demo;
+}
+
+function ModeToggle({ mode, role = "", disabled = false, onPick, choices }) {
+  const items = choices && choices.length ? choices : modeToggleOrder(role, mode);
+  return (
+    <div role="radiogroup" aria-label="Engine mode" className="hydra-mode-toggle" style={{ display: "inline-flex", flexWrap: "wrap", gap: 0 }}>
+      {items.map((item, index) => {
+        const selected = item === mode;
+        const color = modeAccent(item);
+        return (
+          <button
+            key={item}
+            type="button"
+            role="radio"
+            aria-checked={selected}
+            disabled={disabled}
+            onClick={() => { if (!selected) onPick(item); }}
+            title={item === "live"
+              ? "Live engine. Real limit orders on Kraken."
+              : item === "paper"
+                ? "Paper engine. Kraken prices, simulated fills, no real orders."
+                : "Demo engine. Synthetic prices, nothing saved."}
+            style={{
+              minHeight: 38,
+              padding: "0 12px",
+              fontFamily: mono,
+              fontSize: 12,
+              fontWeight: 700,
+              letterSpacing: "0.08em",
+              textTransform: "uppercase",
+              cursor: disabled ? "default" : "pointer",
+              color: selected ? color : COLORS.textDim,
+              background: selected ? `${color}18` : "transparent",
+              border: `1px solid ${selected ? color : COLORS.panelBorder}`,
+              borderRadius: index === 0 ? "4px 0 0 4px" : index === items.length - 1 ? "0 4px 4px 0" : 0,
+              marginLeft: index === 0 ? 0 : -1,
+              opacity: disabled ? 0.6 : 1,
+            }}
+          >
+            {item.toUpperCase()}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+function ModeConfirmDialog({ copy, target, busy, onCancel, onConfirm }) {
+  useEffect(() => {
+    const onKey = (event) => {
+      if (event.key === "Escape" && !busy) onCancel();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [busy, onCancel]);
+  const hot = target === "live";
+  const color = hot ? COLORS.danger : COLORS.blue;
+  return (
+    <div
+      role="presentation"
+      onClick={() => { if (!busy) onCancel(); }}
+      style={{
+        position: "fixed", inset: 0, zIndex: 9500,
+        background: "rgba(0,0,0,0.62)",
+        display: "flex", alignItems: "center", justifyContent: "center",
+        padding: 16,
+      }}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="mode-switch-title"
+        onClick={(event) => event.stopPropagation()}
+        style={{
+          width: "100%", maxWidth: 440,
+          background: COLORS.panel,
+          border: `1px solid ${color}66`,
+          borderRadius: 8,
+          padding: 20,
+        }}
+      >
+        <h2 id="mode-switch-title" style={{ margin: "0 0 10px", fontSize: 18, color: color, fontFamily: heading }}>
+          {copy.title}
+        </h2>
+        <p style={{ margin: "0 0 18px", color: COLORS.text, fontSize: 14, lineHeight: 1.5 }}>
+          {copy.body}
+        </p>
+        <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
+          <button
+            type="button"
+            onClick={onCancel}
+            disabled={busy}
+            style={{
+              minHeight: 38, padding: "0 14px", borderRadius: 4,
+              border: `1px solid ${COLORS.panelBorder}`, background: "transparent",
+              color: COLORS.text, fontFamily: mono, fontSize: 12, fontWeight: 700,
+              cursor: busy ? "default" : "pointer",
+            }}
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            onClick={onConfirm}
+            disabled={busy}
+            style={{
+              minHeight: 38, padding: "0 14px", borderRadius: 4, border: "none",
+              background: `${color}33`, color,
+              fontFamily: mono, fontSize: 12, fontWeight: 700,
+              cursor: busy ? "default" : "pointer",
+              opacity: busy ? 0.6 : 1,
+            }}
+          >
+            {busy ? "Switching..." : copy.confirm}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
 
 function SettingsSurface({
   wsSend,
   isAdmin = false,
   role = "",
-  wsUrl = "",
-  defaultWsUrl = "",
-  onUseMainEngine = () => {},
+  engineMode = null,
+  switching = false,
+  onPickMode = () => {},
 }) {
   const [apiKey, setApiKey] = useState("");
   const [apiSecret, setApiSecret] = useState("");
@@ -3616,14 +4023,7 @@ function SettingsSurface({
   const [newUsername, setNewUsername] = useState("");
   const [newUserPassword, setNewUserPassword] = useState("");
   const [addingUser, setAddingUser] = useState(false);
-  // H1 (v2.36.0): the launcher defaults to paper; live is admin-only and
-  // needs the word LIVE typed. The server enforces both again.
-  const [launchMode, setLaunchMode] = useState("paper");
-  const [liveConfirm, setLiveConfirm] = useState("");
-  const [launching, setLaunching] = useState(false);
-  const launchModes = launchModesFor(isAdmin ? "admin" : role);
   const [aiKeys, setAiKeys] = useState({});
-  const followingChild = !!wsUrl && !!defaultWsUrl && wsUrl !== defaultWsUrl;
 
   // v2.27.6: pass objects to wsSend (sendMessage JSON.stringifies + auth).
   // Double-stringify previously produced character-index payloads with no
@@ -3666,31 +4066,6 @@ function SettingsSurface({
         });
       }
     };
-    const onStart = (ev) => {
-      const msg = ev.detail || {};
-      setLaunching(false);
-      if (msg.success) {
-        setLiveConfirm("");
-        const mode = msg.mode ? `${msg.mode} ` : "";
-        setStatus({
-          type: "success",
-          msg: msg.port
-            ? `${msg.already_running ? "Already running" : "Started"}: ${mode}engine on port ${msg.port}. The dashboard now follows it.`
-            : "Agent started",
-        });
-      } else {
-        setStatus({
-          type: "error",
-          msg: msg.error || "Start failed",
-        });
-      }
-    };
-    const onStop = (ev) => {
-      const msg = ev.detail || {};
-      setStatus(msg.success
-        ? { type: "success", msg: `Asked the ${msg.mode || ""} engine on port ${msg.port || "?"} to shut down. It cancels its resting orders first.` }
-        : { type: "error", msg: msg.error || "Stop failed" });
-    };
     const onPassword = (ev) => {
       const msg = ev.detail || {};
       setChangingPassword(false);
@@ -3714,14 +4089,10 @@ function SettingsSurface({
       }
     };
     window.addEventListener("hydra_save_keys_ack", onSave);
-    window.addEventListener("hydra_start_agent_ack", onStart);
-    window.addEventListener("hydra_stop_agent_ack", onStop);
     window.addEventListener("hydra_change_password_ack", onPassword);
     window.addEventListener("hydra_add_user_ack", onAddUser);
     return () => {
       window.removeEventListener("hydra_save_keys_ack", onSave);
-      window.removeEventListener("hydra_start_agent_ack", onStart);
-      window.removeEventListener("hydra_stop_agent_ack", onStop);
       window.removeEventListener("hydra_change_password_ack", onPassword);
       window.removeEventListener("hydra_add_user_ack", onAddUser);
     };
@@ -3837,30 +4208,6 @@ function SettingsSurface({
     }, 8000);
   };
 
-  const liveReady = launchMode !== "live" || liveConfirm === "LIVE";
-
-  const handleStart = () => {
-    if (!launchModes.includes(launchMode) || !liveReady) return;
-    setLaunching(true);
-    setStatus({ type: "info", msg: `Starting a ${launchMode} engine...` });
-    const jwt = localStorage.getItem("hydra_jwt");
-    const request = { type: "start_agent", jwt, mode: launchMode };
-    if (launchMode === "live") request.confirm = liveConfirm;
-    const ok = wsSend(request);
-    if (!ok) {
-      setLaunching(false);
-      setStatus({ type: "error", msg: "WebSocket not connected" });
-      return;
-    }
-    setTimeout(() => setLaunching(false), 8000);
-  };
-
-  const handleStop = () => {
-    const jwt = localStorage.getItem("hydra_jwt");
-    const ok = wsSend({ type: "stop_agent", jwt });
-    if (!ok) setStatus({ type: "error", msg: "WebSocket not connected" });
-  };
-
   return (
     <div style={{
       padding: "24px", backgroundColor: COLORS.panel, borderRadius: "8px",
@@ -3878,7 +4225,7 @@ function SettingsSurface({
             <li>In Kraken Pro, open Settings, then API, and create a spot key. Do not create a Futures key.</li>
             <li>Turn on Query Funds, Query Open Orders &amp; Trades, Query Closed Orders &amp; Trades, Create &amp; Modify Orders (the form may say Modify Orders), Cancel/Close Orders, and Access WebSocket API (the form may say WebSocket interface).</li>
             <li>Leave off Withdraw Funds, Deposit Funds, Add Withdrawal Addresses, Earn, Export Data, and key 2FA. Leave the IP allowlist empty if this computer uses a VPN.</li>
-            <li>Save stores the key encrypted for this account. It is not written to a file. Close the agent and start it again to load the key into that process. A key already in the environment is left as it is.</li>
+            <li>Save stores the key encrypted for this account. It is not written to a file. Restart the agent to load it. The next start uses this key. A key exported in the shell before start_hydra is left as it is.</li>
           </ol>
           
           <div style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
@@ -3946,58 +4293,16 @@ function SettingsSurface({
         </div>
 
         <div style={{ backgroundColor: COLORS.raised, padding: "16px", borderRadius: "6px", border: `1px solid ${COLORS.panelBorder}` }}>
-          <h3 style={{ fontSize: "18px", color: COLORS.blue, fontWeight: "600", marginBottom: "8px" }}>4. Launch Engine</h3>
+          <h3 style={{ fontSize: "18px", color: COLORS.blue, fontWeight: "600", marginBottom: "8px" }}>4. Engine mode</h3>
           <p style={{ fontSize: "14px", color: COLORS.textDim, marginBottom: "12px", lineHeight: 1.5 }}>
-            Starts one more engine for this account with the default pairs and conservative sizing. The dashboard then follows it. It refuses a mode whose snapshot and journal another engine is already using. For the production engine use start_hydra.
+            Same switch as the header. Pick LIVE, PAPER or DEMO, then confirm. LIVE places real orders. PAPER simulates fills. DEMO stays on this machine.
           </p>
-          {followingChild ? (
-            <div style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
-              <p style={{ fontSize: "13px", color: COLORS.text, margin: 0 }}>
-                Following the engine at {wsUrl}. Go back to the main engine to stop it.
-              </p>
-              <button onClick={onUseMainEngine} style={{
-                width: "100%", padding: "8px 0", backgroundColor: `${COLORS.blue}33`, color: COLORS.blue,
-                borderRadius: "4px", fontWeight: "500", border: "none", cursor: "pointer"
-              }}>Back to the main engine</button>
-            </div>
-          ) : (
-            <div style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
-              <div role="radiogroup" aria-label="Engine mode" style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
-                {launchModes.map((m) => (
-                  <label key={m} style={{
-                    display: "flex", alignItems: "center", gap: "6px", padding: "6px 10px", borderRadius: "4px", cursor: "pointer",
-                    border: `1px solid ${launchMode === m ? (m === "live" ? COLORS.danger : COLORS.blue) : COLORS.panelBorder}`,
-                    color: m === "live" ? COLORS.danger : COLORS.text, fontSize: "13px",
-                  }}>
-                    <input type="radio" name="hydra-launch-mode" value={m} checked={launchMode === m}
-                      onChange={() => { setLaunchMode(m); setLiveConfirm(""); }} />
-                    {m.toUpperCase()}
-                  </label>
-                ))}
-              </div>
-              <p style={{ fontSize: "13px", color: launchMode === "live" ? COLORS.danger : COLORS.textDim, margin: 0 }}>
-                {LAUNCH_MODE_COPY[launchMode]}
-              </p>
-              {launchMode === "live" && (
-                <input type="text" value={liveConfirm} onChange={e => setLiveConfirm(e.target.value)}
-                  placeholder="Type LIVE to confirm real trades" aria-label="Type LIVE to confirm real trades"
-                  autoComplete="off" spellCheck={false}
-                  style={{ width: "100%", backgroundColor: COLORS.bg, border: `1px solid ${COLORS.danger}`, borderRadius: "4px", padding: "8px 12px", color: COLORS.text, outline: "none" }} />
-              )}
-              <button onClick={handleStart} disabled={launching || !liveReady} style={{
-                width: "100%", padding: "8px 0",
-                backgroundColor: launchMode === "live" ? `${COLORS.danger}33` : `${COLORS.blue}33`,
-                color: launchMode === "live" ? COLORS.danger : COLORS.blue,
-                borderRadius: "4px", fontWeight: "500", border: "none",
-                cursor: (launching || !liveReady) ? "not-allowed" : "pointer",
-                opacity: (launching || !liveReady) ? 0.5 : 1,
-              }}>{launching ? "Starting..." : `Start ${launchMode} engine`}</button>
-              <button onClick={handleStop} style={{
-                width: "100%", padding: "8px 0", backgroundColor: `${COLORS.text}22`, color: COLORS.text,
-                borderRadius: "4px", fontWeight: "500", border: "none", cursor: "pointer"
-              }}>Stop the engine I started</button>
-            </div>
-          )}
+          <ModeToggle
+            mode={engineMode}
+            role={isAdmin ? "admin" : role}
+            disabled={switching}
+            onPick={onPickMode}
+          />
         </div>
 
         <div style={{ backgroundColor: COLORS.raised, padding: "16px", borderRadius: "6px", border: `1px solid ${COLORS.panelBorder}` }}>
@@ -4074,7 +4379,9 @@ export default function App() {
     return () => window.removeEventListener("hydra_keys_saved", onSaved);
   }, []);
 
-  const handleLogin = (token, status, nextRole) => {
+  const [launchMode, setLaunchMode] = useState("");
+
+  const handleLogin = (token, status, nextRole, mode) => {
     setJwtToken(token);
     localStorage.setItem("hydra_jwt", token);
     const next = status && status !== "ready" ? status : "";
@@ -4085,6 +4392,7 @@ export default function App() {
     if (roleValue) localStorage.setItem("hydra_role", roleValue);
     else localStorage.removeItem("hydra_role");
     setRole(roleValue);
+    setLaunchMode(mode === "live" || mode === "paper" || mode === "demo" ? mode : "");
   };
 
   const handleLogout = () => {
@@ -4094,11 +4402,12 @@ export default function App() {
     localStorage.removeItem("hydra_role");
     sessionStorage.removeItem("hydra_keys_status");
     setKeysStatus("");
+    setLaunchMode("");
   };
 
   if (!jwtToken) {
     return <AuthSurface onLogin={handleLogin} />;
   }
 
-  return <HydraDashboard jwtToken={jwtToken} onLogout={handleLogout} keysStatus={keysStatus} role={role} />;
+  return <HydraDashboard jwtToken={jwtToken} onLogout={handleLogout} keysStatus={keysStatus} role={role} launchMode={launchMode} />;
 }

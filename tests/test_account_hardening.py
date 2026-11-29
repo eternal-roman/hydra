@@ -3,8 +3,9 @@
 One test class per audit finding (2026-11-28 end-to-end audit):
 
 - H1  Settings "Start Hydra Agent" is gated: paper by default, live only
-      for an admin who types the confirmation, never on a state directory
-      another agent holds, and the child is this interpreter + this repo.
+      for an admin who confirms, never a second writer on a state directory
+      another agent holds. The mode this process already runs attaches
+      instead of spawning. The child is this interpreter + this repo.
 - H3  Usernames that differ only by case cannot be created, and a lookup
       never resolves to a different account, even on a legacy database
       that already holds case-only duplicates.
@@ -41,6 +42,9 @@ def _env(tmp: Path, **extra):
             "HYDRA_ENCRYPTION_KEY",
             "HYDRA_NEW_USER_PASSWORD",
             "HYDRA_PRODUCTION",
+            "HYDRA_HOME",
+            "HYDRA_STATE_DIR",
+            "HYDRA_STATE_MODE",
         }
     }
     env["HYDRA_AUTH_DB_PATH"] = str(tmp / "users.db")
@@ -174,6 +178,12 @@ class TestCaseInsensitiveIdentity(unittest.TestCase):
                 "assert ack['success'], ack\n"
                 "assert hydra_auth.get_api_keys_by_username('bob', 'kraken')['api_key'] == 'bobKEY'\n"
                 "assert hydra_auth.get_api_keys_by_username('auditor', 'kraken') is None\n"
+                "ack2 = hydra_ws_server.DashboardBroadcaster._handle_save_keys(b, {\n"
+                "    'jwt': tok, 'exchange': 'kraken',\n"
+                "    'api_key': 'bobKEY2\\n', 'api_secret': 'bobSEC2  '})\n"
+                "assert ack2['success'] and ack2.get('env_saved') is False, ack2\n"
+                "saved = hydra_auth.get_api_keys_by_username('bob', 'kraken')\n"
+                "assert saved['api_key'] == 'bobKEY2' and saved['api_secret'] == 'bobSEC2'\n"
                 "print('OK')\n",
             )
             self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
@@ -338,12 +348,26 @@ class TestStartAgentGate(unittest.TestCase):
     def test_refuses_the_host_agents_state_directory(self):
         self._go(
             "b.host_mode = 'live'\n"
+            "ack = H._handle_start_agent(b, {'jwt': adm, 'mode': 'live'})\n"
+            "assert ack['code'] == 'live_confirm_required', ack\n"
             "ack = H._handle_start_agent(b, {'jwt': adm, 'mode': 'live', 'confirm': 'LIVE'})\n"
-            "assert ack['success'] is False and ack['code'] == 'state_in_use', ack\n"
+            "assert ack['success'] and ack.get('already_attached') and ack['port'] == b.port, ack\n"
+            "assert calls == []\n"
             "ack = H._handle_start_agent(b, {'jwt': adm, 'mode': 'paper'})\n"
-            "assert ack['success'], ack\n"
+            "assert ack['success'] and not ack.get('already_attached'), ack\n"
             "ack = H._handle_start_agent(b, {'jwt': usr, 'mode': 'paper'})\n"
             "assert ack['success'] is False and ack['code'] == 'state_in_use', ack\n"
+            "assert len(calls) == 1 and '--paper' in calls[0][0]\n"
+            "b2 = H.__new__(H)\n"
+            "b2.active_agents = {}\n"
+            "b2.host_mode = 'paper'\n"
+            "b2.port = 8765\n"
+            "ack = H._handle_start_agent(b2, {'jwt': adm, 'mode': 'paper'})\n"
+            "assert ack['success'] and ack.get('already_attached') and ack['port'] == 8765, ack\n"
+            "b2.host_mode = 'demo'\n"
+            "ack = H._handle_start_agent(b2, {'jwt': adm, 'mode': 'demo'})\n"
+            "assert ack['success'] and ack.get('already_attached'), ack\n"
+            "assert len(calls) == 1\n"
         )
 
     def test_refuses_a_directory_another_process_locked(self):
@@ -360,7 +384,13 @@ class TestStartAgentGate(unittest.TestCase):
         )
 
     def test_non_admin_child_gets_no_operator_credentials(self):
-        """Security review: a non-admin's engine never inherits the operator's keys."""
+        """A Settings-started engine does not inherit the parent process key.
+
+        Non-admins also skip the operator `.env`. An admin child still
+        reads that file, then the saved account profile replaces the
+        credentials `.env` loaded. Inheriting the parent's key made a
+        stale `.env` look like a shell override.
+        """
         self._go(
             "ack = H._handle_start_agent(b, {'jwt': usr, 'mode': 'paper'})\n"
             "assert ack['success'], ack\n"
@@ -371,7 +401,11 @@ class TestStartAgentGate(unittest.TestCase):
             "assert env['HYDRA_AUTH_DB_PATH'] == hydra_auth.DB_PATH\n"
             "ack = H._handle_start_agent(b, {'jwt': adm, 'mode': 'demo'})\n"
             "assert ack['success'], ack\n"
-            "assert calls[-1][1]['env'].get('KRAKEN_API_KEY') == 'operator-key'\n",
+            "admin_env = calls[-1][1]['env']\n"
+            "assert 'KRAKEN_API_KEY' not in admin_env\n"
+            "assert 'KRAKEN_API_SECRET' not in admin_env\n"
+            "assert 'ANTHROPIC_API_KEY' not in admin_env\n"
+            "assert not str(admin_env.get('HYDRA_ENV_PATH', '')).endswith('.hydra-no-env')\n",
             KRAKEN_API_KEY="operator-key",
             KRAKEN_API_SECRET="operator-secret",
             ANTHROPIC_API_KEY="operator-ai",

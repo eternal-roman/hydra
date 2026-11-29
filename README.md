@@ -12,7 +12,7 @@
 
 - **Evidence-gated daily trend sleeve**, the strategy with the best evidence here. A pair trades it only after a pre-registered gate passes on **your own** history; see [What Hydra trades](#what-hydra-trades-and-how-to-prove-it).
 - **Regime switching** on pure-Python indicators (Wilder RSI/ATR, Bollinger, MACD, EMAs).
-- **Pairs:** `BTC/USD`, `ETH/USD`, `ZEC/USD` by default, each independent. `--pairs auto` seeds those cores in your funded stable quote and adds a satellite per other held Kraken asset. Explicit SOL pairs restore the legacy triangle, with the bridge signal-only.
+- **Pairs:** `BTC/USD` and `ETH/USD` by default, each independent. `--pairs auto` seeds those cores in your funded stable quote and adds a satellite per other held Kraken asset. ZEC is not included, even when held. Explicit SOL pairs restore the legacy triangle, with the bridge signal-only. An explicit `ZEC/USD` still trades that pair.
 - **Hold-through rails** (default on, `HYDRA_HOLD_THROUGH=0` off): TREND_UP entries at ≥0.65 confidence, flatten downs, ride mid-trends. Defense and capture discipline, not a profit claim.
 - **Daily trend-ensemble overlay** (default on, except SOL, which stays off; `HYDRA_TREND_OVERLAY=0` off): SMA200, EMA20×100 and Donchian 55 on daily closes gate entries, flatten on a regime flip and size by volatility target. Gated on real tape (`.hydra-flywheel/trend_overlay_gate.json`).
 - **AI quant pipeline** (optional): Market Quant, Risk Manager, Grok, and the deterministic R1–R11 rules.
@@ -65,7 +65,7 @@ A new install keeps `hydra_users.db` and `hydra_auth_state.json` outside the rep
 cp .env.example .env                    # keys for live only; never commit .env
 
 python hydra_agent.py --mode competition --paper              # paper
-python hydra_agent.py --balance 100                           # live: BTC/USD, ETH/USD, ZEC/USD
+python hydra_agent.py --balance 100                           # live: BTC/USD, ETH/USD
 python hydra_agent.py --pairs SOL/USD,SOL/BTC,BTC/USD         # live: legacy SOL triangle
 cd dashboard && npm run dev             # http://localhost:3000 → ws://127.0.0.1:8765
 
@@ -154,7 +154,8 @@ One map: [`docs/INDEX.md`](docs/INDEX.md). Agent rules are [`CLAUDE.md`](CLAUDE.
 | Port 3000 taken | Vite uses `strictPort`: free the port |
 | Port 8765 taken | The production watchdog waits and prints the PID holding it, then starts once it is free. Stop that process, or pass `--ws-port` |
 | Dashboard disconnected | The agent hosts `ws://127.0.0.1:8765` (not `localhost`/IPv6) |
-| Dashboard connects, then shows nothing | WS auth failed: the UI must be served from the checkout whose agent wrote `hydra_ws_token_<port>.json` for the port it follows. Settings → Launch Engine → Back to the main engine returns to :8765. Unauthenticated sockets get no state and close after `HYDRA_WS_AUTH_GRACE_S` (default 10s) |
+| Dashboard connects, then shows nothing | WS auth failed: the UI must be served from the checkout whose agent wrote `hydra_ws_token_<port>.json` for the port it follows. The LIVE / PAPER / DEMO switch returns to the main engine on :8765. Unauthenticated sockets get no state and close after `HYDRA_WS_AUTH_GRACE_S` (default 10s) |
+| Kraken Account is empty in live or paper | The panel reads the exchange. A rejected key or a Kraken lockout is written on the card, and Hydra reads the account again after the lockout. Demo has no exchange account. The large balance stays on engine books until that read succeeds |
 | Forgot dashboard password | `python hydra_auth.py reset-password <user>` |
 
 ## License

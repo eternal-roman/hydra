@@ -765,6 +765,22 @@ def apply_runtime_secret_env(
         )
 
 
+# Exchange and AI credentials. A name already set in the process environment
+# before `.env` is read is an explicit override. A value that arrived only
+# from `.env` is not: the key saved from Settings is the one the operator
+# rotated, and it has to be the one Kraken sees.
+CREDENTIAL_ENV = (
+    "KRAKEN_API_KEY",
+    "KRAKEN_API_SECRET",
+    "KRAKEN_SECRET",
+    "COINBASE_API_KEY",
+    "COINBASE_API_SECRET",
+    "ANTHROPIC_API_KEY",
+    "XAI_API_KEY",
+    "OPENAI_API_KEY",
+)
+
+
 def load_dotenv_file(
     path: Optional[Path] = None,
     *,

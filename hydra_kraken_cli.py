@@ -145,6 +145,51 @@ def describe_error(payload: dict) -> str:
     return out
 
 
+def _balance_error_blob(payload: dict) -> str:
+    """Lowercased error text. Empty when `payload` is not an error envelope."""
+    if not isinstance(payload, dict) or "error" not in payload:
+        return ""
+    parts = (
+        payload.get("error_category"),
+        payload.get("error"),
+        payload.get("error_message"),
+        payload.get("message"),
+    )
+    return " ".join(str(part) for part in parts if part).lower()
+
+
+def balance_failure_notice(payload: dict) -> str:
+    """One sentence for the account panel. No key material, no raw dict."""
+    blob = _balance_error_blob(payload)
+    if "lockout" in blob:
+        return (
+            "Kraken locked the key for a short time after a rejected sign-in. "
+            "Hydra will read the account again when the lockout ends."
+        )
+    if "auth" in blob or "invalid key" in blob or "authentication" in blob:
+        return (
+            "Kraken rejected the API key. Account balances stay empty until that key is accepted."
+        )
+    detail = describe_error(payload)
+    if detail:
+        return f"Kraken account read failed ({detail})."
+    return "Kraken account read failed."
+
+
+def balance_retry_delay_s(payload: dict) -> float:
+    """Seconds to wait before another account read.
+
+    A rejected key and a lockout wait 15 minutes. A closer retry is what
+    extended the last lockout. Other failures wait less.
+    """
+    blob = _balance_error_blob(payload)
+    if "lockout" in blob or "auth" in blob or "invalid key" in blob or "authentication" in blob:
+        return 15 * 60
+    if isinstance(payload, dict) and payload.get("retryable") is True:
+        return 60.0
+    return 5 * 60
+
+
 class KrakenCLI:
     """Wraps kraken-cli v0.4.1.
 

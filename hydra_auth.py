@@ -53,7 +53,7 @@ import sys
 import threading
 import time
 from pathlib import Path
-from typing import Dict, Optional, Tuple
+from typing import Collection, Dict, Optional, Tuple
 
 import jwt
 from cryptography.fernet import Fernet
@@ -601,14 +601,39 @@ def get_api_keys_by_username(username: str, exchange: str) -> Optional[Dict[str,
     return get_api_keys(user["id"], exchange)
 
 
-def apply_saved_profile_to_environ() -> None:
+def _assign_saved(name: str, value: str, written: list, *, overwrite: bool) -> None:
+    """Set one credential. `overwrite` replaces a value that is already set.
+
+    An empty value is ignored. `written` gets `name` only when the process
+    value changes. The value itself is never logged.
+    """
+    if not value:
+        return
+    current = os.environ.get(name)
+    if current and not overwrite:
+        return
+    if current != value:
+        written.append(name)
+    os.environ[name] = value
+
+
+def apply_saved_profile_to_environ(protected: Optional[Collection[str]] = None) -> list:
     """Load the one confirmed admin's keys into this process.
 
-    Existing variables win. Nothing is written to disk and nothing is
-    logged. Zero or many confirmed admins leave the environment as it is.
+    Returns the environment names whose values changed. Nothing is written
+    to disk and nothing is logged. Zero or many confirmed admins leave the
+    environment as it is.
+
+    `protected is None` keeps the historical rule: a variable that is
+    already set stays. Pass the names that were set before `.env` was read
+    and a saved key replaces every other credential, which is how a key
+    rotated in Settings wins over a stale `.env`. A saved exchange pair is
+    applied together: if either name is protected, the pair is left as it
+    is, so a shell key is never signed with a different secret.
     """
+    written: list = []
     if _fernet() is None:
-        return
+        return written
     conn = _connect()
     try:
         rows = conn.execute(
@@ -617,7 +642,7 @@ def apply_saved_profile_to_environ() -> None:
     finally:
         conn.close()
     if len(rows) != 1:
-        return
+        return written
     user_id = rows[0][0]
     for exchange, key_name, secret_name in (
         ("kraken", "KRAKEN_API_KEY", "KRAKEN_API_SECRET"),
@@ -626,26 +651,24 @@ def apply_saved_profile_to_environ() -> None:
         saved = get_api_keys(user_id, exchange)
         if not saved:
             continue
-        if not os.environ.get(key_name):
-            os.environ[key_name] = saved["api_key"]
-        if not os.environ.get(secret_name):
-            os.environ[secret_name] = saved["api_secret"]
-    apply_ai_keys_to_environ(user_id)
+        # None: fill each empty side. A protected name locks the whole pair.
+        overwrite = (
+            protected is not None and key_name not in protected and secret_name not in protected
+        )
+        if protected is not None and not overwrite:
+            continue
+        _assign_saved(key_name, saved.get("api_key") or "", written, overwrite=overwrite)
+        _assign_saved(secret_name, saved.get("api_secret") or "", written, overwrite=overwrite)
+    apply_ai_keys_to_environ(user_id, protected, written)
+    return written
 
 
 # Every environment variable that carries an exchange or AI credential.
 # An engine run for a non-admin account starts with none of them
 # (prepare_account_environ, and the Settings launcher's child env).
-CREDENTIAL_ENV = (
-    "KRAKEN_API_KEY",
-    "KRAKEN_API_SECRET",
-    "KRAKEN_SECRET",
-    "COINBASE_API_KEY",
-    "COINBASE_API_SECRET",
-    "ANTHROPIC_API_KEY",
-    "XAI_API_KEY",
-    "OPENAI_API_KEY",
-)
+# The tuple lives on hydra_platform so the agent can snapshot it before
+# this module is imported (import binds DB_PATH).
+CREDENTIAL_ENV = hydra_platform.CREDENTIAL_ENV
 
 
 def runs_for_operator(username: Optional[str]) -> bool:
@@ -680,20 +703,38 @@ def prepare_account_environ(username: Optional[str]) -> bool:
 
 # AI provider keys saved from Settings (v2.36.0). Stored like exchange
 # keys: the key itself encrypted in api_secret_encrypted, a masked hint in
-# api_key. Loaded into the process at start; a variable already set wins.
+# api_key. Loaded into the process at start. A name passed in `protected`
+# (already set before `.env`) wins; otherwise the saved key does.
 AI_PROVIDER_ENV = {"anthropic": "ANTHROPIC_API_KEY", "xai": "XAI_API_KEY"}
 
 
-def apply_ai_keys_to_environ(user_id: int) -> list:
-    """Load one account's saved AI keys; existing variables win. Returns providers loaded."""
+def apply_ai_keys_to_environ(
+    user_id: int,
+    protected: Optional[Collection[str]] = None,
+    written: Optional[list] = None,
+) -> list:
+    """Load one account's saved AI keys. Returns the providers loaded.
+
+    `protected is None`: a variable that is already set stays. A set of
+    names that were in the environment before `.env` was read lets the
+    saved key replace any other value. `written`, when passed, records
+    names whose values changed.
+    """
     loaded = []
     for provider, env_name in AI_PROVIDER_ENV.items():
-        if os.environ.get(env_name):
+        overwrite = protected is not None and env_name not in protected
+        current = os.environ.get(env_name)
+        if current and not overwrite:
             continue
         saved = get_api_keys(user_id, provider)
-        if saved and saved.get("api_secret"):
-            os.environ[env_name] = saved["api_secret"]
-            loaded.append(provider)
+        secret = saved.get("api_secret") if saved else ""
+        if not secret:
+            continue
+        if current != secret:
+            os.environ[env_name] = secret
+            if written is not None:
+                written.append(env_name)
+        loaded.append(provider)
     return loaded
 
 
