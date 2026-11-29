@@ -5,14 +5,18 @@ import json
 import os
 import re
 import secrets
-import sqlite3
+import signal
+import socket
 import subprocess
+import sys
 import threading
 import time
+from collections import deque
 from pathlib import Path
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 
 import hydra_auth
+import hydra_platform
 from hydra_coinbase_key import _COINBASE_KEY_NAME, normalize_coinbase_secret
 
 # ═══════════════════════════════════════════════════════════════
@@ -50,16 +54,61 @@ _KRAKEN_ENV_VALUE = re.compile(r"^[A-Za-z0-9+/=_-]+$")
 _PROFILE_EXCHANGES = frozenset({"kraken", "coinbase"})
 
 
-def _username_ok(name: str) -> bool:
-    if not name or len(name) > 64:
-        return False
-    first = name[0]
-    if not (("A" <= first <= "Z") or ("a" <= first <= "z") or ("0" <= first <= "9")):
-        return False
-    for ch in name[1:]:
-        if not (("A" <= ch <= "Z") or ("a" <= ch <= "z") or ("0" <= ch <= "9") or ch in "._-"):
-            return False
-    return True
+# One username rule for setup, add-account and the CLI (M3, v2.35.1).
+_username_ok = hydra_auth.username_ok
+
+DEFAULT_WS_PORT = 8765
+AGENT_MODES = ("demo", "paper", "live")
+# Typed by the operator before a Settings launch may trade real money.
+LIVE_CONFIRM_PHRASE = "LIVE"
+AGENT_PORT_RANGE = range(8766, 8800)
+AGENT_SCRIPT = hydra_platform.repo_root() / "hydra_agent.py"
+
+LOGIN_FAILURE_WINDOW_S = 120.0
+LOGIN_FAILURE_LIMIT = 5
+_LOGIN_FAILURE_KEYS_MAX = 1024
+LOGIN_FAILED_ERROR = (
+    "Invalid credentials. To reset a password on this machine: "
+    "python hydra_auth.py reset-password <username>"
+)
+
+
+def token_file_names(port: int) -> tuple:
+    """Token file names for a WS port (H2, v2.35.1).
+
+    Every process writes ``hydra_ws_token_<port>.json``. Only the default
+    port also writes the legacy ``hydra_ws_token.json``, so an agent that
+    Settings starts on 8766 can no longer overwrite the token the
+    dashboard needs for the agent on 8765.
+    """
+    names = [f"hydra_ws_token_{int(port)}.json"]
+    if int(port) == DEFAULT_WS_PORT:
+        names.append("hydra_ws_token.json")
+    return tuple(names)
+
+
+def _token_root() -> Path:
+    # Tests point this at a temp dir so a suite run never rewrites the
+    # live dashboard's token. Unset: the working directory, as before.
+    return Path(os.environ.get("HYDRA_WS_TOKEN_DIR") or ".")
+
+
+def _signal_stop(proc) -> None:
+    """Ask a child agent to shut down through its own handler.
+
+    POSIX: SIGTERM, which the agent traps (cancel resting orders, flush
+    the snapshot). Windows: CTRL_BREAK_EVENT to the child's own process
+    group; `terminate()` there is TerminateProcess and skips shutdown.
+    """
+    if proc.poll() is not None:
+        return
+    if os.name == "nt" and hasattr(signal, "CTRL_BREAK_EVENT"):
+        try:
+            proc.send_signal(signal.CTRL_BREAK_EVENT)
+            return
+        except Exception:
+            pass
+    proc.terminate()
 
 
 def _env_line_ok(name: str, value: str) -> None:
@@ -128,6 +177,9 @@ class DashboardBroadcaster:
     # _write_token_files() is gated on a sentinel-file check (e.g.
     # dist/index.html) so dev-only checkouts that never built dist/
     # don't get a stray dashboard/dist/ directory.
+    #
+    # These class values are the default port's legacy names. Each instance
+    # replaces them with its own port's list (`_token_paths`).
     TOKEN_FILES = (
         Path("hydra_ws_token.json"),
         Path("dashboard/public/hydra_ws_token.json"),
@@ -150,11 +202,15 @@ class DashboardBroadcaster:
     # what keeps account state private.
     DEFAULT_HOST = os.environ.get("HYDRA_WS_HOST", "127.0.0.1")
 
-    def __init__(self, host: str = None, port: int = 8765):
+    def __init__(self, host: str = None, port: int = 8765, host_mode: Optional[str] = None):
         if host is None:
             host = self.DEFAULT_HOST
         self.host = host
         self.port = port
+        # "live", "paper" or "demo" when this broadcaster belongs to an
+        # agent; None for the standalone manager. The Settings launcher
+        # refuses a second agent on this process's state directory.
+        self.host_mode = host_mode if host_mode in AGENT_MODES else None
         # `clients` receives broadcasts and the state snapshot; a socket only
         # graduates into it after a successful auth handshake. `pending` holds
         # freshly accepted sockets that have not proved anything yet.
@@ -174,7 +230,6 @@ class DashboardBroadcaster:
         self._thread = None
         self._handlers: Dict[str, Any] = {}
         self.active_agents: Dict[str, Dict[str, Any]] = {}
-        self.next_agent_port = 8766
         self.production_mode = os.environ.get("HYDRA_PRODUCTION", "0") == "1"
         # Freshly generated per-process token. Inbound command messages
         # must include this exact value in their `auth` field — defends
@@ -183,6 +238,7 @@ class DashboardBroadcaster:
         self.auth_token = secrets.token_hex(32)
         # Seconds a socket may sit unauthenticated before it is closed.
         self.auth_grace_s = float(os.environ.get("HYDRA_WS_AUTH_GRACE_S", "10"))
+        self.TOKEN_FILES, self.TOKEN_FILE_SENTINELS = self._token_paths(port)
         self._write_token_files()
 
         # Register core auth handlers
@@ -223,9 +279,45 @@ class DashboardBroadcaster:
             return {"success": False, "error": error}
         return None
 
+    def _failure_log(self) -> Dict[str, deque]:
+        # Lazily, so a broadcaster built with __new__ (tests) still throttles.
+        log = self.__dict__.get("_login_failures")
+        if log is None:
+            log = self.__dict__["_login_failures"] = {}
+        return log
+
+    def _login_throttled(self, key: str) -> Optional[float]:
+        """Seconds left on this name's lockout, or None when it may try."""
+        failures = self._failure_log()
+        recent = failures.get(key)
+        if not recent:
+            return None
+        now = time.monotonic()
+        while recent and now - recent[0] > LOGIN_FAILURE_WINDOW_S:
+            recent.popleft()
+        if not recent:
+            failures.pop(key, None)
+            return None
+        if len(recent) < LOGIN_FAILURE_LIMIT:
+            return None
+        return max(1.0, LOGIN_FAILURE_WINDOW_S - (now - recent[0]))
+
+    def _note_login_failure(self, key: str) -> None:
+        failures = self._failure_log()
+        if key not in failures and len(failures) >= _LOGIN_FAILURE_KEYS_MAX:
+            now = time.monotonic()
+            for stale in [
+                k for k, q in failures.items() if not q or now - q[-1] > LOGIN_FAILURE_WINDOW_S
+            ]:
+                failures.pop(stale, None)
+            if len(failures) >= _LOGIN_FAILURE_KEYS_MAX:
+                failures.pop(next(iter(failures)))
+        failures.setdefault(key, deque(maxlen=LOGIN_FAILURE_LIMIT)).append(time.monotonic())
+
     def _handle_login(self, payload: dict) -> dict:
-        username = (payload.get("username") or "").strip()
-        password = payload.get("password") or ""
+        raw_name = payload.get("username")
+        username = raw_name.strip() if isinstance(raw_name, str) else ""
+        password = payload.get("password") if isinstance(payload.get("password"), str) else ""
         if not username or not password:
             return {"success": False, "error": "Missing credentials"}
 
@@ -235,18 +327,24 @@ class DashboardBroadcaster:
                 "error": "Confirm setup on this machine before signing in.",
                 "code": "setup_pending",
             }
-        user = hydra_auth.authenticate_user(username, password)
-        if user:
-            return self._login_ok(user)
-        if hydra_auth.user_exists(username):
+        # L16: one answer for an unknown name and a wrong password, and a
+        # per-name limit. The lockout is checked before the password so it
+        # is not an oracle, and it applies to names that do not exist too.
+        key = username.lower()
+        wait = self._login_throttled(key)
+        if wait is not None:
             return {
                 "success": False,
-                "error": (
-                    "Invalid credentials. Reset an existing account with: "
-                    "python hydra_auth.py reset-password <username>"
-                ),
+                "error": f"Too many failed sign-ins. Wait {int(wait + 0.999)}s and try again.",
+                "code": "login_throttled",
+                "retry_after_s": int(wait + 0.999),
             }
-        return {"success": False, "error": "No account for this username."}
+        user = hydra_auth.authenticate_user(username, password)
+        if user:
+            self._failure_log().pop(key, None)
+            return self._login_ok(user)
+        self._note_login_failure(key)
+        return {"success": False, "error": LOGIN_FAILED_ERROR}
 
     def _handle_setup_status(self, _payload: dict) -> dict:
         """Boolean only. The request body is ignored."""
@@ -268,16 +366,17 @@ class DashboardBroadcaster:
                 "error": "Missing credentials",
                 "setup_pending": True,
             }
-        if len(password) < 8:
+        problem = hydra_auth.password_problem(password)
+        if problem:
             return {
                 "success": False,
-                "error": "Password must be at least 8 characters",
+                "error": problem,
                 "setup_pending": True,
             }
         if not _username_ok(username):
             return {
                 "success": False,
-                "error": "Use a username of letters, numbers, and . _ -",
+                "error": hydra_auth.USERNAME_RULE,
                 "setup_pending": True,
             }
         user = hydra_auth.confirm_local_setup(username, password, role="admin")
@@ -301,9 +400,10 @@ class DashboardBroadcaster:
         user_info = hydra_auth.verify_token(jwt_token)
         if not user_info:
             return {"success": False, "error": "Invalid token"}
-        username = user_info.get("sub") or ""
-        if not hydra_auth.user_exists(username):
+        caller = hydra_auth.get_user(user_info.get("sub") or "")
+        if not caller:
             return self._account_required()
+        username = caller["username"]
         blocked = self._other_account(
             payload,
             username,
@@ -311,13 +411,19 @@ class DashboardBroadcaster:
         )
         if blocked:
             return blocked
-        current = payload.get("current_password") or ""
-        new_password = payload.get("new_password") or ""
+        current = payload.get("current_password")
+        new_password = payload.get("new_password")
+        if not isinstance(current, str) or not isinstance(new_password, str):
+            return {"success": False, "error": "Missing password"}
         if not current or not new_password:
             return {"success": False, "error": "Missing password"}
-        if not hydra_auth.authenticate_user(username, current):
+        problem = hydra_auth.password_problem(new_password)
+        if problem:
+            return {"success": False, "error": problem}
+        verified = hydra_auth.authenticate_user(username, current)
+        if not verified or verified["id"] != caller["id"]:
             return {"success": False, "error": "Current password is wrong"}
-        if not hydra_auth.set_password(username, new_password):
+        if not hydra_auth.set_password_by_id(caller["id"], new_password):
             return {"success": False, "error": "Could not save the new password"}
         return {"success": True}
 
@@ -334,14 +440,20 @@ class DashboardBroadcaster:
             return self._account_required()
         if caller.get("role") != "admin":
             return {"success": False, "error": "Only an admin can add an account"}
-        username = (payload.get("username") or "").strip()
+        raw_name = payload.get("username")
+        username = raw_name.strip() if isinstance(raw_name, str) else ""
         password = payload.get("password") if isinstance(payload.get("password"), str) else ""
         if not username or not password:
             return {"success": False, "error": "Missing credentials"}
-        if len(password) < 8:
-            return {"success": False, "error": "Password must be at least 8 characters"}
+        if not _username_ok(username):
+            return {"success": False, "error": hydra_auth.USERNAME_RULE}
+        problem = hydra_auth.password_problem(password)
+        if problem:
+            return {"success": False, "error": problem}
+        if hydra_auth.get_user(username) is not None:
+            return {"success": False, "error": "That username already exists (names ignore case)"}
         if not hydra_auth.create_user(username, password, role="user"):
-            return {"success": False, "error": "That username already exists"}
+            return {"success": False, "error": "That username already exists (names ignore case)"}
         return {"success": True, "username": username, "role": "user"}
 
     def _handle_save_keys(self, payload: dict) -> dict:
@@ -361,19 +473,11 @@ class DashboardBroadcaster:
         )
         if blocked:
             return blocked
-        conn = sqlite3.connect(hydra_auth.DB_PATH)
-        c = conn.cursor()
-        c.execute(
-            "SELECT id FROM users WHERE username = ? COLLATE NOCASE",
-            (username,),
-        )
-        row = c.fetchone()
-        conn.close()
-
-        if not row:
+        caller = hydra_auth.get_user(username or "")
+        if not caller:
             return {"success": False, "error": "User not found"}
 
-        user_id = row[0]
+        user_id = caller["id"]
         api_key = payload.get("api_key")
         api_secret = payload.get("api_secret")
         raw_exchange = payload.get("exchange") or "kraken"
@@ -414,7 +518,7 @@ class DashboardBroadcaster:
                 message = "That key uses a character this profile cannot store."
             return {"success": False, "error": message, "exchange": exchange}
 
-        if hydra_auth.fernet is None or not hydra_auth.save_api_keys(
+        if not hydra_auth.encryption_ready() or not hydra_auth.save_api_keys(
             user_id, exchange, stored_key, stored_secret
         ):
             return {
@@ -430,43 +534,160 @@ class DashboardBroadcaster:
             "restart_required": True,
         }
 
+    def _reap_children(self) -> None:
+        """Forget child agents that have exited, so their slot frees up."""
+        for name, info in list(self.active_agents.items()):
+            proc = info.get("process")
+            try:
+                done = proc is None or proc.poll() is not None
+            except Exception:
+                done = True
+            if done:
+                self.active_agents.pop(name, None)
+
+    def _mode_conflict(self, mode: str) -> Optional[str]:
+        """Why a new `mode` agent would share a state directory, or None.
+
+        Live and paper agents in one checkout write the same snapshot and
+        journal (live: repo root, paper: .hydra-paper/). Demo persists
+        nothing. Checks this process, the children it started, and the
+        advisory lock any agent writes at boot (`hydra_platform`).
+        """
+        if mode not in ("live", "paper"):
+            return None
+        if self.host_mode == mode:
+            return (
+                f"This dashboard is attached to a {mode} agent already. A second "
+                f"{mode} agent would share its snapshot and journal."
+            )
+        for info in self.active_agents.values():
+            if info.get("mode") == mode:
+                return (
+                    f"A {mode} agent started from Settings is already running "
+                    f"(port {info.get('port')}). Stop it first."
+                )
+        holder = hydra_platform.agent_lock_holder(mode)
+        if holder:
+            where = hydra_platform.agent_lock_path(mode)
+            return (
+                f"A {mode} agent (PID {holder.get('pid')}, port {holder.get('ws_port')}) "
+                f"already holds {where}. Stop it first. If no agent is running, "
+                "delete that file."
+            )
+        return None
+
+    def _free_agent_port(self) -> Optional[int]:
+        """First port in AGENT_PORT_RANGE nothing is listening on."""
+        taken = {info.get("port") for info in self.active_agents.values()}
+        taken.add(self.port)
+        for port in AGENT_PORT_RANGE:
+            if port in taken:
+                continue
+            probe = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            try:
+                probe.bind(("127.0.0.1", port))
+            except OSError:
+                continue
+            finally:
+                probe.close()
+            return port
+        return None
+
     def _handle_start_agent(self, payload: dict) -> dict:
+        """Start an agent for the signed-in account (H1, v2.35.1).
+
+        Mode is `demo`, `paper` (the default when the request names none)
+        or `live`. Live needs the admin role from the users DB, the typed
+        phrase LIVE_CONFIRM_PHRASE in `confirm`, and a free live state
+        directory. Every mode refuses a state directory another agent
+        holds. The child is this interpreter running this checkout's
+        `hydra_agent.py` with `--user`, so it loads only that account's
+        saved Kraken key.
+        """
         jwt_token = payload.get("jwt")
         if not jwt_token:
             return {"success": False, "error": "Unauthorized"}
         user_info = hydra_auth.verify_token(jwt_token)
         if not user_info:
             return {"success": False, "error": "Invalid token"}
-
-        username = user_info.get("sub")
+        caller = hydra_auth.get_user(user_info.get("sub") or "")
+        if not caller:
+            return self._account_required()
+        username = caller["username"]
         blocked = self._other_account(
             payload,
-            username or "",
+            username,
             "You can only start an agent for your own account",
         )
         if blocked:
             return blocked
-        if username in self.active_agents:
-            # Agent already running for this user
-            return {"success": True, "port": self.active_agents[username]["port"]}
 
-        port = self.next_agent_port
-        self.next_agent_port += 1
+        raw_mode = payload.get("mode")
+        if raw_mode is None:
+            mode = "paper"  # a request that names no mode never trades real money
+        elif isinstance(raw_mode, str):
+            mode = raw_mode.strip().lower()
+        else:
+            mode = ""
+        if mode not in AGENT_MODES:
+            return {"success": False, "error": "Choose demo, paper or live", "code": "bad_mode"}
+        if mode == "live":
+            if caller.get("role") != "admin":
+                return {
+                    "success": False,
+                    "error": "Only an admin can start a live engine. Demo and paper are open to you.",
+                    "code": "live_admin_only",
+                }
+            if payload.get("confirm") != LIVE_CONFIRM_PHRASE:
+                return {
+                    "success": False,
+                    "error": f"Type {LIVE_CONFIRM_PHRASE} to confirm real trades on Kraken.",
+                    "code": "live_confirm_required",
+                }
 
-        # Spawn the agent process
+        self._reap_children()
+        existing = self.active_agents.get(username)
+        if existing:
+            if existing.get("mode") == mode:
+                return {
+                    "success": True,
+                    "port": existing["port"],
+                    "mode": mode,
+                    "already_running": True,
+                }
+            return {
+                "success": False,
+                "error": (
+                    f"Your {existing.get('mode')} engine is running on port "
+                    f"{existing.get('port')}. Stop it before starting a {mode} one."
+                ),
+                "code": "agent_running",
+            }
+        conflict = self._mode_conflict(mode)
+        if conflict:
+            return {"success": False, "error": conflict, "code": "state_in_use"}
+        port = self._free_agent_port()
+        if port is None:
+            return {"success": False, "error": "No free port for another engine"}
+
+        cmd = [sys.executable, str(AGENT_SCRIPT), "--user", username, "--ws-port", str(port)]
+        if mode == "paper":
+            cmd.append("--paper")
+        elif mode == "demo":
+            cmd.append("--demo")
+        if payload.get("resume") is True and mode != "demo":
+            cmd.append("--resume")
+        popen_kwargs: Dict[str, Any] = {"cwd": str(AGENT_SCRIPT.parent)}
+        if os.name == "nt":
+            # Own process group, so stop can send CTRL_BREAK_EVENT.
+            popen_kwargs["creationflags"] = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
         try:
-            # Pass --user to trigger API key injection, and --ws-port for its isolated UI feed
-            cmd = ["python", "hydra_agent.py", "--user", username, "--ws-port", str(port)]
-            if payload.get("paper"):
-                cmd.append("--paper")
-            if payload.get("resume"):
-                cmd.append("--resume")
-
-            proc = subprocess.Popen(cmd)
-            self.active_agents[username] = {"process": proc, "port": port}
-            return {"success": True, "port": port}
+            proc = subprocess.Popen(cmd, **popen_kwargs)
         except Exception as e:
-            return {"success": False, "error": str(e)}
+            return {"success": False, "error": f"Could not start the engine: {type(e).__name__}"}
+        self.active_agents[username] = {"process": proc, "port": port, "mode": mode}
+        print(f"  [WS] Started a {mode} engine for '{username}' on port {port} (PID {proc.pid})")
+        return {"success": True, "port": port, "mode": mode}
 
     def _handle_stop_agent(self, payload: dict) -> dict:
         jwt_token = payload.get("jwt")
@@ -475,24 +696,40 @@ class DashboardBroadcaster:
         user_info = hydra_auth.verify_token(jwt_token)
         if not user_info:
             return {"success": False, "error": "Invalid token"}
-
-        username = user_info.get("sub")
+        caller = hydra_auth.get_user(user_info.get("sub") or "")
+        if not caller:
+            return self._account_required()
+        username = caller["username"]
         blocked = self._other_account(
             payload,
-            username or "",
+            username,
             "You can only stop an agent for your own account",
         )
         if blocked:
             return blocked
+        self._reap_children()
         if username not in self.active_agents:
             return {"success": False, "error": "Agent not running"}
 
         proc_info = self.active_agents.pop(username)
         try:
-            proc_info["process"].terminate()
-            return {"success": True}
+            _signal_stop(proc_info["process"])
+            return {"success": True, "port": proc_info.get("port"), "mode": proc_info.get("mode")}
         except Exception as e:
-            return {"success": False, "error": str(e)}
+            return {"success": False, "error": f"{type(e).__name__}: {e}"}
+
+    def _token_paths(self, port: int):
+        """(token paths, sentinel map) for this port under `_token_root()`."""
+        root = _token_root()
+        paths = []
+        sentinels = {}
+        for name in token_file_names(port):
+            paths.append(root / name)
+            paths.append(root / "dashboard" / "public" / name)
+            dist = root / "dashboard" / "dist" / name
+            paths.append(dist)
+            sentinels[dist] = root / "dashboard" / "dist" / "index.html"
+        return tuple(paths), sentinels
 
     def _write_token_files(self) -> None:
         payload = json.dumps({"token": self.auth_token})
@@ -549,16 +786,26 @@ class DashboardBroadcaster:
 
     def stop(self):
         """Stop the server and gracefully terminate all managed agent processes."""
-        print("\n[WS] Terminating all active agent sub-processes...")
+        if self.active_agents:
+            print("\n[WS] Stopping the agents started from Settings...")
         for username, info in list(self.active_agents.items()):
             try:
                 proc = info["process"]
-                print(f"  [WS] Terminating agent for user: {username} (PID: {proc.pid})")
-                proc.terminate()
+                print(f"  [WS] Stopping agent for user: {username} (PID: {proc.pid})")
+                _signal_stop(proc)
             except Exception as e:
-                print(f"  [WS] Error terminating agent for {username}: {e}")
+                print(f"  [WS] Error stopping agent for {username}: {e}")
 
         self.active_agents.clear()
+        # A per-port token names this process only; the default port keeps
+        # its legacy file, as before.
+        if self.port != DEFAULT_WS_PORT:
+            for path in self.TOKEN_FILES:
+                try:
+                    if path.is_file() and self.auth_token in path.read_text(encoding="utf-8"):
+                        path.unlink()
+                except OSError:
+                    pass
 
         if hasattr(self, "_loop") and self._loop and hasattr(self, "_serve_future"):
             try:

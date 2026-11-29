@@ -1,14 +1,20 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  AGENT_SWITCH_MAX_FAILURES,
   currentDrawdownPct,
   deadManCell,
   finitePct,
+  launchModesFor,
+  LEGACY_WS_TOKEN_URL,
   reduceAuthAck,
   sessionUserMissing,
   setupIsPending,
   shouldApplyLiveState,
+  shouldRevertAgentUrl,
+  tokenUrlsFor,
   TRADABLE_FALSE_TITLE,
+  wsPortOf,
 } from "./liveDisplay.js";
 
 test("current drawdown uses peak and equity, and does not invent a number", () => {
@@ -52,4 +58,34 @@ test("state frames wait for this socket's auth_ack, and failure clears live stat
   assert.equal(setupIsPending({ setup_pending: false, username: "x" }), false);
   assert.equal(setupIsPending({}), false);
   assert.equal(setupIsPending(null), false);
+});
+
+test("each agent port reads its own token file", () => {
+  assert.equal(wsPortOf("ws://127.0.0.1:8766"), "8766");
+  assert.equal(wsPortOf("ws://localhost"), "");
+  assert.equal(wsPortOf("wss://[::1]:9000/feed"), "9000");
+  assert.equal(wsPortOf("ws://evil.example:8766"), "");
+  assert.equal(wsPortOf(null), "");
+  assert.deepEqual(tokenUrlsFor("ws://127.0.0.1:8765"), [LEGACY_WS_TOKEN_URL]);
+  assert.deepEqual(tokenUrlsFor("ws://127.0.0.1"), [LEGACY_WS_TOKEN_URL]);
+  assert.deepEqual(tokenUrlsFor("ws://127.0.0.1:8766"), [
+    "/hydra_ws_token_8766.json",
+    LEGACY_WS_TOKEN_URL,
+  ]);
+});
+
+test("a new agent gets several tries before the dashboard reverts", () => {
+  const def = "ws://127.0.0.1:8765";
+  assert.equal(shouldRevertAgentUrl(def, def, 99), false);
+  assert.equal(shouldRevertAgentUrl("ws://127.0.0.1:8766", def, 1), false);
+  assert.equal(
+    shouldRevertAgentUrl("ws://127.0.0.1:8766", def, AGENT_SWITCH_MAX_FAILURES),
+    true,
+  );
+});
+
+test("only an admin is offered live", () => {
+  assert.deepEqual(launchModesFor("admin"), ["paper", "demo", "live"]);
+  assert.deepEqual(launchModesFor("user"), ["paper", "demo"]);
+  assert.deepEqual(launchModesFor(""), ["paper", "demo"]);
 });

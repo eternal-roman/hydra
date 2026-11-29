@@ -6,6 +6,29 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ---
 
+## [Unreleased]
+
+Fixes from the 2026-11-28 end-to-end audit, v2.35.1 scope (money and access). Each finding has a regression test in `tests/test_account_hardening.py`.
+
+### Security
+
+- **H1: Settings can no longer start a live engine by accident.** "Start Hydra Agent" defaulted to a LIVE child with the saved key and no prompt, from any account, even from a demo session. `start_agent` now takes a mode (`paper` default, `demo`, `live`). Live needs the admin role read from the users DB, the typed word `LIVE`, and a live state directory no other agent holds. A request that names no mode starts paper. Any mode is refused when this process, a child it started, or another process's `hydra_agent.lock` already uses that mode's snapshot and journal. The child is `sys.executable` running this checkout's `hydra_agent.py` by absolute path. Stop asks it to shut down through its own handler (SIGTERM, or CTRL_BREAK_EVENT on Windows, which the agent now traps), so it cancels resting orders first. The panel shows a mode picker, a typed confirmation for live, Stop, and Back to the main engine.
+- **H2: a second agent no longer locks the dashboard out.** Each agent writes `hydra_ws_token_<port>.json`; only 8765 also writes the legacy `hydra_ws_token.json`. The dashboard fetches the token for the port it follows, and it retries a just-started agent with backoff (5 tries) before reverting. A non-default port removes its own token files on stop. Verified in a browser: launch a demo child, reload, still connected.
+- **H3: usernames are unique case-insensitively.** `Auditor` could be created beside admin `auditor` and then sign in as the admin with the admin's password, and `reset-password bob` rewrote `BOB` too. New databases get a `COLLATE NOCASE` column, older ones a unique NOCASE index. A lookup takes the exact-case row or the only match, never an ambiguous one, and every write goes by row id. A legacy database that already holds case-only duplicates keeps working: it logs the names once, and each signs in only with its exact spelling.
+- **L16: one sign-in error, and a throttle.** An unknown name and a wrong password get the same message. Five failures for a name within 120 s lock that name out until the window clears, checked before the password. An unknown name costs the same bcrypt time as a real check.
+
+### Fixed
+
+- **M1: importing `hydra_auth` writes nothing.** The users DB and the auth state file (JWT secret, Fernet key) are created on first use instead of at import, and the DB is chmod 0600. A bare `pytest` planted both in the repo root, where the agent then preferred them to the per-user directory. The root `conftest.py` now points the auth files, the WS token files (`HYDRA_WS_TOKEN_DIR`, new) and the brain log at a temp directory, so a test run cannot rewrite a running dashboard's token either.
+- **M2 and M3: one credential rule everywhere.** `hydra_auth.username_ok` and `password_problem` (8 or more characters, at most 72 bytes) apply to setup, add-account, password change and both CLI commands. Settings accepted a 1-character password and the CLI accepted `abc`. Add-account accepted `eve<script>` and `zed user`.
+- **L2:** setup and Settings no longer mention Binance.
+
+### Added
+
+- `hydra_agent.lock` (repo root for live, `.hydra-paper/` for paper): an advisory marker each agent writes at boot and removes at exit. Boot only warns on a held lock and never refuses, so a stale file cannot keep the production watchdog down.
+
+---
+
 ## [2.35.0] — 2026-11-28
 
 ### Added

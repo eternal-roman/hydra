@@ -161,10 +161,15 @@ class TestAdminBootstrap(unittest.TestCase):
             # Build a "legacy" DB by importing hydra_auth with the old default password set,
             # then re-import without the env var — _audit_legacy_default_admin should fire.
             env_setup = _fresh_auth_env(Path(tmp), {"HYDRA_ADMIN_PASSWORD": "admin"})
-            r0 = _run_in_subprocess(env_setup, "import hydra_auth; print('seeded')")
+            # v2.35.1: the database opens on first use, not at import.
+            r0 = _run_in_subprocess(
+                env_setup, "import hydra_auth; hydra_auth.count_users(); print('seeded')"
+            )
             self.assertEqual(r0.returncode, 0, r0.stderr)
             env_probe = _fresh_auth_env(Path(tmp))
-            r1 = _run_in_subprocess(env_probe, "import hydra_auth; print('ok')")
+            r1 = _run_in_subprocess(
+                env_probe, "import hydra_auth; hydra_auth.count_users(); print('ok')"
+            )
             self.assertEqual(r1.returncode, 0, r1.stderr)
             self.assertIn("'admin'/'admin' still authenticates", r1.stderr)
 
@@ -449,9 +454,8 @@ class TestEmptyDbAndBrokenKeys(unittest.TestCase):
                 env,
                 (
                     "import json, sqlite3, hydra_auth, hydra_ws_server;"
-                    "from pathlib import Path;"
-                    + self._broadcaster()
-                    + "stored = sqlite3.connect(hydra_auth.DB_PATH).execute("
+                    "from pathlib import Path;" + self._broadcaster() + "hydra_auth.init_db();"
+                    "stored = sqlite3.connect(hydra_auth.DB_PATH).execute("
                     "'SELECT username FROM users').fetchone()[0];"
                     "status = hydra_ws_server.DashboardBroadcaster._handle_setup_status("
                     "b, {'username': stored, 'password': 'not-the-password'});"
@@ -479,7 +483,7 @@ class TestEmptyDbAndBrokenKeys(unittest.TestCase):
             self.assertEqual(r.returncode, 0, r.stderr)
             self.assertIn("OK", r.stdout)
 
-    def test_confirm_then_unknown_name_and_bad_password_stay_distinct(self):
+    def test_confirm_then_unknown_name_and_bad_password_read_the_same(self):
         with tempfile.TemporaryDirectory() as tmp:
             env = _fresh_auth_env(Path(tmp))
             script = (
@@ -502,6 +506,7 @@ class TestEmptyDbAndBrokenKeys(unittest.TestCase):
                 "assert hydra_ws_server.peer_is_local(WS())\n"
                 "async def go():\n"
                 "    import sqlite3\n"
+                "    hydra_auth.init_db()\n"
                 "    stored = sqlite3.connect(hydra_auth.DB_PATH).execute('SELECT username FROM users').fetchone()[0]\n"
                 "    ws = WS()\n"
                 "    await b._dispatch_inbound(json.dumps({'type': 'setup_status', 'username': stored}), ws)\n"
@@ -564,7 +569,7 @@ class TestEmptyDbAndBrokenKeys(unittest.TestCase):
                 "    ws = WS()\n"
                 "    await b._dispatch_inbound(json.dumps({'type': 'login', 'username': 'nobody', 'password': 'nope'}), ws)\n"
                 "    ack = json.loads(ws.sent[-1])\n"
-                "    assert ack['error'] == 'No account for this username.', ack\n"
+                "    assert ack['error'] == hydra_ws_server.LOGIN_FAILED_ERROR, ack\n"
                 "    assert 'code' not in ack\n"
                 "    assert hydra_auth.get_user('nobody') is None\n"
                 "    assert hydra_auth.count_users() == 1\n"
@@ -635,7 +640,7 @@ class TestEmptyDbAndBrokenKeys(unittest.TestCase):
                 "import json, os\n"
                 "from pathlib import Path\n"
                 "import hydra_auth, hydra_ws_server\n"
-                "assert hydra_auth.confirm_local_setup('op', 'pw', role='admin')\n"
+                "assert hydra_auth.confirm_local_setup('op', 'op-password', role='admin')\n"
                 "b = hydra_ws_server.DashboardBroadcaster.__new__("
                 "hydra_ws_server.DashboardBroadcaster)\n"
                 "b.env_path = Path(os.environ['HYDRA_ENV_PATH'])\n"
@@ -691,7 +696,7 @@ class TestEmptyDbAndBrokenKeys(unittest.TestCase):
                 "import os\n"
                 "from pathlib import Path\n"
                 "import hydra_auth\n"
-                "assert hydra_auth.confirm_local_setup('op', 'pw', role='admin')\n"
+                "assert hydra_auth.confirm_local_setup('op', 'op-password', role='admin')\n"
                 "user = hydra_auth.get_user('op')\n"
                 "assert hydra_auth.save_api_keys(user['id'], 'kraken', 'abcKEY', 'defSEC')\n"
                 "os.environ.pop('KRAKEN_API_KEY', None)\n"
@@ -726,11 +731,11 @@ class TestEmptyDbAndBrokenKeys(unittest.TestCase):
                 (
                     "import hydra_auth, hydra_ws_server;"
                     "assert hydra_auth.fernet is None;"
-                    "assert hydra_auth.confirm_local_setup('op', 'pw', role='admin');"
+                    "assert hydra_auth.confirm_local_setup('op', 'op-password', role='admin');"
                     "b = hydra_ws_server.DashboardBroadcaster.__new__("
                     "hydra_ws_server.DashboardBroadcaster);"
                     "ack = hydra_ws_server.DashboardBroadcaster._handle_login("
-                    "b, {'username': 'op', 'password': 'pw'});"
+                    "b, {'username': 'op', 'password': 'op-password'});"
                     "assert ack.get('success') and ack.get('keys_status') == 'unreadable', ack;"
                     "saved = hydra_auth.save_api_keys(ack['user']['id'], 'kraken', 'k', 's');"
                     "assert saved is False;"

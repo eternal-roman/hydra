@@ -1,0 +1,406 @@
+"""Regression tests for the v2.35.1 account and launch fixes.
+
+One test class per audit finding (2026-11-28 end-to-end audit):
+
+- H1  Settings "Start Hydra Agent" is gated: paper by default, live only
+      for an admin who types the confirmation, never on a state directory
+      another agent holds, and the child is this interpreter + this repo.
+- H3  Usernames that differ only by case cannot be created, and a lookup
+      never resolves to a different account, even on a legacy database
+      that already holds case-only duplicates.
+- M1  Importing hydra_auth writes nothing; the database is 0600.
+- M2  One password rule for setup, add-account, change-password and CLI.
+- M3  One username rule for every path that creates an account.
+- L16 Unknown name and wrong password read the same; repeated failures
+      are throttled.
+
+Each test runs hydra_auth in a fresh subprocess against a temp database,
+because the module binds its paths at import.
+"""
+
+import json
+import os
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+def _env(tmp: Path, **extra):
+    env = {
+        k: v
+        for k, v in os.environ.items()
+        if k
+        not in {
+            "HYDRA_ADMIN_PASSWORD",
+            "HYDRA_JWT_SECRET",
+            "HYDRA_ENCRYPTION_KEY",
+            "HYDRA_NEW_USER_PASSWORD",
+            "HYDRA_PRODUCTION",
+        }
+    }
+    env["HYDRA_AUTH_DB_PATH"] = str(tmp / "users.db")
+    env["HYDRA_AUTH_STATE_PATH"] = str(tmp / "auth_state.json")
+    env["HYDRA_WS_TOKEN_DIR"] = str(tmp / "tokens")
+    env["PYTHONPATH"] = str(ROOT)
+    env.update(extra)
+    return env
+
+
+def _run(env, script, cwd=None):
+    return subprocess.run(
+        [sys.executable, "-c", script],
+        env=env,
+        capture_output=True,
+        text=True,
+        cwd=str(cwd or ROOT),
+        timeout=120,
+    )
+
+
+_SETUP = (
+    "import hydra_auth, hydra_ws_server, json\n"
+    "assert hydra_auth.confirm_local_setup('auditor', 'admin-pass-1', role='admin')\n"
+    "b = hydra_ws_server.DashboardBroadcaster.__new__(hydra_ws_server.DashboardBroadcaster)\n"
+    "b.active_agents = {}\n"
+    "b.host_mode = None\n"
+    "b.port = 8765\n"
+    "adm = hydra_auth.create_access_token({'sub': 'auditor', 'role': 'admin'})\n"
+)
+
+
+class TestImportWritesNothing(unittest.TestCase):
+    """M1."""
+
+    def test_bare_import_creates_no_files(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            work = tmp / "cwd"
+            work.mkdir()
+            env = _env(tmp)
+            # Unset the overrides so the module falls back to CWD paths,
+            # which is what a bare `pytest` in the repo used to hit.
+            env.pop("HYDRA_AUTH_DB_PATH")
+            env.pop("HYDRA_AUTH_STATE_PATH")
+            r = _run(env, "import hydra_auth, hydra_ws_server; print('OK')", cwd=work)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(sorted(os.listdir(work)), [])
+
+    def test_database_is_owner_only(self):
+        if os.name == "nt":
+            self.skipTest("POSIX permissions")
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            r = _run(_env(tmp), "import hydra_auth; hydra_auth.count_users(); print('OK')")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual((tmp / "users.db").stat().st_mode & 0o777, 0o600)
+
+
+class TestCaseInsensitiveIdentity(unittest.TestCase):
+    """H3."""
+
+    def test_case_variant_cannot_be_created_or_sign_in_as_admin(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            r = _run(
+                _env(Path(tmp)),
+                _SETUP
+                + "assert hydra_auth.create_user('Auditor', 'other-pass-1', 'user') is False\n"
+                "assert hydra_auth.create_user('bob', 'bob-pass-01', 'user')\n"
+                "assert hydra_auth.create_user('BOB', 'bob-pass-02', 'user') is False\n"
+                "assert hydra_auth.count_users() == 2\n"
+                "u = hydra_auth.authenticate_user('Auditor', 'admin-pass-1')\n"
+                "assert u and u['username'] == 'auditor', u\n"
+                "assert hydra_auth.authenticate_user('BOB', 'bob-pass-01')['username'] == 'bob'\n"
+                "ack = hydra_ws_server.DashboardBroadcaster._handle_add_user(b, {\n"
+                "    'jwt': adm, 'username': 'AUDITOR', 'password': 'x-pass-123'})\n"
+                "assert ack['success'] is False and 'already exists' in ack['error'], ack\n"
+                "print('OK')\n",
+            )
+            self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+
+    def test_legacy_duplicates_resolve_exact_or_not_at_all(self):
+        """A database from before v2.35.1 may hold `bob` and `BOB`."""
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            db = tmp / "users.db"
+            conn = sqlite3.connect(db)
+            conn.execute(
+                "CREATE TABLE users (id INTEGER PRIMARY KEY AUTOINCREMENT, "
+                "username TEXT UNIQUE NOT NULL, password_hash TEXT NOT NULL, "
+                "role TEXT DEFAULT 'user', created_at REAL, "
+                "setup_confirmed INTEGER NOT NULL DEFAULT 1)"
+            )
+            conn.commit()
+            conn.close()
+            r = _run(
+                _env(tmp),
+                "import sqlite3, hydra_auth\n"
+                "h = hydra_auth.pwd_context.hash\n"
+                "c = sqlite3.connect(hydra_auth.DB_PATH)\n"
+                "c.execute(\"INSERT INTO users (username, password_hash, role) VALUES ('auditor', ?, 'admin')\", (h('admin-pass-1'),))\n"
+                "c.execute(\"INSERT INTO users (username, password_hash, role) VALUES ('Auditor', ?, 'user')\", (h('user-pass-01'),))\n"
+                "c.execute(\"INSERT INTO users (username, password_hash, role) VALUES ('bob', ?, 'user')\", (h('bob-pass-01'),))\n"
+                "c.execute(\"INSERT INTO users (username, password_hash, role) VALUES ('BOB', ?, 'user')\", (h('bob-pass-02'),))\n"
+                "c.commit(); c.close()\n"
+                "assert hydra_auth.case_duplicate_usernames() == [['Auditor', 'auditor'], ['BOB', 'bob']]\n"
+                "assert hydra_auth.authenticate_user('Auditor', 'admin-pass-1') is None\n"
+                "u = hydra_auth.authenticate_user('Auditor', 'user-pass-01')\n"
+                "assert u and u['username'] == 'Auditor' and u['role'] == 'user', u\n"
+                "assert hydra_auth.authenticate_user('Bob', 'bob-pass-01') is None\n"
+                "assert hydra_auth.get_user('Bob') is None\n"
+                "assert hydra_auth.set_password('bob', 'new-bob-pass')\n"
+                "assert hydra_auth.authenticate_user('bob', 'new-bob-pass')\n"
+                "assert hydra_auth.authenticate_user('BOB', 'bob-pass-02')\n"
+                "assert hydra_auth.set_password('Bob', 'never-saved') is False\n"
+                "assert hydra_auth.create_user('carol', 'carol-pass-1', 'user')\n"
+                "assert hydra_auth.create_user('CAROL', 'carol-pass-2', 'user') is False\n"
+                "print('OK')\n",
+            )
+            self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+            self.assertIn("differ only by case", r.stderr)
+
+    def test_save_keys_binds_to_the_signed_in_row(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            r = _run(
+                _env(Path(tmp)),
+                _SETUP + "assert hydra_auth.create_user('bob', 'bob-pass-01', 'user')\n"
+                "tok = hydra_auth.create_access_token({'sub': 'bob', 'role': 'user'})\n"
+                "ack = hydra_ws_server.DashboardBroadcaster._handle_save_keys(b, {\n"
+                "    'jwt': tok, 'exchange': 'kraken', 'api_key': 'bobKEY', 'api_secret': 'bobSEC'})\n"
+                "assert ack['success'], ack\n"
+                "assert hydra_auth.get_api_keys_by_username('bob', 'kraken')['api_key'] == 'bobKEY'\n"
+                "assert hydra_auth.get_api_keys_by_username('auditor', 'kraken') is None\n"
+                "print('OK')\n",
+            )
+            self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+
+
+class TestOneCredentialRule(unittest.TestCase):
+    """M2 and M3."""
+
+    def test_every_path_applies_the_same_rules(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            r = _run(
+                _env(Path(tmp)),
+                _SETUP + "H = hydra_ws_server.DashboardBroadcaster\n"
+                "for bad in ('eve<script>', 'zed user', '-dash', '', 'x' * 65):\n"
+                "    ack = H._handle_add_user(b, {'jwt': adm, 'username': bad, 'password': 'long-enough'})\n"
+                "    assert ack['success'] is False, (bad, ack)\n"
+                "    assert hydra_auth.create_user(bad, 'long-enough', 'user') is False, bad\n"
+                "ack = H._handle_add_user(b, {'jwt': adm, 'username': 'zed', 'password': 'short'})\n"
+                "assert ack['success'] is False and '8' in ack['error'], ack\n"
+                "assert hydra_auth.create_user('zed', 'short', 'user') is False\n"
+                "ack = H._handle_change_password(b, {'jwt': adm, 'current_password': 'admin-pass-1', 'new_password': 'x'})\n"
+                "assert ack['success'] is False and '8' in ack['error'], ack\n"
+                "assert hydra_auth.set_password('auditor', 'abc') is False\n"
+                "assert hydra_auth.authenticate_user('auditor', 'admin-pass-1')\n"
+                "assert hydra_auth.set_password('auditor', 'y' * 73) is False\n"
+                "ack = H._handle_change_password(b, {'jwt': adm, 'current_password': 'admin-pass-1', 'new_password': 'admin-pass-2'})\n"
+                "assert ack['success'], ack\n"
+                "print('OK')\n",
+            )
+            self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+
+    def test_cli_refuses_short_password_and_bad_name(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            env = _env(tmp, HYDRA_NEW_USER_PASSWORD="abc")
+            r = subprocess.run(
+                [sys.executable, "hydra_auth.py", "create-user", "bob"],
+                env=env,
+                capture_output=True,
+                text=True,
+                cwd=str(ROOT),
+                timeout=60,
+            )
+            self.assertNotEqual(r.returncode, 0)
+            self.assertIn("at least 8", r.stderr)
+            env["HYDRA_NEW_USER_PASSWORD"] = "long-enough"
+            r = subprocess.run(
+                [sys.executable, "hydra_auth.py", "create-user", "zed user"],
+                env=env,
+                capture_output=True,
+                text=True,
+                cwd=str(ROOT),
+                timeout=60,
+            )
+            self.assertNotEqual(r.returncode, 0)
+            self.assertIn("letters, numbers", r.stderr)
+
+
+class TestLoginAnswers(unittest.TestCase):
+    """L16."""
+
+    def test_same_error_and_throttle(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            r = _run(
+                _env(Path(tmp)),
+                _SETUP + "H = hydra_ws_server.DashboardBroadcaster\n"
+                "a = H._handle_login(b, {'username': 'nobody', 'password': 'whatever-1'})\n"
+                "w = H._handle_login(b, {'username': 'auditor', 'password': 'wrong-pass'})\n"
+                "assert a == w, (a, w)\n"
+                "assert a['error'] == hydra_ws_server.LOGIN_FAILED_ERROR\n"
+                "for _ in range(hydra_ws_server.LOGIN_FAILURE_LIMIT):\n"
+                "    H._handle_login(b, {'username': 'Auditor', 'password': 'wrong-pass'})\n"
+                "t = H._handle_login(b, {'username': 'auditor', 'password': 'admin-pass-1'})\n"
+                "assert t['success'] is False and t['code'] == 'login_throttled', t\n"
+                "assert t['retry_after_s'] >= 1\n"
+                "ok = H._handle_login(b, {'username': 'bob', 'password': 'nope'})\n"
+                "assert ok.get('code') != 'login_throttled', ok\n"
+                "b._login_failures.clear()\n"
+                "assert H._handle_login(b, {'username': 'auditor', 'password': 'admin-pass-1'})['success']\n"
+                "print('OK')\n",
+            )
+            self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+
+
+class TestStartAgentGate(unittest.TestCase):
+    """H1. Popen is replaced; no agent is ever started."""
+
+    _FAKE_POPEN = (
+        "import subprocess\n"
+        "calls = []\n"
+        "class P:\n"
+        "    pid = 4242\n"
+        "    def __init__(self, cmd, **kw):\n"
+        "        calls.append((cmd, kw))\n"
+        "    def poll(self):\n"
+        "        return None\n"
+        "    def terminate(self):\n"
+        "        calls.append(('terminate',))\n"
+        "    def send_signal(self, s):\n"
+        "        calls.append(('signal', s))\n"
+        "hydra_ws_server.subprocess.Popen = P\n"
+        "H = hydra_ws_server.DashboardBroadcaster\n"
+        "assert hydra_auth.create_user('bob', 'bob-pass-01', 'user')\n"
+        "usr = hydra_auth.create_access_token({'sub': 'bob', 'role': 'admin'})\n"
+    )
+
+    def _go(self, body, **env_extra):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / "repo"
+            (repo / ".hydra-paper").mkdir(parents=True)
+            script = (
+                _SETUP
+                + "import hydra_platform\n"
+                + f"hydra_platform.repo_root = lambda: __import__('pathlib').Path({str(repo)!r})\n"
+                + self._FAKE_POPEN
+                + body
+                + "print('OK')\n"
+            )
+            r = _run(_env(Path(tmp), **env_extra), script)
+            self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+            return r
+
+    def test_default_is_paper_with_this_interpreter_and_script(self):
+        self._go(
+            "ack = H._handle_start_agent(b, {'jwt': adm})\n"
+            "assert ack['success'] and ack['mode'] == 'paper', ack\n"
+            "cmd, kw = calls[0]\n"
+            "import sys, os\n"
+            "assert cmd[0] == sys.executable, cmd\n"
+            "assert os.path.isabs(cmd[1]) and cmd[1].endswith('hydra_agent.py'), cmd\n"
+            "assert '--paper' in cmd and '--user' in cmd and cmd[cmd.index('--user') + 1] == 'auditor'\n"
+            "assert kw['cwd'] == os.path.dirname(cmd[1])\n"
+            "assert 8766 <= ack['port'] < 8800\n"
+            "again = H._handle_start_agent(b, {'jwt': adm, 'mode': 'paper'})\n"
+            "assert again['success'] and again.get('already_running'), again\n"
+            "assert len(calls) == 1\n"
+            "other = H._handle_start_agent(b, {'jwt': adm, 'mode': 'demo'})\n"
+            "assert other['success'] is False and other['code'] == 'agent_running', other\n"
+        )
+
+    def test_live_needs_admin_role_from_the_db_and_typed_confirmation(self):
+        self._go(
+            "ack = H._handle_start_agent(b, {'jwt': usr, 'mode': 'live', 'confirm': 'LIVE'})\n"
+            "assert ack['success'] is False and ack['code'] == 'live_admin_only', ack\n"
+            "ack = H._handle_start_agent(b, {'jwt': adm, 'mode': 'live'})\n"
+            "assert ack['success'] is False and ack['code'] == 'live_confirm_required', ack\n"
+            "ack = H._handle_start_agent(b, {'jwt': adm, 'mode': 'live', 'confirm': 'live'})\n"
+            "assert ack['code'] == 'live_confirm_required', ack\n"
+            "assert calls == []\n"
+            "ack = H._handle_start_agent(b, {'jwt': adm, 'mode': 'live', 'confirm': 'LIVE'})\n"
+            "assert ack['success'] and ack['mode'] == 'live', ack\n"
+            "cmd = calls[0][0]\n"
+            "assert '--paper' not in cmd and '--demo' not in cmd, cmd\n"
+            "ack = H._handle_start_agent(b, {'jwt': usr, 'mode': 'demo'})\n"
+            "assert ack['success'] and '--demo' in calls[-1][0], ack\n"
+            "ack = H._handle_start_agent(b, {'jwt': adm, 'mode': 'margin'})\n"
+            "assert ack['code'] == 'bad_mode', ack\n"
+            "ack = H._handle_start_agent(b, {'jwt': adm, 'mode': 123})\n"
+            "assert ack['code'] == 'bad_mode', ack\n"
+        )
+
+    def test_refuses_the_host_agents_state_directory(self):
+        self._go(
+            "b.host_mode = 'live'\n"
+            "ack = H._handle_start_agent(b, {'jwt': adm, 'mode': 'live', 'confirm': 'LIVE'})\n"
+            "assert ack['success'] is False and ack['code'] == 'state_in_use', ack\n"
+            "ack = H._handle_start_agent(b, {'jwt': adm, 'mode': 'paper'})\n"
+            "assert ack['success'], ack\n"
+            "ack = H._handle_start_agent(b, {'jwt': usr, 'mode': 'paper'})\n"
+            "assert ack['success'] is False and ack['code'] == 'state_in_use', ack\n"
+        )
+
+    def test_refuses_a_directory_another_process_locked(self):
+        self._go(
+            "import os, json, socket\n"
+            "lock = hydra_platform.agent_lock_path('live')\n"
+            "lock.write_text(json.dumps({'pid': os.getppid(), 'host': socket.gethostname(), 'mode': 'live', 'ws_port': 8765}))\n"
+            "ack = H._handle_start_agent(b, {'jwt': adm, 'mode': 'live', 'confirm': 'LIVE'})\n"
+            "assert ack['success'] is False and ack['code'] == 'state_in_use', ack\n"
+            "assert str(lock) in ack['error']\n"
+            "lock.write_text(json.dumps({'pid': 2 ** 22 + 12345, 'host': socket.gethostname(), 'mode': 'live'}))\n"
+            "ack = H._handle_start_agent(b, {'jwt': adm, 'mode': 'live', 'confirm': 'LIVE'})\n"
+            "assert ack['success'], ack\n"
+        )
+
+    def test_stop_signals_the_child(self):
+        self._go(
+            "ack = H._handle_start_agent(b, {'jwt': adm})\n"
+            "assert ack['success'], ack\n"
+            "stop = H._handle_stop_agent(b, {'jwt': adm})\n"
+            "assert stop['success'], stop\n"
+            "assert calls[-1][0] in ('terminate', 'signal'), calls\n"
+            "assert b.active_agents == {}\n"
+        )
+
+
+class TestAgentLock(unittest.TestCase):
+    def test_write_read_release(self):
+        import hydra_platform
+
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            self.assertIsNone(hydra_platform.agent_lock_path("demo", repo=repo))
+            path = hydra_platform.write_agent_lock("paper", {"ws_port": 9}, repo=repo)
+            self.assertEqual(path, repo / ".hydra-paper" / "hydra_agent.lock")
+            body = json.loads(path.read_text())
+            self.assertEqual(body["pid"], os.getpid())
+            self.assertEqual(body["ws_port"], 9)
+            # This process holds it, so it is not "another" holder.
+            self.assertIsNone(hydra_platform.agent_lock_holder("paper", repo=repo))
+            hydra_platform.release_agent_lock("paper", repo=repo)
+            self.assertFalse(path.exists())
+
+    def test_paper_dir_matches_the_agent(self):
+        import hydra_agent
+        import hydra_platform
+
+        self.assertEqual(hydra_agent.PAPER_STATE_DIR, hydra_platform.PAPER_STATE_DIR_NAME)
+
+    def test_pid_alive(self):
+        import hydra_platform
+
+        self.assertTrue(hydra_platform.pid_alive(os.getpid()))
+        self.assertFalse(hydra_platform.pid_alive(0))
+        self.assertFalse(hydra_platform.pid_alive(True))
+        self.assertFalse(hydra_platform.pid_alive("12"))
+
+
+if __name__ == "__main__":
+    unittest.main()

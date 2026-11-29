@@ -595,7 +595,14 @@ class HydraAgent:
 
         # Dashboard broadcaster. main() may already be listening so a
         # Kraken failure during pair discovery cannot take sign-in down.
-        self.broadcaster = broadcaster or DashboardBroadcaster(port=ws_port)
+        host_mode = "demo" if self.demo else ("paper" if self.paper else "live")
+        self.broadcaster = broadcaster or DashboardBroadcaster(port=ws_port, host_mode=host_mode)
+        if getattr(self.broadcaster, "host_mode", None) is None:
+            # Settings refuses a second agent on this agent's state directory.
+            try:
+                self.broadcaster.host_mode = host_mode
+            except AttributeError:
+                pass  # a broadcaster double without the attribute
 
         # ─── Backtest subsystem (v2.10.0, Phase 6) ─────────────────────
         # Strictly additive. Kill-switchable via HYDRA_BACKTEST_DISABLED=1
@@ -831,9 +838,13 @@ class HydraAgent:
         if not self.demo:
             self._reseed_userref_from_history()
 
-        # Graceful shutdown
+        # Graceful shutdown. SIGBREAK is Windows CTRL_BREAK_EVENT, which the
+        # dashboard sends to an agent it started (TerminateProcess would skip
+        # cancelling resting orders and flushing the snapshot).
         sig.signal(sig.SIGINT, self._handle_shutdown)
         sig.signal(sig.SIGTERM, self._handle_shutdown)
+        if hasattr(sig, "SIGBREAK"):
+            sig.signal(sig.SIGBREAK, self._handle_shutdown)
 
     def _handle_shutdown(self, signum, frame):
         print("\n\n  [HYDRA] Shutdown signal received. Cancelling orders, flushing snapshot...\n")
@@ -7117,6 +7128,33 @@ def discover_portfolio_pairs(default_quote: str = "USD") -> List[str]:
 # ═══════════════════════════════════════════════════════════════
 
 
+def _hold_agent_lock(run_mode: str, ws_port: int, user: Optional[str]) -> None:
+    """Record this agent in its state directory's advisory lock.
+
+    The dashboard's Settings launcher reads it to refuse a second agent on
+    the same snapshot and journal (H1, v2.35.1). Boot never refuses on it:
+    a stale or misread lock must not keep the production watchdog down, so
+    a held lock only prints a warning here. Demo persists nothing and
+    takes no lock.
+    """
+    if run_mode not in ("live", "paper"):
+        return
+    try:
+        holder = hydra_platform.agent_lock_holder(run_mode)
+        if holder:
+            print(
+                f"  [LOCK] WARNING: another {run_mode} agent (PID {holder.get('pid')}) "
+                f"holds {hydra_platform.agent_lock_path(run_mode)}. Two agents on one "
+                "state directory overwrite each other's snapshot and journal."
+            )
+        if hydra_platform.write_agent_lock(run_mode, {"ws_port": ws_port, "user": user or ""}):
+            import atexit
+
+            atexit.register(hydra_platform.release_agent_lock, run_mode)
+    except Exception as e:
+        print(f"  [LOCK] advisory lock unavailable ({type(e).__name__}); continuing")
+
+
 def main():
     parser = argparse.ArgumentParser(
         description="HYDRA — Live Regime-Adaptive Trading Agent for Kraken CLI",
@@ -7192,9 +7230,10 @@ def main():
     add_config_args(parser)
 
     args = parser.parse_args()
+    run_mode = "demo" if args.demo else ("paper" if args.paper else "live")
     # Login, account create, and Settings live on this socket. Bind it
     # before any Kraken call so a bad API key cannot take the UI down.
-    login_ws = DashboardBroadcaster(port=args.ws_port)
+    login_ws = DashboardBroadcaster(port=args.ws_port, host_mode=run_mode)
     login_ws.start()
     print(f"  [WS] Login server starting on ws://{login_ws.host}:{login_ws.port}")
     if not args.demo:
@@ -7254,6 +7293,7 @@ def main():
                 f"  [AUTH] WARNING: No API keys found for user '{args.user}'. Falling back to default env."
             )
     print()
+    _hold_agent_lock(run_mode, args.ws_port, args.user)
 
     agent = HydraAgent(
         pairs=pairs,

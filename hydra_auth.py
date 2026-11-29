@@ -22,6 +22,25 @@ v2.17.1 hardening:
   in the per-user runtime directory. An existing file in the repo stays
   there. `python hydra_auth.py` points the path variables at those files.
   Importing this module does not.
+
+v2.35.1 hardening:
+- Importing this module touches no disk. The users database and the
+  auth state file are created on first use (`_connect`, `_secrets`), so
+  a bare `import hydra_auth` (pytest, a tool) no longer plants
+  `hydra_users.db` and `hydra_auth_state.json` in the working directory.
+  The database is chmod 0600 on POSIX, like the state file.
+- Usernames are unique case-insensitively (`COLLATE NOCASE` column plus
+  a unique NOCASE index on older databases). A lookup resolves to one
+  row: an exact-case match wins, and a name that matches several rows
+  only by case resolves to none, so "Auditor" can never sign in as
+  "auditor". Writes go by row id. A legacy database that already holds
+  case-only duplicates keeps working; it logs the colliding names once
+  and cannot gain the index until the operator renames one of them.
+- One credential rule for every path (setup, add-account, CLI, password
+  change): `username_ok` (letters, digits, `.`, `_`, `-`; starts with a
+  letter or digit; at most 64) and `password_problem` (8 or more
+  characters, at most 72 UTF-8 bytes, the bcrypt limit).
+  `HYDRA_ADMIN_PASSWORD` is an operator seed and is not length-checked.
 """
 
 import base64
@@ -31,6 +50,7 @@ import os
 import secrets
 import sqlite3
 import sys
+import threading
 import time
 from pathlib import Path
 from typing import Dict, Optional, Tuple
@@ -133,10 +153,101 @@ def _build_fernet(key: str):
         return None
 
 
-SECRET_KEY, ENCRYPTION_KEY = _resolve_secrets()
-fernet = _build_fernet(ENCRYPTION_KEY)
+_SECRETS_LOCK = threading.Lock()
+_SECRETS: Optional[Tuple[str, str, object]] = None
+
+
+def _secrets() -> Tuple[str, str, object]:
+    """(jwt secret, encryption key, fernet), resolved on first use.
+
+    Resolving at import wrote `hydra_auth_state.json` into whatever
+    directory imported this module (M1, v2.35.1).
+    """
+    global _SECRETS
+    if _SECRETS is None:
+        with _SECRETS_LOCK:
+            if _SECRETS is None:
+                jwt_secret, enc_key = _resolve_secrets()
+                _SECRETS = (jwt_secret, enc_key, _build_fernet(enc_key))
+    return _SECRETS
+
+
+def _fernet():
+    """The module's Fernet, honouring an explicit `hydra_auth.fernet = ...`."""
+    if "fernet" in globals():
+        return globals()["fernet"]
+    return _secrets()[2]
+
+
+def encryption_ready() -> bool:
+    """True when saved API secrets can be encrypted and read."""
+    return _fernet() is not None
+
+
+def _jwt_secret() -> str:
+    if "SECRET_KEY" in globals():
+        return globals()["SECRET_KEY"]
+    return _secrets()[0]
+
+
+def __getattr__(name):
+    # PEP 562: `hydra_auth.SECRET_KEY` / `.ENCRYPTION_KEY` / `.fernet` keep
+    # working for callers and tests without resolving them at import.
+    if name == "SECRET_KEY":
+        return _secrets()[0]
+    if name == "ENCRYPTION_KEY":
+        return _secrets()[1]
+    if name == "fernet":
+        return _secrets()[2]
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
 
 pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
+
+MIN_PASSWORD_LEN = 8
+MAX_PASSWORD_BYTES = 72  # bcrypt ignores everything after byte 72
+MAX_USERNAME_LEN = 64
+
+
+def username_ok(name) -> bool:
+    """Letters, digits, `.`, `_`, `-`; starts with a letter or digit; 1–64."""
+    if not isinstance(name, str) or not name or len(name) > MAX_USERNAME_LEN:
+        return False
+    first = name[0]
+    if not (("A" <= first <= "Z") or ("a" <= first <= "z") or ("0" <= first <= "9")):
+        return False
+    for ch in name[1:]:
+        if not (("A" <= ch <= "Z") or ("a" <= ch <= "z") or ("0" <= ch <= "9") or ch in "._-"):
+            return False
+    return True
+
+
+USERNAME_RULE = "Use a username of letters, numbers, and . _ -"
+
+
+def password_problem(password) -> Optional[str]:
+    """None when `password` is acceptable, else the message to show."""
+    if not isinstance(password, str) or not password:
+        return "Missing password"
+    if len(password) < MIN_PASSWORD_LEN:
+        return f"Password must be at least {MIN_PASSWORD_LEN} characters"
+    if len(password.encode("utf-8")) > MAX_PASSWORD_BYTES:
+        return f"Password must be at most {MAX_PASSWORD_BYTES} bytes"
+    return None
+
+
+_DB_LOCK = threading.Lock()
+_DB_READY: set = set()
+
+
+def _connect(timeout: float = 5) -> sqlite3.Connection:
+    """Open DB_PATH, creating and migrating it once per process and path."""
+    path = DB_PATH
+    if path not in _DB_READY:
+        with _DB_LOCK:
+            if path not in _DB_READY:
+                init_db()
+    return sqlite3.connect(path, timeout=timeout)
 
 
 def _ensure_setup_column(conn: sqlite3.Connection) -> None:
@@ -144,6 +255,59 @@ def _ensure_setup_column(conn: sqlite3.Connection) -> None:
     cols = {row[1] for row in conn.execute("PRAGMA table_info(users)")}
     if "setup_confirmed" not in cols:
         conn.execute("ALTER TABLE users ADD COLUMN setup_confirmed INTEGER NOT NULL DEFAULT 1")
+
+
+def case_duplicate_usernames(conn: Optional[sqlite3.Connection] = None) -> list:
+    """Groups of stored usernames that differ only by case. Never passwords."""
+    own = conn is None
+    if own:
+        conn = _connect()
+    try:
+        rows = conn.execute(
+            "SELECT username FROM users WHERE lower(username) IN ("
+            "SELECT lower(username) FROM users GROUP BY lower(username) "
+            "HAVING COUNT(*) > 1) ORDER BY lower(username), username"
+        ).fetchall()
+    finally:
+        if own:
+            conn.close()
+    groups: Dict[str, list] = {}
+    for (name,) in rows:
+        groups.setdefault(name.lower(), []).append(name)
+    return list(groups.values())
+
+
+def _ensure_nocase_index(conn: sqlite3.Connection) -> bool:
+    """Case-insensitive uniqueness for a database created before v2.35.1.
+
+    Refuses (returns False, logs the names) when case-only duplicates
+    already exist: the operator picks which account keeps the name.
+    """
+    try:
+        conn.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS users_username_nocase "
+            "ON users(username COLLATE NOCASE)"
+        )
+        return True
+    except sqlite3.IntegrityError:
+        groups = case_duplicate_usernames(conn)
+        print(
+            "[AUTH] WARNING: these usernames differ only by case: "
+            + "; ".join(", ".join(g) for g in groups)
+            + ". Each signs in only with its exact spelling until one is renamed "
+            f"(sqlite3 {DB_PATH} \"UPDATE users SET username='<new>' WHERE "
+            "username='<old>'\").",
+            file=sys.stderr,
+        )
+        return False
+
+
+def _restrict_db_file(path: str) -> None:
+    try:
+        os.chmod(path, 0o600)
+    except (OSError, NotImplementedError):
+        # Windows ACLs differ; best-effort only.
+        pass
 
 
 def init_db():
@@ -154,12 +318,14 @@ def init_db():
     is random and is not printed. A table that already has rows is left
     in place and marked confirmed.
     """
-    conn = sqlite3.connect(DB_PATH, timeout=5)
+    path = DB_PATH
+    conn = sqlite3.connect(path, timeout=5)
     try:
+        _restrict_db_file(path)
         conn.execute("""
             CREATE TABLE IF NOT EXISTS users (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
-                username TEXT UNIQUE NOT NULL,
+                username TEXT UNIQUE NOT NULL COLLATE NOCASE,
                 password_hash TEXT NOT NULL,
                 role TEXT DEFAULT 'user',
                 created_at REAL,
@@ -178,6 +344,7 @@ def init_db():
             )
         """)
         _ensure_setup_column(conn)
+        _ensure_nocase_index(conn)
         conn.commit()
         conn.execute("BEGIN IMMEDIATE")
         count = conn.execute("SELECT COUNT(*) FROM users").fetchone()[0]
@@ -209,6 +376,35 @@ def init_db():
         conn.commit()
     finally:
         conn.close()
+    first = path not in _DB_READY
+    _DB_READY.add(path)
+    if first:
+        _audit_legacy_default_admin()
+
+
+def _resolve_rows(rows: list, username: str) -> Optional[tuple]:
+    """One row for `username`: the exact-case match, or the only match.
+
+    Several case-insensitive matches with no exact one resolve to None
+    so a sign-in can never land on a different account (H3, v2.35.1).
+    """
+    if not rows:
+        return None
+    if len(rows) == 1:
+        return rows[0]
+    exact = [r for r in rows if r[1] == username]
+    return exact[0] if len(exact) == 1 else None
+
+
+def _lookup(conn: sqlite3.Connection, username: str, columns: str = "id, username, role"):
+    username = (username or "").strip()
+    if not username:
+        return None
+    rows = conn.execute(
+        f"SELECT {columns} FROM users WHERE username = ? COLLATE NOCASE",
+        (username,),
+    ).fetchall()
+    return _resolve_rows(rows, username)
 
 
 def create_user(username: str, password: str, role: str = "user") -> bool:
@@ -218,39 +414,59 @@ def create_user(username: str, password: str, role: str = "user") -> bool:
     hide the unconfirmed account. Claim that row with confirm_local_setup.
     """
     username = (username or "").strip()
-    if not username or not password or setup_pending():
+    if not username_ok(username) or password_problem(password) or setup_pending():
+        return False
+    if role not in ("admin", "user"):
         return False
     password_hash = pwd_context.hash(password)
+    conn = _connect()
     try:
-        conn = sqlite3.connect(DB_PATH)
-        c = conn.cursor()
-        c.execute(
+        conn.execute("BEGIN IMMEDIATE")
+        taken = conn.execute(
+            "SELECT 1 FROM users WHERE username = ? COLLATE NOCASE", (username,)
+        ).fetchone()
+        if taken:
+            conn.rollback()
+            return False
+        conn.execute(
             "INSERT INTO users (username, password_hash, role, created_at) VALUES (?, ?, ?, ?)",
             (username, password_hash, role, time.time()),
         )
         conn.commit()
         return True
     except sqlite3.IntegrityError:
+        conn.rollback()
         return False
     finally:
         conn.close()
 
 
 def set_password(username: str, password: str) -> bool:
-    """Replace the stored hash for an existing user. False if not found."""
-    username = (username or "").strip()
-    if not username or not password:
+    """Replace the stored hash for one existing user. False if not found.
+
+    Updates by row id after resolving the name, so `bob` never rewrites
+    `BOB` as well. Applies `password_problem`, the same rule as setup.
+    """
+    if password_problem(password):
+        return False
+    user = get_user(username)
+    if not user:
+        return False
+    return set_password_by_id(user["id"], password)
+
+
+def set_password_by_id(user_id: int, password: str) -> bool:
+    if password_problem(password):
         return False
     password_hash = pwd_context.hash(password)
-    conn = sqlite3.connect(DB_PATH)
+    conn = _connect()
     try:
-        c = conn.cursor()
-        c.execute(
-            "UPDATE users SET password_hash = ? WHERE username = ? COLLATE NOCASE",
-            (password_hash, username),
+        c = conn.execute(
+            "UPDATE users SET password_hash = ? WHERE id = ?",
+            (password_hash, int(user_id)),
         )
         conn.commit()
-        return c.rowcount > 0
+        return c.rowcount == 1
     finally:
         conn.close()
 
@@ -258,16 +474,21 @@ def set_password(username: str, password: str) -> bool:
 def authenticate_user(username: str, password: str) -> Optional[Dict]:
     """Verify credentials and return user info if valid."""
     username = (username or "").strip()
-    conn = sqlite3.connect(DB_PATH)
-    c = conn.cursor()
-    c.execute(
-        "SELECT id, username, password_hash, role FROM users WHERE username = ? COLLATE NOCASE",
-        (username,),
-    )
-    user = c.fetchone()
-    conn.close()
+    if not isinstance(password, str):
+        password = ""
+    conn = _connect()
+    try:
+        user = _lookup(conn, username, "id, username, password_hash, role")
+    finally:
+        conn.close()
 
     if not user:
+        # Same bcrypt cost as a real check, so response time does not tell
+        # an unknown name from a wrong password (L16).
+        try:
+            pwd_context.dummy_verify()
+        except Exception:
+            pass
         return None
 
     user_id, u_name, p_hash, role = user
@@ -294,14 +515,14 @@ def create_access_token(data: dict) -> str:
     to_encode = data.copy()
     expire = time.time() + (ACCESS_TOKEN_EXPIRE_MINUTES * 60)
     to_encode.update({"exp": expire})
-    encoded_jwt = jwt.encode(to_encode, SECRET_KEY, algorithm=JWT_ALGORITHM)
+    encoded_jwt = jwt.encode(to_encode, _jwt_secret(), algorithm=JWT_ALGORITHM)
     return encoded_jwt
 
 
 def verify_token(token: str) -> Optional[Dict]:
     """Verify a JWT token and return payload."""
     try:
-        payload = jwt.decode(token, SECRET_KEY, algorithms=[JWT_ALGORITHM])
+        payload = jwt.decode(token, _jwt_secret(), algorithms=[JWT_ALGORITHM])
         return payload
     except jwt.PyJWTError:
         return None
@@ -309,14 +530,15 @@ def verify_token(token: str) -> Optional[Dict]:
 
 def save_api_keys(user_id: int, exchange: str, api_key: str, api_secret: str) -> bool:
     """Securely encrypt and save API keys for a user/exchange."""
-    if fernet is None:
+    f = _fernet()
+    if f is None:
         import logging
 
         logging.error("Refusing to save API keys: encryption key is unusable")
         return False
-    encrypted_secret = fernet.encrypt(api_secret.encode()).decode()
+    encrypted_secret = f.encrypt(api_secret.encode()).decode()
+    conn = _connect()
     try:
-        conn = sqlite3.connect(DB_PATH)
         c = conn.cursor()
         c.execute(
             """
@@ -342,21 +564,24 @@ def save_api_keys(user_id: int, exchange: str, api_key: str, api_secret: str) ->
 
 def get_api_keys(user_id: int, exchange: str) -> Optional[Dict[str, str]]:
     """Retrieve and decrypt API keys for a user/exchange."""
-    conn = sqlite3.connect(DB_PATH)
-    c = conn.cursor()
-    c.execute(
-        "SELECT api_key, api_secret_encrypted FROM api_keys WHERE user_id = ? AND exchange = ?",
-        (user_id, exchange),
-    )
-    row = c.fetchone()
-    conn.close()
+    conn = _connect()
+    try:
+        row = conn.execute(
+            "SELECT api_key, api_secret_encrypted FROM api_keys WHERE user_id = ? AND exchange = ?",
+            (user_id, exchange),
+        ).fetchone()
+    finally:
+        conn.close()
 
     if not row:
         return None
 
     api_key, encrypted_secret = row
+    f = _fernet()
+    if f is None:
+        return None
     try:
-        decrypted_secret = fernet.decrypt(encrypted_secret.encode()).decode()
+        decrypted_secret = f.decrypt(encrypted_secret.encode()).decode()
         return {"api_key": api_key, "api_secret": decrypted_secret}
     except Exception as e:
         import logging
@@ -367,17 +592,10 @@ def get_api_keys(user_id: int, exchange: str) -> Optional[Dict[str, str]]:
 
 def get_api_keys_by_username(username: str, exchange: str) -> Optional[Dict[str, str]]:
     """Retrieve API keys using username instead of user_id."""
-    conn = sqlite3.connect(DB_PATH)
-    c = conn.cursor()
-    c.execute(
-        "SELECT id FROM users WHERE username = ? COLLATE NOCASE",
-        ((username or "").strip(),),
-    )
-    row = c.fetchone()
-    conn.close()
-    if not row:
+    user = get_user(username)
+    if not user:
         return None
-    return get_api_keys(row[0], exchange)
+    return get_api_keys(user["id"], exchange)
 
 
 def apply_saved_profile_to_environ() -> None:
@@ -386,23 +604,23 @@ def apply_saved_profile_to_environ() -> None:
     Existing variables win. Nothing is written to disk and nothing is
     logged. Zero or many confirmed admins leave the environment as it is.
     """
-    if fernet is None:
+    if _fernet() is None:
         return
-    conn = sqlite3.connect(DB_PATH, timeout=5)
+    conn = _connect()
     try:
         rows = conn.execute(
-            "SELECT username FROM users WHERE role = 'admin' AND setup_confirmed = 1"
+            "SELECT id FROM users WHERE role = 'admin' AND setup_confirmed = 1"
         ).fetchall()
     finally:
         conn.close()
     if len(rows) != 1:
         return
-    username = rows[0][0]
+    user_id = rows[0][0]
     for exchange, key_name, secret_name in (
         ("kraken", "KRAKEN_API_KEY", "KRAKEN_API_SECRET"),
         ("coinbase", "COINBASE_API_KEY", "COINBASE_API_SECRET"),
     ):
-        saved = get_api_keys_by_username(username, exchange)
+        saved = get_api_keys(user_id, exchange)
         if not saved:
             continue
         if not os.environ.get(key_name):
@@ -413,7 +631,7 @@ def apply_saved_profile_to_environ() -> None:
 
 def setup_pending() -> bool:
     """True only when the single account has not been confirmed."""
-    conn = sqlite3.connect(DB_PATH, timeout=5)
+    conn = _connect()
     try:
         rows = conn.execute("SELECT setup_confirmed FROM users").fetchall()
     finally:
@@ -432,7 +650,7 @@ def confirm_local_setup(
     `admin` or `user`; otherwise the seeded role is kept.
     """
     username = (username or "").strip()
-    if not username or not password:
+    if not username_ok(username) or password_problem(password):
         return None
     if role is not None and role not in ("admin", "user"):
         return None
@@ -440,7 +658,7 @@ def confirm_local_setup(
         password_hash = pwd_context.hash(password)
     except Exception:
         return None
-    conn = sqlite3.connect(DB_PATH, timeout=5)
+    conn = _connect()
     try:
         conn.execute("BEGIN IMMEDIATE")
         rows = conn.execute("SELECT id, setup_confirmed FROM users").fetchall()
@@ -470,7 +688,7 @@ def confirm_local_setup(
 
 
 def count_users() -> int:
-    conn = sqlite3.connect(DB_PATH)
+    conn = _connect()
     try:
         row = conn.execute("SELECT COUNT(*) FROM users").fetchone()
         return int(row[0] if row else 0)
@@ -483,16 +701,16 @@ def user_exists(username: str) -> bool:
 
 
 def get_user(username: str) -> Optional[Dict]:
-    """id, username, and role from the database. No password."""
+    """id, username, and role from the database. No password.
+
+    Resolves as sign-in does: exact case first, never an ambiguous row.
+    """
     username = (username or "").strip()
     if not username:
         return None
-    conn = sqlite3.connect(DB_PATH)
+    conn = _connect()
     try:
-        row = conn.execute(
-            "SELECT id, username, role FROM users WHERE username = ? COLLATE NOCASE",
-            (username,),
-        ).fetchone()
+        row = _lookup(conn, username)
     finally:
         conn.close()
     if not row:
@@ -502,25 +720,24 @@ def get_user(username: str) -> Optional[Dict]:
 
 def kraken_key_status(username: str, exchange: str = "kraken") -> str:
     """`ready`, `missing`, or `unreadable`. Never raises or returns secrets."""
-    if fernet is None:
+    f = _fernet()
+    if f is None:
         return "unreadable"
-    username = (username or "").strip()
-    if not username:
+    user = get_user(username)
+    if not user:
         return "missing"
-    conn = sqlite3.connect(DB_PATH)
+    conn = _connect()
     try:
         row = conn.execute(
-            "SELECT k.api_secret_encrypted FROM api_keys k "
-            "JOIN users u ON u.id = k.user_id "
-            "WHERE u.username = ? COLLATE NOCASE AND k.exchange = ?",
-            (username, exchange),
+            "SELECT api_secret_encrypted FROM api_keys WHERE user_id = ? AND exchange = ?",
+            (user["id"], exchange),
         ).fetchone()
     finally:
         conn.close()
     if not row or not row[0]:
         return "missing"
     try:
-        fernet.decrypt(str(row[0]).encode())
+        f.decrypt(str(row[0]).encode())
     except Exception:
         return "unreadable"
     return "ready"
@@ -530,8 +747,9 @@ def _read_cli_password(username: str) -> Optional[str]:
     password = os.environ.get("HYDRA_NEW_USER_PASSWORD") or getpass.getpass(
         f"Password for {username}: "
     )
-    if not password:
-        print("[AUTH] Empty password rejected.", file=sys.stderr)
+    problem = password_problem(password)
+    if problem:
+        print(f"[AUTH] {problem}. Password rejected.", file=sys.stderr)
         return None
     return password
 
@@ -541,6 +759,9 @@ def _cli_create_user(argv):
         print("usage: python hydra_auth.py create-user <username> [--admin]", file=sys.stderr)
         return 2
     username = argv[0].strip()
+    if not username_ok(username):
+        print(f"[AUTH] {USERNAME_RULE}.", file=sys.stderr)
+        return 2
     role = "admin" if "--admin" in argv[1:] else "user"
     password = _read_cli_password(username)
     if password is None:
@@ -556,8 +777,10 @@ def _cli_create_user(argv):
         label = "admin user" if role == "admin" else "user"
         print(f"[AUTH] Created {label} '{username}'.")
         return 0
+    existing = get_user(username)
+    shown = existing["username"] if existing else username
     print(
-        f"[AUTH] User '{username}' already exists. "
+        f"[AUTH] User '{shown}' already exists (names ignore case). "
         f"Password was NOT changed. Reset with: "
         f"python hydra_auth.py reset-password {username}",
         file=sys.stderr,
@@ -570,13 +793,21 @@ def _cli_reset_password(argv):
         print("usage: python hydra_auth.py reset-password <username>", file=sys.stderr)
         return 2
     username = argv[0].strip()
-    password = _read_cli_password(username)
+    user = get_user(username)
+    if not user:
+        print(
+            f"[AUTH] User '{username}' not found (or the name matches several "
+            "accounts by case; give the exact spelling).",
+            file=sys.stderr,
+        )
+        return 1
+    password = _read_cli_password(user["username"])
     if password is None:
         return 2
-    if set_password(username, password):
-        print(f"[AUTH] Reset password for '{username}'.")
+    if set_password_by_id(user["id"], password):
+        print(f"[AUTH] Reset password for '{user['username']}'.")
         return 0
-    print(f"[AUTH] User '{username}' not found.", file=sys.stderr)
+    print(f"[AUTH] Could not save the password for '{user['username']}'.", file=sys.stderr)
     return 1
 
 
@@ -603,9 +834,7 @@ def _audit_legacy_default_admin():
         pass
 
 
-# Initialize db on module load
-init_db()
-_audit_legacy_default_admin()
+# No module-load init: the database is created on first use (`_connect`).
 
 
 if __name__ == "__main__":
