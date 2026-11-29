@@ -227,8 +227,9 @@ class DashboardBroadcaster:
         self.host = host
         self.port = port
         # "live", "paper" or "demo" when this broadcaster belongs to an
-        # agent; None for the standalone manager. The Settings launcher
-        # refuses a second agent on this process's state directory.
+        # agent; None for the standalone manager. Asking for this process's
+        # own mode attaches to it. Any other mode still refuses a second
+        # writer on a directory this process, a child, or another PID holds.
         self.host_mode = host_mode if host_mode in AGENT_MODES else None
         # The account this engine runs for (`hydra_agent.py --user`). None:
         # the operator's engine, which admins may view (H4).
@@ -379,8 +380,20 @@ class DashboardBroadcaster:
         return {"success": False, "error": LOGIN_FAILED_ERROR}
 
     def _handle_setup_status(self, _payload: dict) -> dict:
-        """Boolean only. The request body is ignored."""
-        return {"success": True, "setup_pending": bool(hydra_auth.setup_pending())}
+        """Local setup flag plus the engine already bound here.
+
+        The request body is ignored. `engine_mode` is the process the
+        login screen is talking to, so the mode toggle can default to it.
+        A remote peer never reaches this handler.
+        """
+        mode = getattr(self, "host_mode", None)
+        if mode not in ("live", "paper", "demo"):
+            mode = None
+        return {
+            "success": True,
+            "setup_pending": bool(hydra_auth.setup_pending()),
+            "engine_mode": mode,
+        }
 
     def _handle_confirm_setup(self, payload: dict) -> dict:
         """Replace the unconfirmed local account. The caller chose the name."""
@@ -539,8 +552,8 @@ class DashboardBroadcaster:
                     stored_secret.strip().replace("\n", "\\n"),
                 )
             else:
-                stored_key = api_key
-                stored_secret = api_secret
+                stored_key = api_key.strip() if isinstance(api_key, str) else api_key
+                stored_secret = api_secret.strip() if isinstance(api_secret, str) else api_secret
                 _env_line_ok("KRAKEN_API_KEY", stored_key)
                 _env_line_ok("KRAKEN_API_SECRET", stored_secret)
         except ValueError:
@@ -593,6 +606,43 @@ class DashboardBroadcaster:
             return hydra_platform.profile_dir(username, mode, home)
         return hydra_platform.legacy_state_dir(mode)
 
+    def _dirs_match(self, left: Optional[Path], right: Optional[Path]) -> bool:
+        if left is None or right is None:
+            return False
+        try:
+            return Path(left).resolve() == Path(right).resolve()
+        except OSError:
+            return False
+
+    def _caller_may_view(self, caller: Optional[dict]) -> bool:
+        """True when `caller` is allowed to view this host engine's state."""
+        if not isinstance(caller, dict):
+            return False
+        owner = getattr(self, "owner", None)
+        if caller.get("role") == "admin" or (owner and caller.get("username") == owner):
+            return True
+        return owner is None and not hydra_auth.has_confirmed_admin()
+
+    def _already_attached(
+        self, mode: str, target_dir: Optional[Path], caller: Optional[dict] = None
+    ) -> bool:
+        """This process is already the writer for `mode` AND visible to `caller`.
+
+        Demo persists nothing, so a demo host is the demo engine only when
+        `caller` can actually view it (otherwise a non-admin needs their own
+        `--user` demo child). Live and paper match only when both state
+        directories are the same path and `caller` can view this host.
+        """
+        if self.host_mode != mode:
+            return False
+        if caller is not None and not self._caller_may_view(caller):
+            return False
+        if mode == "demo":
+            return True
+        if mode not in ("live", "paper"):
+            return False
+        return self._dirs_match(hydra_platform.agent_state_dir(self.host_mode), target_dir)
+
     def _mode_conflict(self, mode: str, target_dir: Optional[Path] = None) -> Optional[str]:
         """Why a new `mode` agent would share a state directory, or None.
 
@@ -608,7 +658,7 @@ class DashboardBroadcaster:
         target = Path(target_dir).resolve()
         if self.host_mode in ("live", "paper"):
             host_dir = hydra_platform.agent_state_dir(self.host_mode)
-            if host_dir is not None and Path(host_dir).resolve() == target:
+            if self._dirs_match(host_dir, target):
                 return (
                     f"This dashboard is attached to a {self.host_mode} agent that "
                     f"already uses {target}. A second agent there would share its "
@@ -616,7 +666,7 @@ class DashboardBroadcaster:
                 )
         for info in self.active_agents.values():
             child_dir = info.get("state_dir")
-            if child_dir and Path(child_dir).resolve() == target:
+            if child_dir and self._dirs_match(child_dir, target):
                 return (
                     f"A {info.get('mode')} agent started from Settings already uses "
                     f"{target} (port {info.get('port')}). Stop it first."
@@ -679,13 +729,15 @@ class DashboardBroadcaster:
         """Start an agent for the signed-in account (H1, v2.36.0).
 
         Mode is `demo`, `paper` (the default when the request names none)
-        or `live`. Live needs the admin role from the users DB, the typed
+        or `live`. Live needs the admin role from the users DB, the
         phrase LIVE_CONFIRM_PHRASE in `confirm`, and a free live state
-        directory. Every mode refuses a state directory another agent
-        holds. The child is this interpreter running this checkout's
-        `hydra_agent.py` with `--user`. A non-admin's child inherits no
-        exchange or AI credential and no .env, so it runs only on that
-        account's own saved keys.
+        directory. When this process is already that mode on the target
+        directory, the reply is `already_attached` with this port and no
+        child is started. Every other mode refuses a state directory
+        another agent holds. The child is this interpreter running this
+        checkout's `hydra_agent.py` with `--user`. A non-admin's child
+        inherits no exchange or AI credential and no .env, so it runs only
+        on that account's own saved keys.
         """
         jwt_token = payload.get("jwt")
         if not jwt_token:
@@ -724,7 +776,7 @@ class DashboardBroadcaster:
             if payload.get("confirm") != LIVE_CONFIRM_PHRASE:
                 return {
                     "success": False,
-                    "error": f"Type {LIVE_CONFIRM_PHRASE} to confirm real trades on Kraken.",
+                    "error": "Confirm the switch to live before real trades.",
                     "code": "live_confirm_required",
                 }
 
@@ -747,6 +799,13 @@ class DashboardBroadcaster:
                 "code": "agent_running",
             }
         target_dir = self._child_state_dir(username, mode)
+        if self._already_attached(mode, target_dir, caller=caller):
+            return {
+                "success": True,
+                "port": self.port,
+                "mode": mode,
+                "already_attached": True,
+            }
         if mode == "live" and target_dir is not None and hydra_platform.hydra_home() is not None:
             stranded = hydra_platform.stranded_live_state(target_dir)
             if stranded:
@@ -779,15 +838,16 @@ class DashboardBroadcaster:
         child_env = {
             k: v for k, v in os.environ.items() if k not in ("HYDRA_STATE_DIR", "HYDRA_STATE_MODE")
         }
+        # Drop inherited exchange and AI keys for every Settings-started
+        # engine, including an admin. The parent often holds the key it
+        # loaded from `.env` at its own start. Leaving that name set makes
+        # the child treat it as a shell override and ignore the key just
+        # saved in Settings. The child loads `.env`, then the saved account
+        # profile replaces those credentials. A non-admin also skips the
+        # operator's `.env` and loads only its own saved keys.
+        for name in hydra_auth.CREDENTIAL_ENV:
+            child_env.pop(name, None)
         if caller.get("role") != "admin":
-            # Security review (v2.36.0): an engine for a non-admin account must
-            # not run on the operator's exchange or AI keys, which would show
-            # the operator's real balances and spend the operator's AI quota.
-            # It gets no inherited credential and does not re-read the
-            # operator's .env; the child loads only that account's own saved
-            # keys (hydra_agent.main, prepare_account_environ).
-            for name in hydra_auth.CREDENTIAL_ENV:
-                child_env.pop(name, None)
             child_env["HYDRA_ENV_PATH"] = str(AGENT_SCRIPT.parent / ".hydra-no-env")
         if target_dir is not None and hydra_platform.hydra_home() is not None:
             child_env["HYDRA_STATE_DIR"] = str(target_dir)

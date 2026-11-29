@@ -6,6 +6,26 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ---
 
+## [2.37.0] — 2026-11-29
+
+### Added
+
+- **Portable Hydra Trader desktop and menu shortcuts (`hydra shortcuts [--apply]`, `hydra_platform.py`, `install.sh`, `install.ps1`).** Creates a single `Hydra Trader` entry pointing at this checkout on Windows (Desktop + Start Menu `.lnk` with `favicon.ico`), Linux (Desktop + XDG applications `.desktop` with `favicon.png`, `Terminal=true`, and GNOME trust metadata), and macOS (`~/Applications/Hydra Trader.app` + Desktop bundle), removing or retargeting older verified Hydra launchers without touching unrelated apps.
+- **Settings-controlled trading limits (`hydra_preferences.json`, `SettingsTab.jsx`).** Drawdown limit (dial 5–50%, default **off**) and cancel-resting-orders-on-exit (default **off**) live in Settings per state directory. Turning the drawdown limit off clears any saved halt; setting a limit sticky-halts BUYs and flattens open books at that threshold. Extracted `SettingsTab.jsx` from `App.jsx` and surfaced the daily trend overlay badge on each pair card.
+
+### Changed
+
+- **LIVE, PAPER and DEMO are one switch with a confirm.** The control is on the login screen, in the header, and in Settings. The login choice defaults to the engine already running. Choosing the mode this dashboard is already attached to follows that engine. `start_agent` for that mode returns `already_attached` and does not start a second process on the same snapshot and journal. PAPER and DEMO still start their own engine. Live still needs an admin, and the switch sends the word `LIVE` only after the operator confirms. A directory held by another process is still refused.
+- **Live and paper show the Kraken account, and say why when they cannot.** A failed balance read used to leave the account panel empty for the rest of the session. The card now shows the Kraken error (a rejected key, or a temporary lockout). Hydra reads the account again after that lockout, and on a slow cadence after a good read, without reseeding engine cash. A healthy live balance stream still wins over another CLI read. Demo has no exchange account.
+- **Clean shutdown disarms Kraken's Dead Man's Switch when cancel-on-exit is off (`hydra_agent.py`).** `_finalize_exchange_orders_on_exit()` runs once on signal shutdown or normal loop exit, calling `KrakenCLI.cancel_after(0)` when `cancel_orders_on_exit` is off so Kraken leaves resting orders working after the loop stops refreshing the timer.
+- **Concurrency, migration, dashboard, and shortcut hardening:** synchronized engine drawdown-limit updates with `HydraEngine._breaker_lock`, cleared stale `_cached_free_balance` on CLI read failure (while preserving empty `{}` when 100% is on hold), included `hydra_preferences.json` in `hydra migrate`, gated `_already_attached` on viewer permission, unblocked non-admin mode switching on `engine_not_yours`, forced reconnect/token refresh on same-port child replacement, tightened `is_hydra_launcher_shortcut`/`is_hydra_mac_app` and Freedesktop `.desktop` escaping, and restored additive v1 → v2 `HistoryStore` upgrade compatibility.
+
+### Removed
+
+- **The paper flywheel trend book is BTC/USD only.** SOL is withdrawn from the daily trend path, there is no carry book (`tools/carry_backtest.py` removed), any saved carry notional clears to cash, and `tools/flywheel_validation.py` replays BTC only.
+- **The daily trend sleeve engine is gone.** Removed `Strategy.TREND`, `HYDRA_TREND_SLEEVE`, its gate, and `run_strategy_gate.bat`. Every pair stays on the 1h rails engine; the daily ensemble remains only as the trend overlay filter on that engine.
+- **Retired legacy migration code, unused backtest reviewer plumbing, and dead tombstones** across `hydra_agent.py`, `hydra_backtest_server.py`, `hydra_experiments.py`, `tests/`, and `tests/live_harness/`.
+
 ## [2.36.0] — 2026-11-29
 
 The 2026-11-28 end-to-end audit release: every HIGH and MEDIUM finding fixed (H4 in an interim form, M5 and M12 in part), 16 of 18 LOW fixed (L14 did not reproduce; L18 is open), and the first increment of the audit spec's three tracks: install and profiles, AI and agent connections, and the visual system. Live trading behaviour and the state layout change only when the operator opts in (`HYDRA_HOME`, `hydra migrate --apply`). Regression tests: `tests/test_account_hardening.py`, `tests/test_first_run.py`, `tests/test_profiles.py`, `tests/test_mcp.py`, `dashboard/src/liveDisplay.test.js`.

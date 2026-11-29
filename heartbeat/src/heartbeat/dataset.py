@@ -36,11 +36,8 @@ _REQUIRED_HINT = (
     "(buy/sell/b/s/1/-1); optional: trade_id, ord_type"
 )
 
-# Explicit OHLCV rejection (YAGNI: no synthetic mid-side policy).
 _OHLCV_HINT = (
-    "OHLCV-only is not supported — provide aggressor side "
-    "(side|aggressor = buy/sell/b/s/1/-1). "
-    "Synthetic mid-side policy is not implemented (YAGNI)."
+    "OHLCV-only is not supported — provide aggressor side (side|aggressor = buy/sell/b/s/1/-1)."
 )
 _OHLCV_COL_HINTS = frozenset(
     {
@@ -99,16 +96,11 @@ def dataset_requirements() -> dict:
         },
         "unsupported": {
             "ohlcv_only": True,
-            "reason": (
-                "OHLCV-only rows without aggressor side are not supported. "
-                "Synthetic mid-side / invent-side-from-OHLC policy is not "
-                "implemented (YAGNI)."
-            ),
+            "reason": "OHLCV-only rows without aggressor side are not supported.",
             "hint": _OHLCV_HINT,
         },
         "notes": [
             "OHLCV-only rows without aggressor side are not supported.",
-            "Synthetic mid-side policy is not implemented (YAGNI).",
             "No network I/O; path must be a local file or in-memory rows.",
             "symbol kwarg is free-form metadata (stock tickers OK; not used for parsing).",
         ],

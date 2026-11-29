@@ -17,8 +17,6 @@ sys.path.insert(0, str(ROOT))
 from hydra_agent import HydraAgent
 from hydra_engine import HydraEngine, Signal, SignalAction, Strategy
 
-HURDLE = HydraEngine.FRICTION_HURDLE_MULT * HydraEngine.ROUND_TRIP_FRICTION_PCT
-
 
 def _engine(balance=1_000.0):
     # Rails off: suite measures friction/fee mechanics, not hold-through
@@ -41,7 +39,7 @@ def setup_function(_fn=None):
 
 def test_thin_mean_reversion_buy_is_skipped():
     e = _engine()
-    # bb middle only 0.3% above price — under the 0.84% hurdle
+    # bb middle only 0.3% above price — under the 60m 2.0% hurdle
     sig = _buy(Strategy.MEAN_REVERSION, {"price": 100.0, "bb_middle": 100.3, "atr_pct": 2.0})
     assert e._maybe_execute(sig) is None
     assert e.friction_skips == 1
@@ -198,7 +196,7 @@ def test_fee_apply_debit_false_stamps_without_debit():
 def test_mr_grid_missing_bb_fails_open_not_atr():
     """MR/GRID without bb_middle must fail open (None), not use ATR proxy."""
     e = _engine()
-    # atr_pct alone would clear hurdle if fallthrough existed (2*1.0=2.0 > 0.84)
+    # atr_pct alone would clear the hurdle if fallthrough existed
     sig = _buy(Strategy.MEAN_REVERSION, {"price": 100.0, "atr_pct": 1.0})
     assert e._expected_move_pct(sig, 100.0) is None
     assert e._maybe_execute(sig) is not None  # fail open

@@ -325,6 +325,38 @@ class TestRulePriority:
         assert "SOL/USDC" in overrides
         assert "swap" in overrides["SOL/USDC"]
 
+    def test_rule2_recovery_not_overwritten_by_rule3(self):
+        """BTC TREND_UP + SOL TREND_DOWN + bridge TREND_UP: Rule 2 adjusts confidence
+        and Rule 3 does not overwrite it with a swap."""
+        coord = CrossPairCoordinator(["SOL/USD", "SOL/BTC", "BTC/USD"])
+        states = {
+            "BTC/USD": {
+                "regime": "TREND_UP",
+                "signal": {"action": "BUY", "confidence": 0.7},
+                "position": {"size": 0.0},
+                "tradable": True,
+            },
+            "SOL/USD": {
+                "regime": "TREND_DOWN",
+                "signal": {"action": "SELL", "confidence": 0.6},
+                "position": {"size": 1.0},
+                "tradable": True,
+            },
+            "SOL/BTC": {
+                "regime": "TREND_UP",
+                "signal": {"action": "BUY", "confidence": 0.7},
+                "position": {"size": 0.0},
+                "tradable": False,
+            },
+        }
+        overrides = coord.get_overrides(states)
+        sol = overrides.get("SOL/USD")
+        assert sol is not None
+        assert sol["signal"] == "SELL"
+        assert sol["action"] == "ADJUST"
+        assert abs(sol["confidence_adj"] - 0.75) < 1e-9
+        assert "swap" not in sol
+
 
 # ═══════════════════════════════════════════════════════════════
 # 7b. RULE 4 — SIGNAL CONFLUENCE (v2.11.0)

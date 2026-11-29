@@ -45,16 +45,19 @@ def test_taboo_phrases_not_in_quoted_utterance_values():
         taboos = compiled.voice_taboos
         assert taboos, f"{cid}: expected at least one taboo phrase"
         sample_marker = "## Your voice, in your own words"
-        if sample_marker in compiled.system_prompt:
-            sample_block = compiled.system_prompt.split(sample_marker, 1)[1].split("## ", 1)[0]
-            # Extract only the quoted values ("...") \u2014 these are what
-            # the companion might actually say.
-            quoted_values = re.findall(r'"([^"]*)"', sample_block)
-            for taboo in taboos:
-                for val in quoted_values:
-                    assert taboo.lower() not in val.lower(), (
-                        f"{cid}: taboo '{taboo}' appears in sample utterance value: {val!r}"
-                    )
+        assert sample_marker in compiled.system_prompt, (
+            f"{cid}: missing sample-utterance block ({sample_marker!r})"
+        )
+        sample_block = compiled.system_prompt.split(sample_marker, 1)[1].split("## ", 1)[0]
+        # Extract only the quoted values ("...") — these are what
+        # the companion might actually say.
+        quoted_values = re.findall(r'"([^"]*)"', sample_block)
+        assert quoted_values, f"{cid}: expected quoted sample utterances"
+        for taboo in taboos:
+            for val in quoted_values:
+                assert taboo.lower() not in val.lower(), (
+                    f"{cid}: taboo '{taboo}' appears in sample utterance value: {val!r}"
+                )
 
 
 def test_safety_invariants_present():

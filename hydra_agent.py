@@ -4,10 +4,10 @@ HYDRA Agent — Kraken CLI Integration Layer (Live Trading)
 
 Connects the HYDRA engine to live Kraken market data via kraken-cli
 (through WSL on Windows; ``kraken`` on PATH on Linux and macOS).
-Trades BTC/USD, ETH/USD, and ZEC/USD by default (v2.29 — three independent
-stable-quoted pairs, no triangle/coordinator; 90-day real-tape studies
-showed no SOL edge and the SOL/BTC bridge was already proven dead).
-Explicit SOL pairs remain fully supported via --pairs, and passing a
+Trades BTC/USD and ETH/USD by default (independent stable-quoted pairs,
+no triangle/coordinator). ZEC/USD is not in that set: the flow gate failed
+and its heartbeat status does not stay up. An explicit --pairs ZEC/USD
+still trades it. Explicit SOL pairs remain fully supported, and passing a
 SOL/quote + SOL/BTC + BTC/quote trio re-activates the TradingTriangle
 and CrossPairCoordinator unchanged.
 Broadcasts state over WebSocket for the React dashboard.
@@ -15,7 +15,7 @@ Broadcasts state over WebSocket for the React dashboard.
 Usage:
     python hydra_agent.py --demo --duration 30          # offline, no keys / no WSL
     python hydra_agent.py --pairs BTC/USD,ETH/USD --balance 100 --duration 600
-    python hydra_agent.py --pairs BTC/USD,ETH/USD,ZEC/USD --interval 60
+    python hydra_agent.py --pairs BTC/USD,ETH/USD --interval 60
     python hydra_agent.py --pairs SOL/USD,SOL/BTC,BTC/USD --interval 60   # legacy SOL triangle
 """
 
@@ -34,7 +34,6 @@ import traceback
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
-from types import SimpleNamespace
 from typing import Any, Dict, List, Optional
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -56,8 +55,15 @@ for _stream in (sys.stdout, sys.stderr):
 # operator profile.
 import hydra_platform
 
+# Names set before `.env` is read. None when this module is imported:
+# in-process callers keep fill-if-empty. The `__main__` path snapshots
+# the process environment so a Settings key can replace a stale `.env`.
+_CREDENTIALS_PRESET = None
 if __name__ == "__main__":
     hydra_platform.apply_runtime_secret_env()
+    _CREDENTIALS_PRESET = frozenset(
+        name for name in hydra_platform.CREDENTIAL_ENV if os.environ.get(name)
+    )
     hydra_platform.load_dotenv_file()
 else:
     _repo_env = hydra_platform.repo_root() / ".env"
@@ -75,7 +81,6 @@ from hydra_engine import (
     is_protected_flatten_reason,
     session_confidence_delta,
 )
-from hydra_journal_migrator import migrate_legacy_trade_log_file
 from hydra_tuner import ParameterTracker
 
 try:
@@ -86,7 +91,13 @@ except ImportError:
     HAS_BRAIN = False
 
 from hydra_config import TradingTriangle, add_config_args
-from hydra_kraken_cli import KRAKEN_CLI_PINNED, KrakenCLI, describe_error
+from hydra_kraken_cli import (
+    KRAKEN_CLI_PINNED,
+    KrakenCLI,
+    balance_failure_notice,
+    balance_retry_delay_s,
+    describe_error,
+)
 from hydra_pair_registry import STABLE_QUOTES
 from hydra_streams import (
     BalanceStream,
@@ -252,6 +263,66 @@ def state_dir_for_mode(paper: bool) -> str:
     path = os.path.join(root, PAPER_STATE_DIR)
     os.makedirs(path, exist_ok=True)
     return path
+
+
+PREFERENCES_FILE = "hydra_preferences.json"
+# The Settings dial. 0 is off. A number in this range sells the open book
+# and blocks new buys once the book is that far under its peak.
+DRAWDOWN_LIMIT_MIN = 5.0
+DRAWDOWN_LIMIT_MAX = 50.0
+
+
+def parse_drawdown_limit(value: Any) -> Optional[float]:
+    """A Settings drawdown limit, or None when it is off.
+
+    Missing, zero, and non-numeric values are off. A number outside
+    5–50 is rejected (None) so a bad payload cannot pick a limit the
+    dial does not offer.
+    """
+    if value is None or isinstance(value, bool) or value == "":
+        return None
+    try:
+        pct = float(value)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(pct) or pct <= 0:
+        return None
+    pct = float(round(pct))
+    if pct < DRAWDOWN_LIMIT_MIN or pct > DRAWDOWN_LIMIT_MAX:
+        return None
+    return pct
+
+
+def load_trading_prefs(directory: str) -> Dict[str, Any]:
+    """Cancel-on-exit and the drawdown limit. Both default off."""
+    prefs: Dict[str, Any] = {"cancel_orders_on_exit": False, "drawdown_limit_pct": None}
+    path = os.path.join(directory, PREFERENCES_FILE)
+    try:
+        with open(path, encoding="utf-8") as f:
+            raw = json.load(f)
+    except (OSError, json.JSONDecodeError, UnicodeError):
+        return prefs
+    if not isinstance(raw, dict):
+        return prefs
+    prefs["cancel_orders_on_exit"] = raw.get("cancel_orders_on_exit") is True
+    prefs["drawdown_limit_pct"] = parse_drawdown_limit(raw.get("drawdown_limit_pct"))
+    return prefs
+
+
+def save_trading_prefs(directory: str, prefs: Dict[str, Any]) -> Dict[str, Any]:
+    """Atomic write of the two trading limits. Returns what was stored."""
+    body = {
+        "cancel_orders_on_exit": prefs.get("cancel_orders_on_exit") is True,
+        "drawdown_limit_pct": parse_drawdown_limit(prefs.get("drawdown_limit_pct")),
+    }
+    os.makedirs(directory, exist_ok=True)
+    path = os.path.join(directory, PREFERENCES_FILE)
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(body, f, indent=2)
+        f.write("\n")
+    os.replace(tmp, path)
+    return body
 
 
 def journal_row_matches_mode(entry: Any, paper: bool) -> bool:
@@ -549,28 +620,12 @@ class HydraAgent:
                 print(f"  [TUNER] Reset learned params for {pair}")
             self.trackers[pair] = tracker
 
-        # Which pairs trade the daily trend sleeve: only those whose base
-        # asset passed the pre-registered gate on this operator's own data,
-        # unless HYDRA_TREND_SLEEVE forces it on or off. Any failure here
-        # keeps every pair on the current engine.
-        try:
-            from hydra_strategy_gate import resolve_trend_sleeve
-
-            self.sleeve_decisions = resolve_trend_sleeve(pairs)
-        except Exception as e:
-            # No re-import here: if the module itself failed to import, a
-            # second import would raise out of __init__ and stop the boot.
-            reason = f"gate check failed ({type(e).__name__}: {e})"
-            self.sleeve_decisions = {
-                p: SimpleNamespace(enabled=False, reason=reason, gate_generated_at=None)
-                for p in pairs
-            }
-        for pair in pairs:
-            decision = self.sleeve_decisions[pair]
-            label = "daily trend sleeve" if decision.enabled else "1h rails engine"
-            print(f"  [STRATEGY] {pair}: {label} — {decision.reason}")
-
-        # One engine per pair — apply tuned params if available
+        # One engine per pair — apply tuned params if available.
+        # Trading limits default off: a missing preferences file does not
+        # sell the book on a dip and does not cancel orders on exit.
+        self._trading_prefs = load_trading_prefs(self._snapshot_dir)
+        self.cancel_orders_on_exit = self._trading_prefs["cancel_orders_on_exit"] is True
+        self.drawdown_limit_pct = self._trading_prefs["drawdown_limit_pct"]
         self.engines: Dict[str, HydraEngine] = {}
         for pair in pairs:
             # Volatility thresholds are now adaptive (multiplier on median
@@ -581,8 +636,8 @@ class HydraAgent:
                 asset=pair,
                 sizing=sizing,
                 candle_interval=candle_interval,
-                trend_sleeve=self.sleeve_decisions[pair].enabled,
             )
+            self.engines[pair].circuit_breaker_pct = self.drawdown_limit_pct
             # Apply any previously learned tuned params
             tuned = self.trackers[pair].get_tunable_params()
             self.engines[pair].apply_tuned_params(tuned)
@@ -623,6 +678,8 @@ class HydraAgent:
         # Kraken failure during pair discovery cannot take sign-in down.
         host_mode = "demo" if self.demo else ("paper" if self.paper else "live")
         self.broadcaster = broadcaster or DashboardBroadcaster(port=ws_port, host_mode=host_mode)
+        if hasattr(self.broadcaster, "register_handler"):
+            self.broadcaster.register_handler("save_trading_prefs", self._handle_save_trading_prefs)
         if getattr(self.broadcaster, "host_mode", None) is None:
             # Settings refuses a second agent on this agent's state directory.
             try:
@@ -810,6 +867,15 @@ class HydraAgent:
         self._fee_tier_cache: dict = {}
         self._fee_tier_fetched_at: float = 0.0
 
+        # Last Kraken account read. Empty until a successful balance() or a
+        # balance-stream snapshot. A failed boot read used to leave this
+        # unset for the whole session, so the panel said "No balances".
+        self._cached_balance: dict = {}
+        self._balance_notice: str = ""
+        self._balance_source: str = ""
+        self._balance_retry_mono: float = 0.0
+        self._balance_ok_until: float = 0.0
+
         # Track previous regime for cross-pair swap triggers
         self.prev_regimes: Dict[str, str] = {}
 
@@ -832,18 +898,10 @@ class HydraAgent:
 
             logging.warning(f"Ignored exception: {e}")
 
-        # Run the one-shot legacy trade_log -> order_journal migration
-        # before touching any on-disk state. Idempotent; no-op after the
-        # first run. Lives in hydra_journal_migrator so it can be invoked
-        # standalone as well.
-        try:
-            migrate_legacy_trade_log_file(self._snapshot_dir, verbose=False)
-        except Exception as e:
-            print(f"  [MIGRATE] legacy journal migration skipped: {e}")
-
         # Restore from snapshot if requested (never in offline --demo).
         if resume and not self.demo:
             self._load_snapshot()
+        self._announce_trading_prefs()
 
         # Merge the on-disk rolling journal into self.order_journal regardless
         # of --resume. The snapshot only holds the last 200 entries; the
@@ -872,19 +930,167 @@ class HydraAgent:
         if hasattr(sig, "SIGBREAK"):
             sig.signal(sig.SIGBREAK, self._handle_shutdown)
 
-    def _handle_shutdown(self, signum, frame):
-        print("\n\n  [HYDRA] Shutdown signal received. Cancelling orders, flushing snapshot...\n")
-        self.running = False
-        # Cancel all resting limit orders on the exchange (live mode only)
-        if not self.paper:
+    def _active_drawdown_limit(self) -> Optional[float]:
+        """The operator's drawdown limit, or None when that sell is off.
+
+        A shell that never loaded preferences (the breaker tests) keeps
+        PORTFOLIO_CIRCUIT_BREAKER_PCT. The live agent always sets
+        drawdown_limit_pct, and None there means off.
+        """
+        if "drawdown_limit_pct" in self.__dict__:
+            return parse_drawdown_limit(self.drawdown_limit_pct)
+        raw = getattr(self, "PORTFOLIO_CIRCUIT_BREAKER_PCT", 15.0)
+        parsed = parse_drawdown_limit(raw)
+        if parsed is not None:
+            return parsed
+        try:
+            pct = float(raw)
+        except (TypeError, ValueError):
+            return None
+        if math.isfinite(pct) and pct > 0:
+            return pct
+        return None
+
+    def _apply_drawdown_limit(self) -> None:
+        """Push the saved limit onto every engine.
+
+        Off clears a halt the old 15% rule left behind, so resume does
+        not sell the book after the operator turned the limit off.
+        Test shells that never set drawdown_limit_pct are left alone.
+        """
+        if "drawdown_limit_pct" not in self.__dict__:
+            return
+        limit = self._active_drawdown_limit()
+        self.drawdown_limit_pct = limit
+        cleared = False
+        for eng in self.engines.values():
+            lock = getattr(eng, "_breaker_lock", None)
+            if lock is not None:
+                with lock:
+                    eng.circuit_breaker_pct = limit
+                    if limit is None and getattr(eng, "halted", False):
+                        eng.halted = False
+                        eng.halt_reason = ""
+                        eng._halt_from_unfilled_buy = False
+                        cleared = True
+            else:
+                eng.circuit_breaker_pct = limit
+                if limit is None and getattr(eng, "halted", False):
+                    eng.halted = False
+                    eng.halt_reason = ""
+                    eng._halt_from_unfilled_buy = False
+                    cleared = True
+        if limit is None:
+            if self._portfolio_buy_halted:
+                cleared = True
+            self._portfolio_buy_halted = False
+        else:
+            self.PORTFOLIO_CIRCUIT_BREAKER_PCT = float(limit)
+        if cleared:
+            print(
+                "  [HYDRA] Drawdown limit is off — saved halt cleared. "
+                "A dip does not sell the book."
+            )
+
+    def _announce_trading_prefs(self) -> None:
+        if "drawdown_limit_pct" not in self.__dict__:
+            return
+        limit = self._active_drawdown_limit()
+        if limit is None:
+            print("  [HYDRA] Drawdown limit off. A dip does not sell the book or block buys.")
+        else:
+            print(
+                f"  [HYDRA] Drawdown limit {limit:.0f}%. At that loss the open book "
+                "is sold and new buys stop."
+            )
+        if getattr(self, "cancel_orders_on_exit", False):
+            print("  [HYDRA] Exit will cancel resting orders.")
+        else:
+            print("  [HYDRA] Exit leaves resting orders working.")
+
+    def _handle_save_trading_prefs(self, payload: dict) -> dict:
+        """Settings write. Takes effect on the next tick and the next exit."""
+        import hydra_auth
+
+        jwt_token = payload.get("jwt")
+        if not jwt_token:
+            return {"success": False, "error": "Unauthorized"}
+        user_info = hydra_auth.verify_token(jwt_token)
+        if not user_info:
+            return {"success": False, "error": "Invalid token"}
+        caller = hydra_auth.get_user(user_info.get("sub") or "")
+        if not caller:
+            return {"success": False, "error": "User not found"}
+        cancel = payload.get("cancel_orders_on_exit") is True
+        raw_limit = payload.get("drawdown_limit_pct")
+        if raw_limit in (None, "", False, 0, 0.0):
+            limit = None
+        else:
+            limit = parse_drawdown_limit(raw_limit)
+            if limit is None:
+                return {
+                    "success": False,
+                    "error": "Drawdown limit must be from 5 to 50, or off",
+                }
+        if getattr(self, "demo", False):
+            # Demo never writes to disk (would touch .hydra-paper/).
+            saved = {
+                "cancel_orders_on_exit": cancel,
+                "drawdown_limit_pct": parse_drawdown_limit(limit),
+            }
+        else:
+            try:
+                saved = save_trading_prefs(
+                    self._snapshot_dir,
+                    {"cancel_orders_on_exit": cancel, "drawdown_limit_pct": limit},
+                )
+            except OSError as e:
+                return {"success": False, "error": f"Could not save trading limits: {e}"}
+        self.cancel_orders_on_exit = saved["cancel_orders_on_exit"]
+        self.drawdown_limit_pct = saved["drawdown_limit_pct"]
+        self._trading_prefs = saved
+        self._apply_drawdown_limit()
+        self._announce_trading_prefs()
+        bc = getattr(self, "broadcaster", None)
+        latest = getattr(bc, "latest_state", None)
+        if isinstance(latest, dict) and latest:
+            latest["trading_prefs"] = dict(saved)
+        return {"success": True, **saved}
+
+    def _finalize_exchange_orders_on_exit(self) -> None:
+        """Apply exit order policy once on clean shutdown or normal loop exit.
+
+        When ``cancel_orders_on_exit`` is on, cancel all open orders.
+        When it is off, disarm Kraken's server-side Dead Man's Switch
+        (``cancel_after(0)``) so Kraken does not cancel resting orders after
+        the loop stops refreshing the timer. Paper/demo never touch the
+        exchange book.
+        """
+        if self.paper or getattr(self, "_exit_orders_finalized", False):
+            return
+        self._exit_orders_finalized = True
+        if getattr(self, "cancel_orders_on_exit", False):
             try:
                 result = KrakenCLI.cancel_all()
-                if "error" in result:
+                if isinstance(result, dict) and "error" in result:
                     print(f"  [HYDRA] Cancel-all error: {result['error']}")
                 else:
                     print("  [HYDRA] All open orders cancelled.")
             except Exception as e:
                 print(f"  [HYDRA] Cancel-all failed: {e}")
+        else:
+            try:
+                result = KrakenCLI.cancel_after(0)
+                if isinstance(result, dict) and "error" in result:
+                    print(f"  [HYDRA] Dead-man switch disarm error: {result['error']}")
+            except Exception as e:
+                print(f"  [HYDRA] Dead-man switch disarm failed: {e}")
+            print("  [HYDRA] Resting orders left working. Cancel on exit is off.")
+
+    def _handle_shutdown(self, signum, frame):
+        print("\n\n  [HYDRA] Shutdown signal received. Flushing snapshot...\n")
+        self.running = False
+        self._finalize_exchange_orders_on_exit()
         # Tear down all WS stream subprocesses
         for stream, label in [
             (self.execution_stream, "ExecutionStream"),
@@ -1515,27 +1721,6 @@ class HydraAgent:
             print(f"  [SNAPSHOT] Save failed: {e}")
 
     @staticmethod
-    def _detect_snapshot_stable_quote(snapshot: dict) -> Optional[str]:
-        """Detect the stable quote a persisted snapshot was written under.
-
-        Scans `pairs` for the first stable-quoted entry; returns the
-        uppercased quote ("USDC", "USD", "USDT") or None when the
-        snapshot has no stable-quoted pairs (e.g. a SOL/BTC-only
-        backtest). Used by `_load_snapshot` to decide whether to
-        invoke the state migrator.
-        """
-        pairs = snapshot.get("pairs") or []
-        if not isinstance(pairs, list):
-            return None
-        for p in pairs:
-            if not isinstance(p, str) or "/" not in p:
-                continue
-            quote = p.split("/", 1)[1].strip().upper()
-            if quote in STABLE_QUOTES:
-                return quote
-        return None
-
-    @staticmethod
     def _derive_triangle(pairs: List[str]) -> Optional[TradingTriangle]:
         """Best-effort triangle derivation from a pair-symbol list.
 
@@ -1651,56 +1836,6 @@ class HydraAgent:
                     f"exchange positions before trading."
                 )
                 return
-            # v2.19: quote-currency migration. If the snapshot's recorded
-            # pairs use a different stable quote than the active triangle
-            # (e.g. USDC snapshot, USD-default agent), rewrite the pair-
-            # keyed fields so engine state, regime history, and OI deques
-            # are preserved across the quote flip.
-            #
-            # Pattern: migrate a deep copy, persist the copy, only
-            # rebind `snapshot` once the disk write succeeded. If
-            # persist fails we still proceed with the migrated copy in
-            # memory (otherwise the engines wouldn't restore — their
-            # keys are already on the active-quote side); but the log
-            # makes the desync window explicit so the operator sees it.
-            # The next regular `_save_snapshot` tick reconciles disk
-            # from `self.engines`, so the window is at most one save
-            # cycle.
-            triangle = getattr(self, "triangle", None)
-            if triangle is not None:
-                target_quote = triangle.quote
-                source_quote = self._detect_snapshot_stable_quote(snapshot)
-                if source_quote and source_quote != target_quote:
-                    import copy as _copy
-
-                    from hydra_state_migrator import migrate_snapshot
-
-                    candidate = _copy.deepcopy(snapshot)
-                    migrate_snapshot(
-                        candidate,
-                        source_quote=source_quote,
-                        target_quote=target_quote,
-                    )
-                    persist_ok = False
-                    try:
-                        tmp = path + ".tmp"
-                        with open(tmp, "w") as f:
-                            json.dump(candidate, f, default=str)
-                        os.replace(tmp, path)
-                        persist_ok = True
-                    except OSError as e:
-                        print(
-                            f"  [SNAPSHOT] Post-migration write failed: {e}; "
-                            f"in-memory state will be used this session "
-                            f"and disk will reconcile on next save tick."
-                        )
-                    snapshot = candidate
-                    if persist_ok:
-                        print(
-                            f"  [SNAPSHOT] Migrated pair keys "
-                            f"{source_quote} → {target_quote} "
-                            f"(engine state preserved)."
-                        )
             # Timeframe guard: candle history recorded at a different
             # interval must not seed this session's indicators (a 15m RSI
             # is not a 60m RSI). Positions/balances/journal still restore;
@@ -1774,13 +1909,13 @@ class HydraAgent:
                 return value if math.isfinite(value) and value > 0 else 0.0
 
             reset_asked = os.environ.get("HYDRA_RESET_CIRCUIT_BREAKER") == "1"
+            limit = self._active_drawdown_limit()
             if reset_asked:
                 print(
                     "  [HYDRA] HYDRA_RESET_CIRCUIT_BREAKER=1 is set: every saved "
                     "halt is cleared on this start AND on each later start while "
                     "it stays set. Unset it once this start has cleared the halt."
                 )
-            cb = float(getattr(self, "PORTFOLIO_CIRCUIT_BREAKER_PCT", 15.0))
             self._portfolio_max_drawdown_pct = _pdd_number("max_pct")
             if pdd.get("basis") == PORTFOLIO_DD_BASIS:
                 self._portfolio_peak_usd = _pdd_number("peak_usd")
@@ -1793,7 +1928,9 @@ class HydraAgent:
                 # record, and stays until the operator reset; an upgrade
                 # never clears a halt by itself.
                 self._portfolio_peak_usd = 0.0
-                halted = self._portfolio_max_drawdown_pct >= cb
+                halted = limit is not None and self._portfolio_max_drawdown_pct >= limit
+            if limit is None:
+                halted = False
             # `max_pct` is a record that never falls. Arming resume on it
             # re-halted every later start after a reset, even at a new
             # equity peak; the saved flag is what carries the halt now.
@@ -1803,7 +1940,7 @@ class HydraAgent:
                     f"HYDRA_RESET_CIRCUIT_BREAKER=1 (recorded max DD "
                     f"{self._portfolio_max_drawdown_pct:.2f}%). New drawdown "
                     f"epoch: the peak restarts at current engine-book equity; "
-                    f"the recorded max stays. BUYs are blocked again 15% "
+                    f"the recorded max stays. BUYs are blocked again {limit:.0f}% "
                     f"below the new peak."
                 )
                 halted = False
@@ -1819,6 +1956,7 @@ class HydraAgent:
                     f"clear once reviewed."
                 )
             self._portfolio_buy_halted = halted
+            self._apply_drawdown_limit()
             # Carry the persisted userref floor into _userref_counter. The
             # _reseed_userref_from_history() call in __init__ will raise it
             # further if the journal reveals higher values.
@@ -1945,6 +2083,49 @@ class HydraAgent:
                 parts.append(f"dropped {foreign_count} {other}-mode rows")
             print(f"  [JOURNAL] {' + '.join(parts)}; total = {len(self.order_journal)}")
 
+    def _check_exchange_status_gate(self) -> bool:
+        """Phase 0: check Kraken system status; return True to skip the tick.
+
+        Paper mode never queries exchange status. ``post_only`` is allowed
+        because Hydra only places post-only orders. API errors or malformed
+        payloads degrade to ``online`` so a broken status endpoint never
+        stalls the loop.
+        """
+        if self.paper:
+            return False
+        status_resp = KrakenCLI.system_status()
+        kraken_status = (
+            status_resp.get("status", "online")
+            if isinstance(status_resp, dict) and "error" not in status_resp
+            else "online"
+        )
+        if kraken_status not in ("online", "post_only"):
+            if self._last_kraken_status != kraken_status:
+                print(f"  [HYDRA] Kraken status: {kraken_status} — skipping tick")
+            self._last_kraken_status = kraken_status
+            return True
+        if self._last_kraken_status not in ("online", "post_only", None):
+            print(f"  [HYDRA] Kraken back online (was {self._last_kraken_status})")
+        self._last_kraken_status = kraken_status
+        return False
+
+    def _check_execution_stream_health(self) -> None:
+        """Check live ExecutionStream health and rate-limit warning logs to transitions."""
+        es = getattr(self, "execution_stream", None)
+        if es is None or es.paper:
+            return
+        healthy, reason = es.ensure_healthy()
+        if not healthy:
+            if self._exec_stream_warned_reason != reason:
+                print(
+                    f"  [WARN] execution stream unhealthy — {reason} "
+                    f"(lifecycle finalization stalled)"
+                )
+                self._exec_stream_warned_reason = reason
+        elif self._exec_stream_warned_reason is not None:
+            print("  [EXECSTREAM] stream healthy again")
+            self._exec_stream_warned_reason = None
+
     def run(self):
         """Main agent loop."""
         self.start_time = time.time()
@@ -2045,7 +2226,7 @@ class HydraAgent:
                 # `tradable` flag initialization can read real BTC/quote holdings.
                 # Prior ordering marked every non-USD pair info-only at startup
                 # until the first tick's _refresh_tradable_flags() self-corrected.
-                self._cached_balance = bal
+                self._remember_account_balance(bal)
 
                 # Spendable (hold-netted) view, used only for sizing decisions.
                 # `_cached_balance` stays GROSS because equity, peak-equity and
@@ -2094,9 +2275,8 @@ class HydraAgent:
                             f"  [WARN] No tradable balance — using --balance fallback: ${self.initial_balance:,.2f}"
                         )
             else:
-                print(
-                    f"  [WARN] Balance check failed: {bal} — using --balance fallback: ${self.initial_balance:,.2f}"
-                )
+                self._note_balance_failure(bal if isinstance(bal, dict) else {})
+                print(f"  [WARN] Using --balance fallback: ${self.initial_balance:,.2f}")
 
         # Convert engine balances from USD to quote currency for non-USD pairs
         # (e.g. SOL/BTC engine needs balance in BTC, not USD).
@@ -2163,25 +2343,13 @@ class HydraAgent:
                 # degrades gracefully to "online" so we never stall on a broken
                 # status endpoint.
                 if not self.paper:
-                    _status_resp = KrakenCLI.system_status()
-                    _kraken_status = (
-                        _status_resp.get("status", "online")
-                        if isinstance(_status_resp, dict) and "error" not in _status_resp
-                        else "online"
-                    )
-                    if _kraken_status not in ("online", "post_only"):
-                        if self._last_kraken_status != _kraken_status:
-                            print(f"  [HYDRA] Kraken status: {_kraken_status} — skipping tick")
-                        self._last_kraken_status = _kraken_status
+                    if self._check_exchange_status_gate():
                         # Sleep the full tick interval to avoid busy-looping
                         next_tick_time = self.start_time + tick * self.interval
                         _maint_sleep = next_tick_time - time.time()
                         if _maint_sleep > 0 and self.running:
                             time.sleep(_maint_sleep)
                         continue
-                    if self._last_kraken_status not in ("online", "post_only", None):
-                        print(f"  [HYDRA] Kraken back online (was {self._last_kraken_status})")
-                    self._last_kraken_status = _kraken_status
                     time.sleep(2)  # Rate limit
 
                 # Refresh dead man's switch every tick (live mode only)
@@ -2654,18 +2822,7 @@ class HydraAgent:
                 # is rate-limited to transitions — printing every tick spams
                 # the operator and obscures the actionable signal. The reason
                 # string identifies WHICH check failed so we can debug.
-                if not self.execution_stream.paper:
-                    healthy, reason = self.execution_stream.ensure_healthy()
-                    if not healthy:
-                        if self._exec_stream_warned_reason != reason:
-                            print(
-                                f"  [WARN] execution stream unhealthy — {reason} "
-                                f"(lifecycle finalization stalled)"
-                            )
-                            self._exec_stream_warned_reason = reason
-                    elif self._exec_stream_warned_reason is not None:
-                        print("  [EXECSTREAM] stream healthy again")
-                        self._exec_stream_warned_reason = None
+                self._check_execution_stream_health()
                 for term in self.execution_stream.drain_events():
                     self._apply_execution_event(term)
 
@@ -2700,19 +2857,8 @@ class HydraAgent:
                 # Drain here too so a crash before the try-body drain still
                 # applies terminal events (second drain is a no-op).
                 try:
+                    self._check_execution_stream_health()
                     _es = getattr(self, "execution_stream", None)
-                    if _es is not None and not _es.paper:
-                        healthy, reason = _es.ensure_healthy()
-                        if not healthy:
-                            if self._exec_stream_warned_reason != reason:
-                                print(
-                                    f"  [WARN] execution stream unhealthy — {reason} "
-                                    f"(lifecycle finalization stalled)"
-                                )
-                                self._exec_stream_warned_reason = reason
-                        elif self._exec_stream_warned_reason is not None:
-                            print("  [EXECSTREAM] stream healthy again")
-                            self._exec_stream_warned_reason = None
                     if _es is not None:
                         for term in _es.drain_events():
                             self._apply_execution_event(term)
@@ -2744,6 +2890,9 @@ class HydraAgent:
             sleep_time = next_tick_time - time.time()
             if sleep_time > 0 and self.running:
                 time.sleep(sleep_time)
+        # Apply exit order policy on normal loop exit too (idempotent if signal already ran).
+        self._finalize_exchange_orders_on_exit()
+
         # Final tuner update on shutdown
         self._run_tuner_update()
 
@@ -2762,16 +2911,7 @@ class HydraAgent:
         for pair in self.pairs:
             state = engine_states.get(pair)
             if state:
-                if getattr(self.engines.get(pair), "trend_sleeve", False):
-                    # The gated sleeve trades exactly what its gate
-                    # tested: no LLM and no R1-R11 vetoes on its
-                    # entries and top-ups (its exits and trims were
-                    # already protected). A veto layer that was not
-                    # in the test would make live trading differ from
-                    # the evidence that enabled it. The breakers,
-                    # caps and post-only execution still apply.
-                    state["decision_layer"] = "trend_sleeve"
-                elif state["signal"]["action"] != "HOLD" and self.brain:
+                if state["signal"]["action"] != "HOLD" and self.brain:
                     brain_pairs.append((pair, state))
                 elif state["signal"]["action"] != "HOLD":
                     # Actionable signal but NO brain configured. The
@@ -5774,7 +5914,7 @@ class HydraAgent:
         # Flat books restored from the snapshot keep their own cash. An
         # equal split moved a banked gain from one flat engine to its
         # siblings at every restart and left the winner under its own peak:
-        # a trend sleeve that banked ~29% over two flat siblings came back
+        # an engine that banked ~29% over two flat siblings came back
         # 15% "down" and its breaker halted it, again after every reset.
         # Live, the real pool still sets the total: a surplus (a deposit,
         # or every book on a fresh start) is shared equally, a shortfall
@@ -6332,7 +6472,9 @@ class HydraAgent:
         self._portfolio_current_drawdown_pct = round(cur_dd, 4)
         if cur_dd > self._portfolio_max_drawdown_pct:
             self._portfolio_max_drawdown_pct = cur_dd
-        threshold = float(getattr(self, "PORTFOLIO_CIRCUIT_BREAKER_PCT", 15.0))
+        threshold = self._active_drawdown_limit()
+        if threshold is None:
+            return
         if cur_dd >= threshold:
             if not getattr(self, "_portfolio_buy_halted", False):
                 print(
@@ -6356,6 +6498,82 @@ class HydraAgent:
         books_equity = self._books_equity_usd()
         if books_equity is not None:
             self._note_portfolio_equity(books_equity)
+
+    def _balance_status_payload(self, bal: dict) -> dict:
+        """What the account panel should say. Demo has no exchange account."""
+        if getattr(self, "demo", False):
+            return {"ok": False, "source": "demo", "message": ""}
+        notice = getattr(self, "_balance_notice", "") or ""
+        source = getattr(self, "_balance_source", "") or ""
+        has_rows = isinstance(bal, dict) and bool(bal) and "error" not in bal
+        if notice:
+            return {"ok": False, "source": source or "unavailable", "message": notice}
+        if source or has_rows:
+            return {"ok": True, "source": source or "exchange", "message": ""}
+        return {"ok": False, "source": "unavailable", "message": ""}
+
+    def _remember_account_balance(self, bal: dict) -> None:
+        """Store a successful account read. Does not reseed engine cash."""
+        self._cached_balance = bal if isinstance(bal, dict) else {}
+        self._balance_notice = ""
+        self._balance_source = "exchange"
+        self._balance_retry_mono = 0.0
+        self._balance_ok_until = time.monotonic() + 300.0
+
+    def _note_balance_failure(self, bal: dict) -> None:
+        """Remember why the account read failed, and when to try again."""
+        self._balance_notice = balance_failure_notice(bal)
+        self._balance_source = ""
+        self._balance_retry_mono = time.monotonic() + balance_retry_delay_s(bal)
+        print(f"  [HYDRA] {self._balance_notice}")
+
+    def _refresh_account_balance(self) -> None:
+        """Read the Kraken account when the panel has no fresh snapshot.
+
+        The live balance stream wins while it has a snapshot. Paper has no
+        stream, so it uses the same CLI read as boot. A rejected key or a
+        lockout waits 15 minutes. A later read updates the panel only.
+        """
+        if getattr(self, "demo", False):
+            return
+        now = time.monotonic()
+        if not getattr(self, "paper", False):
+            stream = getattr(self, "balance_stream", None)
+            if stream is not None and getattr(stream, "healthy", False):
+                latest = stream.latest_balances() if hasattr(stream, "latest_balances") else {}
+                complete = False
+                if hasattr(stream, "free_view_is_complete"):
+                    complete = bool(stream.free_view_is_complete())
+                if latest or complete:
+                    self._cached_balance = latest if isinstance(latest, dict) else {}
+                    self._balance_notice = ""
+                    self._balance_source = "stream"
+                    self._balance_retry_mono = 0.0
+                    return
+        if now < float(getattr(self, "_balance_retry_mono", 0.0) or 0.0):
+            return
+        if now < float(getattr(self, "_balance_ok_until", 0.0) or 0.0):
+            return
+        before = getattr(self, "_cached_balance", None) or {}
+        before_n = len(before) if isinstance(before, dict) else 0
+        had_notice = bool(getattr(self, "_balance_notice", ""))
+        bal = KrakenCLI.balance()
+        if isinstance(bal, dict) and "error" not in bal:
+            self._remember_account_balance(bal)
+            if had_notice or before_n != len(bal):
+                print(f"  [HYDRA] Account read: {len(bal)} assets")
+            if not getattr(self, "paper", False):
+                try:
+                    free = KrakenCLI.free_balance()
+                except Exception as exc:
+                    print(f"  [HYDRA] Spendable balance read failed: {type(exc).__name__}")
+                    free = None
+                if isinstance(free, dict) and "error" not in free:
+                    self._cached_free_balance = free
+                else:
+                    self._cached_free_balance = None
+            return
+        self._note_balance_failure(bal if isinstance(bal, dict) else {})
 
     def _publish_tick_state(self, tick: int, all_states: dict, elapsed: float) -> None:
         """Refresh pair books and broadcast. Drops `_pre_trade_snapshot` first."""
@@ -6408,15 +6626,17 @@ class HydraAgent:
                 "unrealized_pnl": round(engine.position.unrealized_pnl, vd),
             }
 
-        # Broadcast state to dashboard (uses cached balance, no extra API call)
+        # Account read is CLI or the balance stream, never a REST poll.
+        # A failed boot read retries here on a backoff. Engine cash is not reseeded.
+        self._refresh_account_balance()
         dashboard_state = self._build_dashboard_state(tick, all_states, elapsed)
         self.broadcaster.broadcast(dashboard_state)
 
     def _build_dashboard_state(self, tick: int, all_states: dict, elapsed: float) -> dict:
         """Build the full state dict for the dashboard WebSocket."""
-        # Balance: prefer WS stream when healthy (real-time, no API call).
-        # When the stream is unhealthy, hold the last cached balance — no REST
-        # fallback (Hydra policy: no REST for market/account polling).
+        # Balance: the live stream wins when it has a snapshot. Otherwise hold
+        # the last CLI read. `_refresh_account_balance` owns the next CLI try.
+        # This builder does not call Kraken.
         ws_bal = (
             self.balance_stream.latest_balances()
             if not self.paper and self.balance_stream.healthy
@@ -6440,8 +6660,8 @@ class HydraAgent:
                     self._fee_tier_cache = self._extract_fee_tier(vol)
                     self._fee_tier_fetched_at = now
                 else:
-                    err = vol.get("error") if isinstance(vol, dict) else str(vol)
-                    print(f"  [FEES] volume fetch failed: {err}")
+                    err = describe_error(vol) if isinstance(vol, dict) else str(vol)
+                    print(f"  [FEES] volume fetch failed: {err or 'unknown'}")
 
         # Compute USD-equivalent balance breakdown
         balance_usd = (
@@ -6469,13 +6689,6 @@ class HydraAgent:
             if state is not None:
                 state["tradable"] = bool(getattr(engine, "tradable", True)) if engine else True
                 state["exit_only"] = bool(getattr(engine, "exit_only", False)) if engine else False
-                decision = (getattr(self, "sleeve_decisions", None) or {}).get(pair)
-                if decision is not None:
-                    state["strategy_gate"] = {
-                        "sleeve": bool(decision.enabled),
-                        "reason": decision.reason,
-                        "gate_generated_at": decision.gate_generated_at,
-                    }
 
         # Journal-derived stats — wrapped in try/except so a malformed journal
         # entry can never crash the broadcast and blank the dashboard.
@@ -6628,8 +6841,9 @@ class HydraAgent:
             "timestamp": datetime.now(timezone.utc).isoformat(),
             "elapsed": round(elapsed, 1),
             "remaining": 0 if self.duration == 0 else round(self.duration - elapsed, 1),
-            "balance": bal if "error" not in bal else {},
+            "balance": bal if isinstance(bal, dict) and "error" not in bal else {},
             "balance_usd": balance_usd,
+            "balance_status": self._balance_status_payload(bal),
             "portfolio_drawdown": {
                 "peak_usd": round(self._portfolio_peak_usd, 2),
                 "current_pct": round(self._portfolio_current_drawdown_pct, 4),
@@ -6637,6 +6851,12 @@ class HydraAgent:
                 # Sticky. current_pct can recover under 15% while new BUYs
                 # stay blocked until HYDRA_RESET_CIRCUIT_BREAKER=1.
                 "buy_halted": bool(getattr(self, "_portfolio_buy_halted", False)),
+            },
+            "trading_prefs": {
+                "cancel_orders_on_exit": getattr(self, "cancel_orders_on_exit", False) is True,
+                "drawdown_limit_pct": self._active_drawdown_limit()
+                if "drawdown_limit_pct" in self.__dict__
+                else None,
             },
             "fee_tier": self._fee_tier_cache,
             "pairs": pairs_data,
@@ -6994,7 +7214,7 @@ class HydraAgent:
 
         results = {
             "agent": "HYDRA",
-            "version": "2.36.0",
+            "version": "2.37.0",
             "mode": self.mode,
             "paper": self.paper,
             "timestamp_start": datetime.fromtimestamp(self.start_time, tz=timezone.utc).isoformat()
@@ -7028,20 +7248,31 @@ class HydraAgent:
 # PORTFOLIO PAIR DISCOVERY (--pairs auto)
 # ═══════════════════════════════════════════════════════════════
 
+# Live default cores. ZEC is listed on Kraken but stays out of this set:
+# the flow gate failed, and the heartbeat status for it does not stay up.
+# A ZEC holding is not re-added as a satellite. An explicit --pairs
+# ZEC/USD still trades that pair.
+_DEFAULT_CORE_BASES = ("BTC", "ETH")
+_AUTO_EXCLUDED_BASES = frozenset({"ZEC"})
+
+
+def default_core_pairs(quote: str = "USD") -> List[str]:
+    """BTC and ETH quoted in `quote`. The live default and the auto cores."""
+    return [f"{base}/{quote}" for base in _DEFAULT_CORE_BASES]
+
 
 def discover_portfolio_pairs(default_quote: str = "USD") -> List[str]:
     """Resolve every held Kraken asset into a tradable stable-quoted pair.
 
-    Universe = the default cores (BTC/quote, ETH/quote, ZEC/quote — v2.29,
-    always seeded so the highest-conviction pairs trade regardless of what
-    is currently held) plus one satellite pair per additional held base
-    asset. Held SOL is a satellite like any other asset — it trades freely
-    (all balance is operational) but is no longer a default core.
+    Universe = the default cores (BTC/quote, ETH/quote, always seeded)
+    plus one satellite pair per additional held base asset. Held SOL is a
+    satellite like any other asset. ZEC is neither a core nor a satellite.
 
     Core quote: keep `default_quote` when that stable's holding exceeds
     costmin; otherwise switch cores to the largest funded stable (USDC
     typically) so engines are not sized against a $0 USD pool while
-    USDC sits idle. Unlisted cores (ZEC/USDC) still fall back to BASE/USD.
+    USDC sits idle. A core base that Kraken does not list in that quote
+    falls back to BASE/USD.
 
     Quote selection per satellite:
 
@@ -7058,7 +7289,7 @@ def discover_portfolio_pairs(default_quote: str = "USD") -> List[str]:
 
     Staked/bonded holdings (.S/.B suffixes) are excluded: they cannot be
     sold and must not spawn engines. Fails soft: any balance/pair-info
-    error returns just the triangle so a Kraken hiccup cannot brick boot.
+    error returns just the default cores so a Kraken hiccup cannot brick boot.
     """
     from hydra_pair_registry import STABLE_QUOTES, default_registry
 
@@ -7068,8 +7299,7 @@ def discover_portfolio_pairs(default_quote: str = "USD") -> List[str]:
             f"  [AUTO-PAIRS] balance fetch failed ({bal!r}) — "
             f"falling back to the default core pairs"
         )
-        cores = [f"BTC/{default_quote}", f"ETH/{default_quote}", f"ZEC/{default_quote}"]
-        return cores
+        return default_core_pairs(default_quote)
 
     # Aggregate spot holdings by canonical asset name.
     holdings: Dict[str, float] = {}
@@ -7086,7 +7316,7 @@ def discover_portfolio_pairs(default_quote: str = "USD") -> List[str]:
     # Cores must spend a stable the account actually holds. `--pairs auto`
     # help text and the satellite path already say "USDC if funded"; cores
     # used to ignore that and stay on DEFAULT_QUOTE (USD). A USDC-only
-    # book then printed live prices on BTC/USD+ETH/USD+ZEC/USD with $0
+    # book then printed live prices on USD cores with $0
     # engine cash — sizer refused every BUY, equity printed 0, dashboard
     # looked dead. Keep the requested quote when its pool is funded.
     _costmin = 0.5
@@ -7106,12 +7336,11 @@ def discover_portfolio_pairs(default_quote: str = "USD") -> List[str]:
             )
             default_quote = alt
 
-    cores = [f"BTC/{default_quote}", f"ETH/{default_quote}", f"ZEC/{default_quote}"]
+    cores = default_core_pairs(default_quote)
     if default_quote != "USD":
-        # Not every core base has every stable-quoted listing on Kraken
-        # (e.g. ZEC/USDC does not exist). Verify and fall back per-core to
-        # BASE/USD; on a constants fetch error keep the requested quote
-        # (fail soft — boot must not brick on a Kraken hiccup).
+        # Verify each core is actually listed in this quote and fall back
+        # per-core to BASE/USD. On a constants fetch error keep the
+        # requested quote (fail soft — boot must not brick on a Kraken hiccup).
         try:
             listed = KrakenCLI.load_pair_constants(cores) or {}
             cores = [c if c in listed else f"{c.split('/')[0]}/USD" for c in cores]
@@ -7133,8 +7362,8 @@ def discover_portfolio_pairs(default_quote: str = "USD") -> List[str]:
     satellites: List[str] = []
     reg = default_registry()
     for base, amount in sorted(holdings.items()):
-        if base in STABLE_QUOTES or base in ("BTC", "ETH", "ZEC"):
-            continue  # stables fund quotes; BTC/ETH/ZEC are the cores
+        if base in STABLE_QUOTES or base in _DEFAULT_CORE_BASES or base in _AUTO_EXCLUDED_BASES:
+            continue  # stables fund quotes; cores are already seeded; ZEC stays out
         if forced_quote:
             quote_order = [forced_quote]
         elif usdc_funded:
@@ -7207,16 +7436,16 @@ def main():
     parser = argparse.ArgumentParser(
         description="HYDRA — Live Regime-Adaptive Trading Agent for Kraken CLI",
     )
+    _default_pairs = ",".join(default_core_pairs())
     parser.add_argument(
         "--pairs",
         type=str,
-        default="BTC/USD,ETH/USD,ZEC/USD",
-        help="Comma-separated trading pairs (default: BTC/USD,ETH/USD,ZEC/USD; "
-        "v2.29 dropped the SOL triangle — pass "
-        "SOL/USD,SOL/BTC,BTC/USD explicitly to restore it). Pass 'auto' "
-        "to discover every held Kraken asset and trade it against USDC "
-        "(preferred, earns yield) or USD (fill-rate / USD-only listings) "
-        "— see discover_portfolio_pairs.",
+        default=_default_pairs,
+        help="Comma-separated trading pairs (default: "
+        f"{_default_pairs}; pass SOL/USD,SOL/BTC,BTC/USD to restore the "
+        "legacy triangle). Pass 'auto' to seed those cores in the funded "
+        "stable quote and add one satellite per other held asset. ZEC is "
+        "not included — see discover_portfolio_pairs.",
     )
     parser.add_argument(
         "--balance",
@@ -7307,11 +7536,36 @@ def main():
     elif not args.demo:
         # Saved keys stay encrypted on disk. This process reads them
         # into its own environment and does not write them out.
-        hydra_auth.apply_saved_profile_to_environ()
+        # Names that were already exported win. A key that came only
+        # from `.env` does not: Settings is where a rotated key lands,
+        # and Kraken rejects the stale file with EAPI:Invalid key.
+        replaced = hydra_auth.apply_saved_profile_to_environ(protected=_CREDENTIALS_PRESET)
+        if "KRAKEN_API_KEY" in replaced or "KRAKEN_API_SECRET" in replaced:
+            print("  [AUTH] Kraken credentials loaded from the saved account profile.")
+    if args.user and not args.demo:
+        # Before auto-discovery. A key injected after the balance call
+        # would let pair selection run on a stale inherited key.
+        if operator:
+            hydra_auth.apply_ai_keys_for_username(args.user)
+        keys = hydra_auth.get_api_keys_by_username(args.user, "kraken")
+        if keys:
+            os.environ["KRAKEN_API_KEY"] = keys["api_key"]
+            os.environ["KRAKEN_API_SECRET"] = keys["api_secret"]
+            print(f"  [AUTH] Injected Kraken API keys for user '{args.user}'")
+        elif operator:
+            print(
+                f"  [AUTH] WARNING: No API keys found for user '{args.user}'. "
+                "Falling back to default env."
+            )
+        else:
+            print(
+                f"  [AUTH] No Kraken key saved for '{args.user}'. This engine runs "
+                "without exchange credentials."
+            )
     if args.pairs.strip().lower() == "auto":
         if args.demo:
             print("  [AUTO-PAIRS] --demo has no exchange account; using the default core pairs")
-            pairs = ["BTC/USD", "ETH/USD", "ZEC/USD"]
+            pairs = default_core_pairs()
         else:
             _dq = args.quote
             print(
@@ -7325,7 +7579,7 @@ def main():
                     f"  [AUTO-PAIRS] discovery failed ({type(e).__name__}: {e}) "
                     f"— using the default cores. Sign-in stays up."
                 )
-                pairs = [f"BTC/{_dq}", f"ETH/{_dq}", f"ZEC/{_dq}"]
+                pairs = default_core_pairs(_dq)
     else:
         pairs = [p.strip() for p in args.pairs.split(",")]
     candle_interval = args.candle_interval
@@ -7348,25 +7602,6 @@ def main():
     print(f"  Duration: {args.duration}s")
     if not args.paper and not args.demo:
         print("  Dead man's switch will be active.")
-    if args.user and not args.demo:
-        if operator:
-            # The account's own AI keys (Settings), unless the environment has them.
-            hydra_auth.apply_ai_keys_for_username(args.user)
-        keys = hydra_auth.get_api_keys_by_username(args.user, "kraken")
-        if keys:
-            os.environ["KRAKEN_API_KEY"] = keys["api_key"]
-            os.environ["KRAKEN_API_SECRET"] = keys["api_secret"]
-            print(f"  [AUTH] Injected Kraken API keys for user '{args.user}'")
-        elif operator:
-            print(
-                f"  [AUTH] WARNING: No API keys found for user '{args.user}'. Falling back to default env."
-            )
-        else:
-            # Fail closed: never the operator's key for another account.
-            print(
-                f"  [AUTH] No Kraken key saved for '{args.user}'. This engine runs "
-                "without exchange credentials."
-            )
     print()
     _hold_agent_lock(run_mode, args.ws_port, args.user)
 

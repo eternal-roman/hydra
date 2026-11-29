@@ -30,14 +30,17 @@ class ResearchParamsCurrentHandler(unittest.TestCase):
         self._tmp.cleanup()
 
     def test_returns_param_bounds_schema(self):
+        from hydra_tuner import PARAM_BOUNDS
+
         reply = self.bcaster.handlers["research_params_current"]({"pair": "BTC/USD"})
         self.assertTrue(reply["success"], reply.get("error"))
         self.assertEqual(reply["pair"], "BTC/USD")
         schema = reply["data"]
-        # Spot check known params from hydra_tuner.PARAM_BOUNDS
+        # Verify bounds match hydra_tuner.PARAM_BOUNDS dynamically.
         self.assertIn("momentum_rsi_upper", schema)
-        self.assertEqual(schema["momentum_rsi_upper"]["min"], 55.0)
-        self.assertEqual(schema["momentum_rsi_upper"]["max"], 90.0)
+        lo, hi = PARAM_BOUNDS["momentum_rsi_upper"]
+        self.assertEqual(schema["momentum_rsi_upper"]["min"], lo)
+        self.assertEqual(schema["momentum_rsi_upper"]["max"], hi)
         self.assertIn("current", schema["momentum_rsi_upper"])
         self.assertIn("step", schema["momentum_rsi_upper"])
 

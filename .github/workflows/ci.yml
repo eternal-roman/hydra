@@ -109,8 +109,6 @@ jobs:
         run: python -m pytest tests/test_covariance.py -q --tb=line
       - name: Run portfolio-edge tests (bridge drain, auto pairs, relay, trend overlay)
         run: python -m pytest tests/test_bridge_policy.py tests/test_portfolio_auto.py tests/test_candle_relay.py tests/test_trend_overlay.py -q --tb=line
-      - name: Run trend sleeve and strategy gate tests
-        run: python -m pytest tests/test_trend_sleeve.py tests/test_trend_sleeve_gate.py tests/test_strategy_gate.py -q --tb=line
       - name: Run pair constants and registry tests
         run: python -m pytest tests/test_pair_constants.py tests/test_pair_registry.py -q --tb=line
       - name: Run companion mode-label scrub tests
@@ -130,7 +128,7 @@ jobs:
       - name: Run experiment store tests
         run: python -m pytest tests/test_experiments.py -q --tb=line
       - name: Run agent, config, registry, and auth tests
-        run: python -m pytest tests/test_agent_balance_history.py tests/test_agent_journal_persistence.py tests/test_agent_rm_features_wiring.py tests/test_agent_snapshot_migration_integration.py tests/test_auth.py tests/test_account_hardening.py tests/test_first_run.py tests/test_profiles.py tests/test_config.py tests/test_rm_features.py tests/test_state_migrator.py tests/test_ws_token_files.py tests/test_journal_migrator_errors.py tests/test_platform_paths.py tests/test_paper_state_isolation.py tests/test_secret_file_gate.py tests/test_watermark_gate.py tests/test_ci_layers.py -q --tb=line
+        run: python -m pytest tests/test_agent_balance_history.py tests/test_agent_journal_persistence.py tests/test_agent_rm_features_wiring.py tests/test_agent_snapshot_migration_integration.py tests/test_auth.py tests/test_account_hardening.py tests/test_first_run.py tests/test_profiles.py tests/test_config.py tests/test_rm_features.py tests/test_ws_token_files.py tests/test_platform_paths.py tests/test_paper_state_isolation.py tests/test_secret_file_gate.py tests/test_watermark_gate.py tests/test_ci_layers.py -q --tb=line
       - name: Run brain prompt, tax, model, and heartbeat advisory tests
         run: python -m pytest tests/test_brain_rm_features_prompt.py tests/test_brain_tax_friction.py tests/test_brain_tool_use.py tests/test_brain_model_effort.py tests/test_brain_heartbeat_advisory.py -q --tb=line
       - name: Run research-surface tests (S3 and heartbeat, no order path)
@@ -199,7 +197,7 @@ jobs:
       - name: Run quant rules R1-R10 tests
         run: python -m pytest tests/test_quant_rules.py -q --tb=line
       - name: Run trading-mechanics tests (exit, caps, true-up, Kelly, warmup, hold-through)
-        run: python -m pytest tests/test_exit_guarantees.py tests/test_position_caps.py tests/test_fill_trueup.py tests/test_kelly_edge.py tests/test_warmup_unified.py tests/test_pr_e_quant_crosspair.py tests/test_remediation_loose_ends.py tests/test_hold_through.py -q --tb=line
+        run: python -m pytest tests/test_exit_guarantees.py tests/test_position_caps.py tests/test_fill_trueup.py tests/test_kelly_edge.py tests/test_warmup_unified.py tests/test_hold_through.py -q --tb=line
       - name: Run money-safety gate tests (market reject, throttle, CB boundary, paper refusal)
         run: python -m pytest tests/test_money_safety_gates.py -q --tb=line
       - name: Run go-live invariant tests
@@ -251,7 +249,7 @@ jobs:
       - name: Run backtest tool-use dispatcher tests
         run: python -m pytest tests/test_backtest_tool.py -q --tb=line
       - name: Run history store, walk-forward, tape, and sqlite source tests
-        run: python -m pytest tests/test_history_store.py tests/test_history_store_migrations.py tests/test_walk_forward.py tests/test_walk_forward_folds.py tests/test_wilcoxon.py tests/test_tape_capture.py tests/test_candle_stream_callback.py tests/test_backtest_sqlite_source.py tests/test_research_ws.py tests/test_research_params_current.py tests/test_bootstrap_history.py tests/test_refresh_history.py -q --tb=line
+        run: python -m pytest tests/test_history_store.py tests/test_history_store_migrations.py tests/test_walk_forward.py tests/test_walk_forward_folds.py tests/test_wilcoxon.py tests/test_tape_capture.py tests/test_backtest_sqlite_source.py tests/test_research_ws.py tests/test_research_params_current.py tests/test_bootstrap_history.py tests/test_refresh_history.py -q --tb=line
       - name: Run flywheel, friction, and demo-mode tests
         run: python -m pytest tests/test_flywheel.py tests/test_friction_fee.py tests/test_demo_mode.py -q --tb=line
       - name: Run grok paper emulation tests

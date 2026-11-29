@@ -165,8 +165,9 @@ def test_settings_gives_each_account_its_own_profile(tmp_path):
         "a = H._handle_start_agent(b, {'jwt': tj, 'mode': 'paper'})\n"
         "c = H._handle_start_agent(b, {'jwt': tb, 'mode': 'paper'})\n"
         "assert a['success'] and c['success'], (a, c)\n"
-        "assert calls[0]['HYDRA_STATE_DIR'].endswith('profiles/jon/paper'), calls[0]\n"
-        "assert calls[1]['HYDRA_STATE_DIR'].endswith('profiles/bob/paper'), calls[1]\n"
+        "import pathlib\n"
+        "assert pathlib.Path(calls[0]['HYDRA_STATE_DIR']).parts[-3:] == ('profiles', 'jon', 'paper'), calls[0].get('HYDRA_STATE_DIR')\n"
+        "assert pathlib.Path(calls[1]['HYDRA_STATE_DIR']).parts[-3:] == ('profiles', 'bob', 'paper'), calls[1].get('HYDRA_STATE_DIR')\n"
         "assert calls[1]['HYDRA_STATE_MODE'] == 'paper'\n"
         "print('OK')\n"
     )
@@ -357,11 +358,15 @@ class TestMigrate:
 def test_installers_are_well_formed():
     sh = (ROOT / "install.sh").read_text(encoding="utf-8")
     ps = (ROOT / "install.ps1").read_text(encoding="utf-8")
-    assert subprocess.run(["bash", "-n", str(ROOT / "install.sh")]).returncode == 0
+    # Feed the script on stdin. A Windows path argument is rewritten or
+    # rejected by Git Bash and by WSL bash, so the file never gets checked.
+    script = (ROOT / "install.sh").read_bytes()
+    assert subprocess.run(["bash", "-n"], input=script).returncode == 0
     for text in (sh, ps):
         assert "hydra_cli setup" in text
         assert '-e ".[dev]" -e heartbeat' in text
         assert "kraken-cli" in text
+        assert "shortcuts --apply" in text
         assert text.isascii()
     assert "sys.version_info >= (3, 11)" in sh and "sys.version_info >= (3, 11)" in ps
 
@@ -373,3 +378,61 @@ def test_setup_without_npm_ends_with_doctor(capsys, monkeypatch):
     assert "hydra doctor - readiness for demo" in out
     assert code in (0, 1)
     assert out.isascii()
+
+
+def test_migrate_includes_trading_preferences(tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "hydra_preferences.json").write_text(
+        '{"cancel_orders_on_exit": true, "drawdown_limit_pct": 20.0}\n',
+        encoding="utf-8",
+    )
+    home = tmp_path / "home"
+    plan = hydra_cli.plan_migrate("jon", home=str(home), repo=repo)
+    assert any(src.name == "hydra_preferences.json" for src, _ in plan["live"]["files"])
+    hydra_cli.apply_migrate(plan, "jon", home, repo=repo)
+    dest = home / "profiles" / "jon" / "live" / "hydra_preferences.json"
+    assert dest.is_file()
+    assert not (repo / "hydra_preferences.json").exists()
+
+
+def test_remove_program_only_removes_verified_hydra_shortcuts(tmp_path):
+    # Unrelated macOS bundle named Hydra.app is refused and NOT deleted.
+    unrelated_app = tmp_path / "Hydra.app"
+    (unrelated_app / "Contents").mkdir(parents=True)
+    (unrelated_app / "Contents" / "Info.plist").write_text(
+        "<plist><string>com.example.hydra</string></plist>",
+        encoding="utf-8",
+    )
+    bad_entry = {
+        "path": str(unrelated_app),
+        "target": str(unrelated_app / "Contents" / "MacOS" / "Hydra"),
+    }
+    allowed = {hydra_platform.shortcut_identity(unrelated_app): bad_entry}
+    with pytest.raises(RuntimeError, match="non-Hydra"):
+        hydra_cli._remove_program(unrelated_app, allowed, "darwin")
+    assert unrelated_app.exists()
+
+    # Verified Hydra Trader.app IS deleted cleanly.
+    real_app = tmp_path / "Hydra Trader.app"
+    (real_app / "Contents" / "MacOS").mkdir(parents=True)
+    (real_app / "Contents" / "Info.plist").write_text(
+        "<plist><string>local.hydra.trader</string></plist>",
+        encoding="utf-8",
+    )
+    good_entry = {
+        "path": str(real_app),
+        "target": str(tmp_path / "start_all.sh"),
+        "workdir": str(tmp_path),
+    }
+    allowed2 = {hydra_platform.shortcut_identity(real_app): good_entry}
+    hydra_cli._remove_program(real_app, allowed2, "darwin")
+    assert not real_app.exists()
+
+    # A renamed Windows .lnk that still points to start_all.bat IS verified & deleted.
+    renamed = tmp_path / "Old Launcher.lnk"
+    renamed.write_text("stub", encoding="utf-8")
+    renamed_entry = {"path": str(renamed), "target": r"C:\old\Hydra\start_all.bat"}
+    allowed3 = {hydra_platform.shortcut_identity(renamed): renamed_entry}
+    hydra_cli._remove_program(renamed, allowed3, "windows")
+    assert not renamed.exists()

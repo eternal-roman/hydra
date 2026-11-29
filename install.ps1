@@ -2,7 +2,8 @@
 #   powershell -ExecutionPolicy Bypass -File install.ps1
 # Finds Python 3.11+ (py launcher, then python, then uv), creates .venv,
 # installs Hydra editable with its dev tools and the heartbeat package, then
-# runs `hydra setup` (dashboard packages, kraken-cli check, doctor). Paper and
+# writes the desktop program Hydra Trader.lnk over any older Hydra shortcut,
+# then runs `hydra setup` (dashboard packages, kraken-cli check, doctor). Paper and
 # live reach kraken-cli through WSL; installing WSL needs an admin prompt and
 # a reboot, so this script only says how. It never downloads kraken-cli.
 # Safe to re-run.
@@ -47,6 +48,10 @@ if (-not (Test-Path $venvPy)) {
 Write-Host "install: installing Hydra (editable) and the heartbeat package"
 & $venvPy -m pip install -e ".[dev]" -e heartbeat
 if ($LASTEXITCODE -ne 0) { throw "install: pip install failed" }
+
+Write-Host "install: desktop shortcut, replacing any that point at an older install"
+& $venvPy -m hydra_cli shortcuts --apply
+if ($LASTEXITCODE -ne 0) { throw "install: shortcut check failed" }
 
 if (-not (Get-Command wsl -ErrorAction SilentlyContinue)) {
     Write-Host "install: WSL is not installed. Paper and live call kraken-cli through WSL."

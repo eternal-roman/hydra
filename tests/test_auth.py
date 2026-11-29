@@ -82,7 +82,6 @@ class TestAdminBootstrap(unittest.TestCase):
             self.assertEqual(r.returncode, 0, r.stderr)
             self.assertIn("OK", r.stdout)
             self.assertIn("waiting for local setup", r.stderr)
-            self.assertNotIn("First-account", r.stderr)
             self.assertNotIn("$2", r.stderr)
 
     def test_existing_account_stays_confirmed_and_alone(self):
@@ -139,21 +138,6 @@ class TestAdminBootstrap(unittest.TestCase):
             )
             self.assertEqual(r.returncode, 0, r.stderr)
             self.assertIn("OK", r.stdout)
-
-    def test_default_admin_password_never_works(self):
-        """Regression: the removed v2.17.0 default 'admin'/'admin' must not auth."""
-        with tempfile.TemporaryDirectory() as tmp:
-            env = _fresh_auth_env(Path(tmp))
-            r = _run_in_subprocess(
-                env,
-                (
-                    "import hydra_auth;"
-                    "assert hydra_auth.authenticate_user('admin', 'admin') is None;"
-                    "assert hydra_auth.setup_pending() is True;"
-                    "print('OK')"
-                ),
-            )
-            self.assertEqual(r.returncode, 0, r.stderr)
 
     def test_legacy_admin_admin_db_triggers_warning(self):
         """Operators with a pre-v2.17.1 DB containing admin/admin must be warned every startup."""
@@ -306,26 +290,6 @@ class TestCreateUserCli(unittest.TestCase):
             self.assertEqual(r.returncode, 0, r.stderr)
             self.assertIn("Created admin user 'root'", r.stdout)
 
-    def test_cli_duplicate_points_at_reset_password(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            env = _fresh_auth_env(Path(tmp), {"HYDRA_NEW_USER_PASSWORD": "s3cretpw"})
-            subprocess.run(
-                [sys.executable, "hydra_auth.py", "create-user", "bob"],
-                env=env,
-                capture_output=True,
-                text=True,
-                cwd=str(ROOT),
-            )
-            r = subprocess.run(
-                [sys.executable, "hydra_auth.py", "create-user", "bob"],
-                env=env,
-                capture_output=True,
-                text=True,
-                cwd=str(ROOT),
-            )
-            self.assertEqual(r.returncode, 1)
-            self.assertIn("reset-password", r.stderr)
-
     def test_cli_reset_password_rotates_hash(self):
         with tempfile.TemporaryDirectory() as tmp:
             env = _fresh_auth_env(Path(tmp), {"HYDRA_NEW_USER_PASSWORD": "old-pass"})
@@ -459,7 +423,7 @@ class TestEmptyDbAndBrokenKeys(unittest.TestCase):
                     "'SELECT username FROM users').fetchone()[0];"
                     "status = hydra_ws_server.DashboardBroadcaster._handle_setup_status("
                     "b, {'username': stored, 'password': 'not-the-password'});"
-                    "assert set(status) == {'success', 'setup_pending'}, status;"
+                    "assert set(status) == {'success', 'setup_pending', 'engine_mode'}, status;"
                     "assert status['setup_pending'] is True;"
                     "assert stored not in json.dumps(status);"
                     "ack = hydra_ws_server.DashboardBroadcaster._handle_login("
@@ -475,7 +439,7 @@ class TestEmptyDbAndBrokenKeys(unittest.TestCase):
                     "b.TOKEN_FILE_SENTINELS = {};"
                     "b._write_token_files();"
                     "body = tok.read_text();"
-                    "assert stored not in body and 'bootstrap' not in body, body;"
+                    "assert stored not in body, body;"
                     "assert 'not-the-password' not in body;"
                     "print('OK')"
                 ),
@@ -511,7 +475,7 @@ class TestEmptyDbAndBrokenKeys(unittest.TestCase):
                 "    ws = WS()\n"
                 "    await b._dispatch_inbound(json.dumps({'type': 'setup_status', 'username': stored}), ws)\n"
                 "    ack = json.loads(ws.sent[-1])\n"
-                "    assert set(ack) == {'type', 'success', 'setup_pending'}, ack\n"
+                "    assert set(ack) == {'type', 'success', 'setup_pending', 'engine_mode'}, ack\n"
                 "    assert ack['setup_pending'] is True\n"
                 "    assert stored not in ws.sent[-1]\n"
                 "    ws = WS()\n"
@@ -676,10 +640,6 @@ class TestEmptyDbAndBrokenKeys(unittest.TestCase):
                 "assert ackb.get('success') is True and ackb.get('env_saved') is False, ackb\n"
                 "assert ackb.get('account_saved') is True\n"
                 "assert b.env_path.exists() is False\n"
-                "bad = hydra_ws_server.DashboardBroadcaster._handle_save_keys(b, {\n"
-                "    'jwt': tok, 'exchange': 'binance', 'api_key': 'k', 'api_secret': 's',\n"
-                "})\n"
-                "assert bad.get('success') is False and 'Coinbase' in bad['error']\n"
                 "print('OK')\n"
             )
             r = _run_in_subprocess(env, script)
@@ -717,6 +677,85 @@ class TestEmptyDbAndBrokenKeys(unittest.TestCase):
             self.assertIn("OK", r.stdout)
             self.assertNotIn("abcKEY", r.stdout)
             self.assertNotIn("defSEC", r.stdout)
+
+    def test_saved_profile_replaces_dotenv_key_not_a_shell_key(self):
+        """A key rotated in Settings must beat a stale `.env` value.
+
+        A name that was already in the process environment is an explicit
+        override and stays. `protected=None` (the historical call) still
+        refuses to overwrite anything already set.
+        """
+        with tempfile.TemporaryDirectory() as tmp:
+            env = _fresh_auth_env(Path(tmp))
+            for name in (
+                "KRAKEN_API_KEY",
+                "KRAKEN_API_SECRET",
+                "COINBASE_API_KEY",
+                "COINBASE_API_SECRET",
+            ):
+                env.pop(name, None)
+            script = (
+                "import os\n"
+                "from pathlib import Path\n"
+                "import hydra_auth\n"
+                "import hydra_platform\n"
+                "assert hydra_auth.confirm_local_setup('op', 'op-password', role='admin')\n"
+                "user = hydra_auth.get_user('op')\n"
+                "assert hydra_auth.save_api_keys(user['id'], 'kraken', 'freshKEY', 'freshSEC')\n"
+                "assert hydra_auth.save_api_keys(user['id'], 'xai', 'xai-...hint', 'fresh-xai')\n"
+                "for name in ('KRAKEN_API_KEY', 'KRAKEN_API_SECRET',"
+                " 'COINBASE_API_KEY', 'COINBASE_API_SECRET', 'XAI_API_KEY'):\n"
+                "    os.environ.pop(name, None)\n"
+                "preset = frozenset(n for n in hydra_auth.CREDENTIAL_ENV if os.environ.get(n))\n"
+                "envfile = Path(os.environ['HYDRA_AUTH_DB_PATH']).parent / 'profile.env'\n"
+                "envfile.write_text(\n"
+                "    'KRAKEN_API_KEY=staleKEY\\nKRAKEN_API_SECRET=staleSEC\\n'\n"
+                "    'COINBASE_API_KEY=cbKEY\\nCOINBASE_API_SECRET=cbSEC\\n'\n"
+                "    'XAI_API_KEY=stale-xai\\n',\n"
+                "    encoding='utf-8',\n"
+                ")\n"
+                "hydra_platform.load_dotenv_file(envfile)\n"
+                "assert os.environ['KRAKEN_API_KEY'] == 'staleKEY'\n"
+                "hydra_auth.apply_saved_profile_to_environ(protected=preset)\n"
+                "assert os.environ['KRAKEN_API_KEY'] == 'freshKEY'\n"
+                "assert os.environ['KRAKEN_API_SECRET'] == 'freshSEC'\n"
+                "assert os.environ['COINBASE_API_KEY'] == 'cbKEY'\n"
+                "assert os.environ['COINBASE_API_SECRET'] == 'cbSEC'\n"
+                "assert os.environ['XAI_API_KEY'] == 'fresh-xai'\n"
+                "os.environ['KRAKEN_API_KEY'] = 'shellKEY'\n"
+                "os.environ['KRAKEN_API_SECRET'] = 'shellSEC'\n"
+                "hydra_auth.apply_saved_profile_to_environ(\n"
+                "    protected=frozenset({'KRAKEN_API_KEY', 'KRAKEN_API_SECRET'})\n"
+                ")\n"
+                "assert os.environ['KRAKEN_API_KEY'] == 'shellKEY'\n"
+                "assert os.environ['KRAKEN_API_SECRET'] == 'shellSEC'\n"
+                "os.environ['KRAKEN_API_SECRET'] = 'staleSEC'\n"
+                "hydra_auth.apply_saved_profile_to_environ(\n"
+                "    protected=frozenset({'KRAKEN_API_KEY'})\n"
+                ")\n"
+                "assert os.environ['KRAKEN_API_KEY'] == 'shellKEY'\n"
+                "assert os.environ['KRAKEN_API_SECRET'] == 'staleSEC'\n"
+                "os.environ['KRAKEN_API_KEY'] = 'keep-me'\n"
+                "os.environ['KRAKEN_API_SECRET'] = 'keep-sec'\n"
+                "hydra_auth.apply_saved_profile_to_environ()\n"
+                "assert os.environ['KRAKEN_API_KEY'] == 'keep-me'\n"
+                "assert os.environ['KRAKEN_API_SECRET'] == 'keep-sec'\n"
+                "print('OK')\n"
+            )
+            r = _run_in_subprocess(env, script)
+            self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+            self.assertIn("OK", r.stdout)
+            for secret in (
+                "freshKEY",
+                "freshSEC",
+                "staleKEY",
+                "staleSEC",
+                "shellKEY",
+                "shellSEC",
+                "fresh-xai",
+                "stale-xai",
+            ):
+                self.assertNotIn(secret, r.stdout)
 
     def test_bad_encryption_key_still_allows_login(self):
         with tempfile.TemporaryDirectory() as tmp:

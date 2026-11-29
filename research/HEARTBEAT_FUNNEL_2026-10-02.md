@@ -176,9 +176,8 @@ bar sit outside the horizon where the papers above still see a forecast.
 
 ## Left open, and not a heartbeat patch
 
-- Run `python tools/trend_sleeve_gate.py --engine` on the real history
-  store. That is the pre-registered candidate with a risk rationale.
-  It is still untested on that store.
+- The daily trend sleeve engine was removed. It is not an open task
+  and it does not trade.
 - Keep the S3 shadow window as the authority on X1. The confirmer
   bakeoff stays inconclusive until it has power (the registration
   asked for n≥15).

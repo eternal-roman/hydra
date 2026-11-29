@@ -307,21 +307,23 @@ def test_bootstrap_unknown_pair_is_added():
     """If kraken pairs returns a pair we didn't pre-seed, we add it.
     This lets the agent discover new pairs without code changes."""
     reg = default_registry()
+    assert "ADA/USD" not in reg
     loaded = {
-        "ETH/USD": {
-            "price_decimals": 2,
-            "ordermin": 0.01,
+        "ADA/USD": {
+            "price_decimals": 6,
+            "ordermin": 10.0,
             "costmin": 0.5,
-            "base": "ETH",
+            "base": "ADA",
             "quote": "USD",
             "lot_decimals": 8,
-            "tick_size": None,
+            "tick_size": "0.000001",
         }
     }
     reg.bootstrap_from_kraken(loaded)
-    p = reg.resolve("ETH/USD")
-    assert p.base == "ETH"
+    p = reg.resolve("ADA/USD")
+    assert p.base == "ADA"
     assert p.quote == "USD"
+    assert p.ordermin == 10.0
 
 
 def test_bootstrap_idempotent():

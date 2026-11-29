@@ -229,10 +229,7 @@ class TestNudgePromptsStayHidden:
         assert any(
             m["role"] == "user" and m["content"].startswith("system: volunteer") for m in msgs
         )
-
-    def test_legacy_transcripts_hide_old_nudge_lines(self):
-        from hydra_companions.companion import visible_tail
-
+        # Legacy user-role nudge lines in existing transcripts stay hidden too.
         legacy = [
             {"role": "user", "content": "system: volunteer a brief proactive market observation."},
             {"role": "assistant", "content": "BTC flipped."},

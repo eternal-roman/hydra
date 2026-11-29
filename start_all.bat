@@ -7,7 +7,7 @@ echo  HYDRA - Starting All Services
 echo ========================================
 echo.
 echo  Agent path = capital-preservation rails (not growth-alpha claim).
-echo  Strategy per pair: evidence-gated, see run_strategy_gate.bat.
+echo  Every pair runs the 1h rails engine.
 echo  Heartbeat P(up) research: set HYDRA_START_HEARTBEAT=1 to start it.
 echo  S3 shadow: set HYDRA_S3_STRATEGY=1 (still no orders).
 echo.

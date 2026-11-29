@@ -244,15 +244,18 @@ class TestRunExperiment(unittest.TestCase, _TempStoreMixin):
         self.assertTrue(self.store.exists(exp.id))
 
     def test_with_monte_carlo_populates_mc_report(self):
+        from unittest.mock import patch
+
         cfg = make_quick_config(name="mc", n_candles=300, seed=7)
         cfg = replace(cfg, coordinator_enabled=False)
         exp = new_experiment(name="mc", config=cfg)
-        run_experiment(exp, store=self.store, with_monte_carlo=True, mc_iter=50)
-        # mc_report only populated when trade_log has nonzero profits
-        if any(t.get("profit") not in (None, 0.0) for t in (exp.result.trade_log or [])):
-            self.assertIsNotNone(exp.mc_report)
-        else:
-            self.assertIsNone(exp.mc_report)
+        with patch.dict(os.environ, {"HYDRA_HOLD_THROUGH": "0"}):
+            run_experiment(exp, store=self.store, with_monte_carlo=True, mc_iter=50)
+        self.assertTrue(
+            any(t.get("profit") not in (None, 0.0) for t in (exp.result.trade_log or [])),
+            "expected at least one closed trade with realized profit for Monte Carlo",
+        )
+        self.assertIsNotNone(exp.mc_report)
 
     def test_load_after_save_round_trips(self):
         cfg = make_quick_config(name="rs", n_candles=100, seed=2)
@@ -384,14 +387,6 @@ class TestExperimentStore(unittest.TestCase, _TempStoreMixin):
         kinds = [e.get("event") for e in events]
         self.assertIn("hello", kinds)
         self.assertIn("world", kinds)
-
-    def test_log_review_jsonl(self):
-        self.store.log_review("exp-1", {"verdict": "NO_CHANGE"})
-        self.store.log_review("exp-2", {"verdict": "PARAM_TWEAK"})
-        lines = (self.tmp / "review_history.jsonl").read_text().splitlines()
-        self.assertEqual(len(lines), 2)
-        parsed = [json.loads(l) for l in lines]
-        self.assertEqual(parsed[0]["exp_id"], "exp-1")
 
 
 # ═══════════════════════════════════════════════════════════════

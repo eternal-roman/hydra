@@ -560,6 +560,158 @@ class TestEngineBalanceInit:
         assert state["portfolio"]["equity"] == 500.0 or state["portfolio"]["equity"] > 490
 
 
+class TestAccountRead:
+    """A later account read fills the panel and does not reseed engine cash."""
+
+    def test_notices_and_backoff(self):
+        from hydra_kraken_cli import balance_failure_notice, balance_retry_delay_s
+
+        lock = {"error": "auth", "error_message": "EGeneral:Temporary lockout"}
+        assert "lockout ends" in balance_failure_notice(lock)
+        assert balance_retry_delay_s(lock) == 900
+        auth = {"error": "auth", "error_message": "Authentication failed."}
+        assert "rejected the API key" in balance_failure_notice(auth)
+        assert balance_retry_delay_s(auth) == 900
+        net = {"error": "network", "error_message": "timeout", "retryable": True}
+        assert balance_retry_delay_s(net) == 60.0
+        assert "timeout" in balance_failure_notice(net)
+
+    def _agent(self, paper=True):
+        agent = object.__new__(HydraAgent)
+        agent.demo = False
+        agent.paper = paper
+        agent.balance_stream = type(
+            "S",
+            (),
+            {"healthy": False, "latest_balances": lambda self: {}},
+        )()
+        agent._cached_balance = {}
+        agent._balance_notice = ""
+        agent._balance_source = ""
+        agent._balance_retry_mono = 0.0
+        agent._balance_ok_until = 0.0
+        agent.engines = {"BTC/USD": type("E", (), {"balance": 33.0})()}
+        return agent
+
+    def test_refresh_stores_the_account_and_does_not_reseed(self):
+        from unittest.mock import patch
+
+        agent = self._agent()
+        calls = {"n": 0}
+
+        def fake_balance():
+            calls["n"] += 1
+            return {"ZUSD": 40.0, "XXBT": 0.01}
+
+        with patch.object(KrakenCLI, "balance", staticmethod(fake_balance)):
+            agent._refresh_account_balance()
+            assert calls["n"] == 1
+            assert agent._cached_balance["ZUSD"] == 40.0
+            assert agent._balance_source == "exchange"
+            assert agent._balance_notice == ""
+            assert agent.engines["BTC/USD"].balance == 33.0
+            agent._refresh_account_balance()
+            assert calls["n"] == 1
+            status = agent._balance_status_payload(agent._cached_balance)
+            assert status["ok"] is True
+            assert status["message"] == ""
+
+    def test_lockout_does_not_call_again(self):
+        from unittest.mock import patch
+
+        agent = self._agent()
+        calls = {"n": 0}
+
+        def fake_balance():
+            calls["n"] += 1
+            return {"error": "api", "error_message": "EGeneral:Temporary lockout"}
+
+        with patch.object(KrakenCLI, "balance", staticmethod(fake_balance)):
+            agent._refresh_account_balance()
+            agent._refresh_account_balance()
+            assert calls["n"] == 1
+            assert "lockout ends" in agent._balance_notice
+            assert agent.engines["BTC/USD"].balance == 33.0
+            status = agent._balance_status_payload({})
+            assert status["ok"] is False
+            assert "lockout" in status["message"]
+
+    def test_demo_does_not_call(self):
+        from unittest.mock import patch
+
+        agent = self._agent()
+        agent.demo = True
+        calls = {"n": 0}
+
+        def fake_balance():
+            calls["n"] += 1
+            return {}
+
+        with patch.object(KrakenCLI, "balance", staticmethod(fake_balance)):
+            agent._refresh_account_balance()
+            assert calls["n"] == 0
+
+    def test_live_stream_snapshot_skips_the_cli(self):
+        from unittest.mock import patch
+
+        agent = self._agent(paper=False)
+        agent.balance_stream = type(
+            "S",
+            (),
+            {
+                "healthy": True,
+                "latest_balances": lambda self: {"USD": 5.0},
+                "free_view_is_complete": lambda self: True,
+            },
+        )()
+        calls = {"n": 0}
+
+        def fake_balance():
+            calls["n"] += 1
+            return {"error": "auth", "error_message": "Authentication failed."}
+
+        with patch.object(KrakenCLI, "balance", staticmethod(fake_balance)):
+            agent._refresh_account_balance()
+            assert calls["n"] == 0
+            assert agent._cached_balance == {"USD": 5.0}
+            assert agent._balance_source == "stream"
+            assert agent.engines["BTC/USD"].balance == 33.0
+
+    def test_live_cli_read_keeps_engine_cash(self):
+        from unittest.mock import patch
+
+        agent = self._agent(paper=False)
+        with (
+            patch.object(KrakenCLI, "balance", staticmethod(lambda: {"ZUSD": 80.0})),
+            patch.object(KrakenCLI, "free_balance", staticmethod(lambda: {"ZUSD": 70.0})),
+        ):
+            agent._refresh_account_balance()
+            assert agent._cached_balance == {"ZUSD": 80.0}
+            assert agent._cached_free_balance == {"ZUSD": 70.0}
+            assert agent.engines["BTC/USD"].balance == 33.0
+
+    def test_live_cli_refresh_accepts_empty_free_balance_and_clears_on_error(self):
+        from unittest.mock import patch
+
+        agent = self._agent(paper=False)
+        agent._cached_free_balance = {"ZUSD": 500.0}
+        with (
+            patch.object(KrakenCLI, "balance", staticmethod(lambda: {"ZUSD": 500.0})),
+            patch.object(KrakenCLI, "free_balance", staticmethod(lambda: {})),
+        ):
+            agent._refresh_account_balance()
+            assert agent._cached_free_balance == {}
+
+        agent._balance_ok_until = 0.0
+        agent._cached_free_balance = {"ZUSD": 250.0}
+        with (
+            patch.object(KrakenCLI, "balance", staticmethod(lambda: {"ZUSD": 250.0})),
+            patch.object(KrakenCLI, "free_balance", staticmethod(lambda: None)),
+        ):
+            agent._refresh_account_balance()
+            assert agent._cached_free_balance is None
+
+
 # ═══════════════════════════════════════════════════════════════
 # RUNNER
 # ═══════════════════════════════════════════════════════════════
@@ -577,6 +729,7 @@ def run_tests():
         TestComputeBalanceUsd,
         TestGetAssetPrices,
         TestEngineBalanceInit,
+        TestAccountRead,
     ]
 
     for cls in test_classes:

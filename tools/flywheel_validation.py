@@ -126,28 +126,16 @@ def main():
     ap.add_argument("--quick", action="store_true")
     args = ap.parse_args()
 
-    TS_2021 = 1623942000  # 2021-06-17 (SOL listing in store)
-    TS_2025_JUN = 1749024000  # 2025-06-04 (funding-history overlap start)
+    TS_2025_JUN = 1749024000  # 2025-06-04
     TS_END = 1777248000  # 2026-04-27 (store end)
     TS_2018 = 1514764800  # 2018-01-01
 
     cases = [
-        ("SOLUSD_1y_competition", ["SOL/USD"], "competition", TS_2025_JUN, TS_END, False),
         ("BTCUSD_1y_competition", ["BTC/USD"], "competition", TS_2025_JUN, TS_END, False),
     ]
     if not args.quick:
         cases += [
-            ("SOLUSD_full_conservative", ["SOL/USD"], "conservative", TS_2021, TS_END, False),
-            ("SOLUSD_full_competition", ["SOL/USD"], "competition", TS_2021, TS_END, False),
             ("BTCUSD_2018on_conservative", ["BTC/USD"], "conservative", TS_2018, TS_END, False),
-            (
-                "TRIANGLE_full_competition",
-                ["SOL/USD", "SOL/BTC", "BTC/USD"],
-                "competition",
-                TS_2021,
-                TS_END,
-                True,
-            ),
         ]
 
     OUT_DIR.mkdir(exist_ok=True)

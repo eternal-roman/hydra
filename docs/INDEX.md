@@ -42,13 +42,13 @@ If a rule is in [`CLAUDE.md`](../CLAUDE.md), link it. Do not paste it again.
 | [RETAIL_CRYPTO_EDGE_2026.md](../research/RETAIL_CRYPTO_EDGE_2026.md) | Retail-edge paper. Operator Q&A is the [appendix](../research/RETAIL_CRYPTO_EDGE_2026.md#appendix-operator-qa), not a separate file. |
 | [S3_BOUNCE_EDGE_2026.md](../research/S3_BOUNCE_EDGE_2026.md) | S3 bounce paper |
 | [ABI_FUNNEL_2026-10-01.md](../research/ABI_FUNNEL_2026-10-01.md) | Decision-path funnel for 2026-10-01. Earlier funnels stay under `heartbeat/evidence/`. |
-| [research/data/](../research/data/) | Study data. Registration files stay beside the gate they freeze: [trend_sleeve_REGISTRATION.md](../research/data/trend_sleeve_REGISTRATION.md), [postonly_fill](../research/data/abi/postonly_fill_REGISTRATION.md), [quantum_kernel](../research/data/abi/quantum_kernel_REGISTRATION.md), [trend_independent](../research/data/abi/trend_independent_REGISTRATION.md), [trend_voltarget_monthly](../research/data/abi/trend_voltarget_monthly_REGISTRATION.md). |
+| [research/data/](../research/data/) | Study data. Registration files stay beside the gate they freeze: [postonly_fill](../research/data/abi/postonly_fill_REGISTRATION.md), [quantum_kernel](../research/data/abi/quantum_kernel_REGISTRATION.md), [trend_independent](../research/data/abi/trend_independent_REGISTRATION.md), [trend_voltarget_monthly](../research/data/abi/trend_voltarget_monthly_REGISTRATION.md). |
 
 ## Loaded by path
 
 | Path | Why it is not in docs/ |
 |---|---|
-| [.claude/rules/](../.claude/rules/) | Path-scoped safety invariants: execution, derivatives, trend sleeve, backtest evidence, dashboard WebSocket |
+| [.claude/rules/](../.claude/rules/) | Path-scoped safety invariants: execution, derivatives, backtest evidence, dashboard WebSocket |
 | [.claude/skills/](../.claude/skills/) | `/audit`, `/bakeoff`, `/release` |
 | [.github/PULL_REQUEST_TEMPLATE.md](../.github/PULL_REQUEST_TEMPLATE.md) | GitHub reads this path |
 

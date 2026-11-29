@@ -35,8 +35,8 @@ def test_invalid_dataset_error_code():
 def test_errors_default_hint_none():
     m = MissingDatasetError("gone")
     i = InvalidDatasetError("bad")
-    assert m.hint is None or isinstance(m.hint, str)
-    assert i.hint is None or isinstance(i.hint, str)
+    assert m.hint is None
+    assert i.hint is None
     assert m.code == "missing_dataset"
     assert i.code == "invalid_dataset"
 

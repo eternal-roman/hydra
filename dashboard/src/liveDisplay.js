@@ -95,9 +95,150 @@ export function launchModesFor(role) {
   return role === "admin" ? ["paper", "demo", "live"] : ["paper", "demo"];
 }
 
+/** The engine on screen: demo wins, then paper, otherwise live. Null with no state. */
+export function engineModeOf(state) {
+  if (!state || typeof state !== "object") return null;
+  if (state.demo) return "demo";
+  if (state.paper) return "paper";
+  return "live";
+}
+
+/**
+ * Segments for the mode switch. Live stays visible while it is the engine
+ * on screen, so a non-admin can see it and leave it. They cannot select it
+ * from paper or demo.
+ */
+export function modeToggleOrder(role, current) {
+  const offered = new Set(launchModesFor(role));
+  if (current === "live" || current === "paper" || current === "demo") offered.add(current);
+  return ["live", "paper", "demo"].filter((m) => offered.has(m));
+}
+
+/**
+ * What the mode switch should do.
+ *
+ * `current` is the engine on screen. `hostMode` is the engine on the main
+ * port. `followingChild` means the socket is an engine Settings started.
+ * Choosing the host follows that process. It does not start a second writer
+ * on the same snapshot and journal.
+ */
+export function modeSwitchPlan({ current, target, hostMode, followingChild, canLive, engineNotYours }) {
+  if (target !== "live" && target !== "paper" && target !== "demo") {
+    return { action: "deny", reason: "Choose live, paper or demo." };
+  }
+  if (target === "live" && !canLive) {
+    return { action: "deny", reason: "Only an admin can switch to live." };
+  }
+  if (!current) {
+    if (followingChild && (hostMode === target || (target === "live" && hostMode == null))) {
+      return { action: "follow-host", stopChild: true, target };
+    }
+    if (engineNotYours && !followingChild) {
+      return { action: "start", target };
+    }
+    return { action: "deny", reason: "Wait until the engine connects, then switch." };
+  }
+  if (target === current) return { action: "stay" };
+  const hostKnown = hostMode === "live" || hostMode === "paper" || hostMode === "demo";
+  if ((hostKnown && hostMode === target) || (followingChild && target === "live" && !hostKnown)) {
+    return { action: "follow-host", stopChild: !!followingChild, target };
+  }
+  if (followingChild) return { action: "replace", target };
+  return { action: "start", target };
+}
+
+/** Modes offered on the login screen. The server still refuses live for a non-admin. */
+export function loginModeOrder() {
+  return ["live", "paper", "demo"];
+}
+
+/** Login toggle default: the engine already running, otherwise paper. */
+export function loginModeDefault(engineMode) {
+  if (engineMode === "live" || engineMode === "paper" || engineMode === "demo") return engineMode;
+  return "paper";
+}
+
+/** One line under the login mode toggle. */
+export function loginModeHint(mode, hostMode) {
+  const stays = hostMode === "live" && mode !== "live"
+    ? " The live engine on this machine keeps running."
+    : "";
+  if (mode === "live") {
+    return "Live places real limit orders on Kraken. An admin confirms after sign-in.";
+  }
+  if (mode === "paper") {
+    return "Paper shows this Kraken account and simulates fills. No real money." + stays;
+  }
+  return "Demo uses synthetic prices. No exchange account." + stays;
+}
+
+/** Account-panel error. Empty when the last read succeeded. */
+export function accountPanelNotice(status) {
+  if (!status || status.ok === true) return "";
+  return typeof status.message === "string" ? status.message.trim() : "";
+}
+
+/** Confirm-dialog copy for a plan from `modeSwitchPlan`. */
+export function modeConfirmCopy(target, plan, hostMode) {
+  const stop = !!(plan && (plan.action === "replace" || plan.stopChild));
+  const tail = stop
+    ? " The engine started from this dashboard shuts down first."
+    : "";
+  const liveStays = hostMode === "live" && target !== "live"
+    ? " The live engine on this machine keeps running."
+    : "";
+  if (plan && plan.action === "follow-host") {
+    if (hostMode === "live") {
+      return {
+        title: "Switch to LIVE",
+        body: "Follow the live engine already running on this machine. It places real limit orders on Kraken." + tail,
+        confirm: "Switch to LIVE",
+      };
+    }
+    if (hostMode === "paper") {
+      return {
+        title: "Switch to PAPER",
+        body: "Follow the paper engine already running on this machine. Simulated fills, no real orders." + tail,
+        confirm: "Switch to PAPER",
+      };
+    }
+    if (hostMode === "demo") {
+      return {
+        title: "Switch to DEMO",
+        body: "Follow the demo engine already running on this machine. Synthetic prices, nothing saved." + tail,
+        confirm: "Switch to DEMO",
+      };
+    }
+    return {
+      title: "Back to the main engine",
+      body: "Follow the engine on the main port." + tail,
+      confirm: "Follow main engine",
+    };
+  }
+  if (target === "live") {
+    return {
+      title: "Switch to LIVE",
+      body: "Start the live engine for this account. It places real limit orders on Kraken." + tail,
+      confirm: "Switch to LIVE",
+    };
+  }
+  if (target === "paper") {
+    return {
+      title: "Switch to PAPER",
+        body: "Paper shows this Kraken account and uses Kraken prices with simulated fills. No real money." + liveStays + tail,
+      confirm: "Switch to PAPER",
+    };
+  }
+  return {
+    title: "Switch to DEMO",
+      body: "Demo uses synthetic prices and fills. No keys, no orders, nothing saved." + liveStays + tail,
+    confirm: "Switch to DEMO",
+  };
+}
+
 // ─── Research Lab (M9, L9; v2.36.0) ────────────────────────────────────
 
-export const DEFAULT_LAB_PAIRS = ["BTC/USD", "ETH/USD", "ZEC/USD"];
+export const DEFAULT_LAB_PAIRS = ["BTC/USD", "ETH/USD"];
 
 /** Pairs the Lab offers: the ones this agent runs, else the default cores. */
 export function labPairs(activePairs) {
@@ -173,4 +314,116 @@ export function fmtInd(v) {
   const n = Number(v);
   if (Math.abs(n) >= 1) return n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   return n.toFixed(4);
+}
+
+// ─── Settings surface helpers ─────────────────────────────────────
+
+export const SETTINGS_SECTIONS = ["trading", "exchanges", "ai", "account"];
+
+/** Which Settings section opens first. Explicit request wins, then missing keys. */
+export function defaultSettingsSection(keysStatus, requested = "") {
+  if (SETTINGS_SECTIONS.includes(requested)) return requested;
+  if (keysStatus && keysStatus !== "ready") return "exchanges";
+  return "trading";
+}
+
+/**
+ * Status pill for the Kraken card in Settings:
+ *   tone: "accent" | "warn" | "danger" | "blue" | "muted"
+ */
+export function krakenKeyBadge(keysStatus, balanceStatus, engineMode) {
+  if (engineMode === "demo") return { label: "Not used in demo", tone: "muted" };
+  if (keysStatus === "unreadable") return { label: "Unreadable", tone: "danger" };
+  if (keysStatus === "missing") return { label: "Not set", tone: "warn" };
+  if (balanceStatus && balanceStatus.ok) return { label: "Connected", tone: "accent" };
+  if (balanceStatus && balanceStatus.message) return { label: "Check key", tone: "warn" };
+  if (keysStatus === "ready") return { label: "Saved", tone: "blue" };
+  return { label: "Checking…", tone: "muted" };
+}
+
+/** Read the `sub` username from a JWT payload without validating the signature. */
+export function jwtSubject(token) {
+  if (typeof token !== "string") return "";
+  const parts = token.split(".");
+  if (parts.length < 2 || !parts[1]) return "";
+  try {
+    const b64 = parts[1].replace(/-/g, "+").replace(/_/g, "/");
+    const pad = b64.length % 4 === 0 ? "" : "=".repeat(4 - (b64.length % 4));
+    const bin = atob(b64 + pad);
+    const bytes = Uint8Array.from(bin, (ch) => ch.charCodeAt(0));
+    const json = new TextDecoder("utf-8").decode(bytes);
+    const parsed = JSON.parse(json);
+    return typeof parsed?.sub === "string" ? parsed.sub : "";
+  } catch {
+    return "";
+  }
+}
+
+/** Only saving Kraken credentials clears the Kraken missing/unreadable key nag. */
+export function shouldClearKrakenKeyStatus(exchange) {
+  return String(exchange || "").toLowerCase() === "kraken";
+}
+
+/**
+ * Normalize server trading_prefs without destructively rounding valid
+ * decimal limits (e.g. 12.5% from a manual hydra_preferences.json edit).
+ */
+export function normalizeTradingPrefs(raw) {
+  const rawLimit = raw?.drawdown_limit_pct;
+  const n = typeof rawLimit === "boolean" || rawLimit === null || rawLimit === "" ? NaN : Number(rawLimit);
+  const clamped = Number.isFinite(n) && n > 0 ? Math.min(50, Math.max(5, n)) : null;
+  return {
+    cancel_orders_on_exit: raw?.cancel_orders_on_exit === true,
+    drawdown_limit_pct: clamped,
+  };
+}
+
+/** True when draft trading limits differ from the engine's saved preferences. */
+export function isTradingPrefsDirty(saved, draftCancel, draftDrawdownEnabled, draftDrawdownValue) {
+  const base = normalizeTradingPrefs(saved);
+  const draftLimit = draftDrawdownEnabled ? Number(draftDrawdownValue) : null;
+  return (
+    Boolean(draftCancel) !== base.cancel_orders_on_exit ||
+    draftLimit !== base.drawdown_limit_pct
+  );
+}
+
+/** Session sidebar cell for the active drawdown limit (matches Settings, never hardcoded). */
+export function drawdownLimitCell(tradingPrefs) {
+  const norm = normalizeTradingPrefs(tradingPrefs);
+  if (norm.drawdown_limit_pct !== null) {
+    return { text: `${norm.drawdown_limit_pct}% DD`, active: true };
+  }
+  return { text: "Off", active: false };
+}
+
+/** Pair header badge for the daily trend overlay filter (SMA200 / EMA20x100 / Donchian). */
+export function trendOverlayBadge(overlay) {
+  if (!overlay || typeof overlay !== "object") return null;
+  if (overlay.enabled === false) {
+    return { label: "DAILY OFF", tone: "muted", detail: "Daily trend overlay disabled (HYDRA_TREND_OVERLAY=0)." };
+  }
+  const scoreTxt = typeof overlay.score === "number" ? `score ${overlay.score.toFixed(2)}` : "";
+  if (overlay.long === true) {
+    const vm = typeof overlay.vol_mult === "number" && overlay.vol_mult < 0.995
+      ? ` · ${overlay.vol_mult.toFixed(2)}×`
+      : "";
+    return {
+      label: `DAILY LONG${vm}`,
+      tone: "buy",
+      detail: `Daily trend overlay is LONG (${scoreTxt || "≥ 0.60"}). Entries allowed; vol scalar ${(overlay.vol_mult ?? 1).toFixed(2)}×.`,
+    };
+  }
+  if (overlay.long === false) {
+    return {
+      label: "DAILY FLAT",
+      tone: "warn",
+      detail: `Daily trend overlay is FLAT (${scoreTxt || "< 0.60"}). New 1h BUYs are blocked and open books flatten.`,
+    };
+  }
+  return {
+    label: "DAILY WARMUP",
+    tone: "muted",
+    detail: "Daily trend overlay warming up (<210 daily closes); failing open to 1h rails.",
+  };
 }

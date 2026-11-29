@@ -375,3 +375,16 @@ class TestSameTickCircuitBreakerFlatten:
         assert not str(state["signal"]["reason"]).startswith("HALT FLATTEN")
         assert eng.position.size == 0.0
         assert eng.trades == []
+
+    def test_open_position_is_not_sold_when_the_limit_is_off(self):
+        eng = _seeded()
+        eng.position.size = 0.5
+        eng.position.avg_entry = 100.0
+        eng.circuit_breaker_pct = None
+        self._arm_at_exact_15pct(eng)
+
+        state = eng.tick(generate_only=True)
+
+        assert eng.halted is False
+        assert eng.position.size == 0.5
+        assert not str(state["signal"]["reason"]).startswith("HALT FLATTEN")

@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
-import os
-
 import pytest
 
-os.environ.setdefault("HYDRA_FRICTION_GATE_DISABLED", "1")
+
+@pytest.fixture(autouse=True)
+def _disable_friction_gate(monkeypatch):
+    monkeypatch.setenv("HYDRA_FRICTION_GATE_DISABLED", "1")
+
 
 from hydra_agent import resting_order_decision
 from hydra_brain import _canonical_action, _canonical_decision, _coerce_size_mult
@@ -232,15 +234,31 @@ def test_macd_first_bar_is_not_zero_and_volume_excludes_itself():
     prices = [float(i + 1) for i in range(26)]
     macd = Indicators.macd(prices)
     assert macd["macd"] != 0.0
-    from hydra_engine import Candle
 
-    candles = [Candle(1, 1, 1, 1, 1.0, float(i)) for i in range(20)]
-    candles.append(Candle(1, 1, 1, 1, 21.0, 20.0))
-    # Prior 20 bars are volume 1; the judged bar is 21. Ratio is 21, not ~2.
-    prior = candles[-21:-1]
-    assert len(prior) == 20
-    avg = sum(c.volume for c in prior) / 20
-    assert candles[-1].volume / avg == pytest.approx(21.0)
+    from hydra_engine import Candle, SignalGenerator
+
+    # Flat base followed by a sharp breakout so MACD histogram exceeds ATR noise floor
+    # while RSI stays under momentum_rsi_upper and BUY stays below the 0.95 cap.
+    ramp = [100.0 + (0.2 if i % 2 == 0 else -0.2) for i in range(32)]
+    ramp.extend([100.6, 101.4, 102.6])
+    flat_candles = [Candle(p, p + 0.1, p - 0.1, p, 1.0, float(i)) for i, p in enumerate(ramp)]
+    spike_candles = [
+        Candle(p, p + 0.1, p - 0.1, p, 2.0 if i == len(ramp) - 1 else 1.0, float(i))
+        for i, p in enumerate(ramp)
+    ]
+    sig_flat = SignalGenerator.generate(
+        Strategy.MOMENTUM, ramp, flat_candles, momentum_rsi_upper=95.0
+    )
+    sig_spike = SignalGenerator.generate(
+        Strategy.MOMENTUM, ramp, spike_candles, momentum_rsi_upper=95.0
+    )
+    assert sig_flat.action == SignalAction.BUY, sig_flat.reason
+    assert sig_spike.action == SignalAction.BUY, sig_spike.reason
+    assert sig_spike.confidence < 0.95
+    # Current bar excluded from prior 20-bar avg -> vol_ratio == 2.0 -> full VOLUME_WEIGHT bonus.
+    assert sig_spike.confidence - sig_flat.confidence == pytest.approx(
+        SignalGenerator.VOLUME_WEIGHT
+    )
 
 
 def test_unknown_side_does_not_restore_and_unknown_base_is_not_written_off():

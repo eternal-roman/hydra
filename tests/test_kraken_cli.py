@@ -797,68 +797,6 @@ class TestOhlcParsing:
         assert last == 0
 
 
-# ═══════════════════════════════════════════════════════════════
-# RUNNER
-# ═══════════════════════════════════════════════════════════════
-
-
-def run_tests():
-    """Simple test runner — no pytest dependency needed."""
-    passed = 0
-    failed = 0
-    errors = []
-
-    test_classes = [
-        TestVolumeArgsAndParsing,
-        TestPriceFormat,
-        TestQueryOrders,
-        TestCancelOrder,
-        TestTradesHistory,
-        TestAssetPairs,
-        TestSystemStatus,
-        TestFeeTierExtraction,
-        TestShellInjection,
-        TestPaperArgv,
-        TestErrorEnvelope,
-        TestFreeBalance,
-        TestOhlcParsing,
-    ]
-
-    for cls in test_classes:
-        instance = cls()
-        methods = [m for m in dir(instance) if m.startswith("test_")]
-        for method_name in sorted(methods):
-            test_name = f"{cls.__name__}.{method_name}"
-            try:
-                getattr(instance, method_name)()
-                passed += 1
-                print(f"  PASS  {test_name}")
-            except AssertionError as e:
-                failed += 1
-                errors.append((test_name, str(e)))
-                print(f"  FAIL  {test_name}: {e}")
-            except Exception as e:
-                failed += 1
-                errors.append((test_name, str(e)))
-                print(f"  FAIL  {test_name} (error): {e}")
-
-    print(f"\n  {'=' * 60}")
-    print(f"  Kraken CLI Tests: {passed}/{passed + failed} passed, {failed} failed")
-    print(f"  {'=' * 60}")
-
-    if errors:
-        print("\n  Failures:")
-        for name, err in errors:
-            print(f"    {name}: {err}")
-
-    return failed == 0
-
-
-if __name__ == "__main__":
-    success = run_tests()
-    sys.exit(0 if success else 1)
-
-
 class TestTickerParsing:
     """kraken-cli v0.4.1 emits named ticker fields (`last_price`, `bid_price`,
     `ask_price`, ...) where the pre-v0.4 REST envelope used `c`/`b`/`a` arrays.

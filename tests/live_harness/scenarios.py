@@ -30,7 +30,7 @@ import tempfile
 import time
 from typing import Callable
 
-from hydra_kraken_cli import WSL_DISTRO, KrakenCLI
+from hydra_kraken_cli import KrakenCLI
 from tests.live_harness.harness import Harness, Scenario, harness_execute
 from tests.live_harness.schemas import (
     SchemaViolation,
@@ -569,14 +569,8 @@ def scenario_E4_txid_empty_list(h: Harness):
 
 def scenario_E5_halted_engine(h: Harness):
     """Halted engine -> engine.tick() returns HOLD with the halt reason, no
-    trade generated. Tests the PRODUCTION tick-loop behavior at
-    hydra_engine.py:866-868 (the `if self.halted: return HOLD` early return).
-
-    NOTE: engine.execute_signal() itself does NOT check `halted` — only
-    tick() does. In production, tick() is always called first, so
-    execute_signal is never reached on a halted engine. But this is a
-    LATENT GAP: any future code path that calls execute_signal directly
-    (e.g. the swap handler) bypasses the halt check."""
+    trade generated. Note: execute_signal() also blocks BUY while halted and
+    allows SELL to flatten an open position."""
     agent = h.new_agent(pairs=["SOL/USDC"], paper=False, initial_balance=200.0)
     h.seed_candles(agent, "SOL/USDC", base_price=100.0)
     engine = agent.engines["SOL/USDC"]
@@ -880,16 +874,6 @@ def scenario_Hp4_break_even_counts_as_loss(h: Harness):
     assert delta_losses == 1 and delta_wins == 0, (
         f"H'4: break-even should count as loss, got wins+={delta_wins}, losses+={delta_losses} — commit 88797ca regression"
     )
-
-
-def scenario_Hp5_txid_as_list_regression(h: Harness):
-    """Commit 9e652d5: txid returned as list must be unwrapped."""
-    scenario_E1_txid_list_unwrap(h)
-
-
-def scenario_Hp6_ordermin_sell_regression(h: Harness):
-    """Commit 35a134d: partial sell below ordermin forces full close."""
-    scenario_E6_ordermin_partial_sell_forces_full_close(h)
 
 
 def scenario_Hp7_sol_btc_info_only_no_placement(h: Harness):
@@ -1357,29 +1341,16 @@ def scenario_L2_live_validate_buy_SOLUSDC(h: Harness):
 
 
 def _cancel_order_with_retry(txid: str, max_retries: int = 3) -> bool:
-    """Attempt to cancel an order, with retries. Returns True on success."""
-    import subprocess
-
+    """Attempt to cancel an order via KrakenCLI, with retries. Returns True on success."""
     for attempt in range(max_retries):
         time.sleep(2)
         try:
-            result = subprocess.run(
-                [
-                    "wsl",
-                    "-d",
-                    WSL_DISTRO,
-                    "--",
-                    "bash",
-                    "-c",
-                    f"source ~/.cargo/env && kraken order cancel {txid} --yes -o json 2>/dev/null",
-                ],
-                capture_output=True,
-                text=True,
-                timeout=20,
-            )
-            if result.returncode == 0 and result.stdout.strip():
+            result = KrakenCLI.cancel_order(txid)
+            if isinstance(result, dict) and "error" not in result:
                 print(f"  [HARNESS] Cancelled order {txid}")
                 return True
+            err = result.get("error") if isinstance(result, dict) else result
+            print(f"  [HARNESS] Cancel attempt {attempt + 1} returned error: {err}")
         except Exception as e:
             print(f"  [HARNESS] Cancel attempt {attempt + 1} failed: {e}")
     print(f"  [HARNESS] WARNING: could not cancel {txid} after {max_retries} attempts")
@@ -1387,26 +1358,14 @@ def _cancel_order_with_retry(txid: str, max_retries: int = 3) -> bool:
 
 
 def _cancel_all_safe():
-    """Cancel all open orders as a safety net. Called from exception handlers."""
-    import subprocess
-
+    """Cancel all open orders via KrakenCLI as a safety net. Called from exception handlers."""
     try:
         time.sleep(2)
-        subprocess.run(
-            [
-                "wsl",
-                "-d",
-                WSL_DISTRO,
-                "--",
-                "bash",
-                "-c",
-                "source ~/.cargo/env && kraken order cancel-all --yes -o json 2>/dev/null",
-            ],
-            capture_output=True,
-            text=True,
-            timeout=20,
-        )
-        print("  [HARNESS] Safety cancel-all executed")
+        result = KrakenCLI.cancel_all()
+        if isinstance(result, dict) and "error" not in result:
+            print("  [HARNESS] Safety cancel-all executed")
+        else:
+            print(f"  [HARNESS] WARNING: safety cancel-all returned error: {result}")
     except Exception as e:
         print(f"  [HARNESS] Safety cancel-all failed: {e}")
 
@@ -1693,20 +1652,6 @@ ALL_SCENARIOS: list[Scenario] = [
         "H_prime",
         MOCK,
         scenario_Hp4_break_even_counts_as_loss,
-    ),
-    Scenario(
-        "Hp5",
-        "9e652d5: txid-as-list regression",
-        "H_prime",
-        MOCK,
-        scenario_Hp5_txid_as_list_regression,
-    ),
-    Scenario(
-        "Hp6",
-        "35a134d: ordermin on sell regression",
-        "H_prime",
-        MOCK,
-        scenario_Hp6_ordermin_sell_regression,
     ),
     Scenario(
         "Hp7",

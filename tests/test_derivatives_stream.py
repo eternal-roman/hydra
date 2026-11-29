@@ -528,6 +528,14 @@ def test_restore_merges_without_duplicating_concurrent_samples(stream):
     assert any(t == now - 30 for t, _ in stream._oi_history[sym])
 
 
+def test_usdt_pairs_in_derivatives_map():
+    from hydra_derivatives_stream import SPOT_TO_DERIVATIVES
+
+    assert "BTC/USDT" in SPOT_TO_DERIVATIVES
+    assert "SOL/USDT" in SPOT_TO_DERIVATIVES
+    assert SPOT_TO_DERIVATIVES["BTC/USDT"]["perp"] == "PF_XBTUSD"
+
+
 def test_restore_handles_missing_and_malformed_inputs(stream):
     """Fail-soft: None, empty dict, wrong field types, non-numeric
     sample values must all be silently ignored without raising."""

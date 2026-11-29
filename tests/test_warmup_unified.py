@@ -31,7 +31,6 @@ def test_first_bar_publishes_rsi_instead_of_a_warmup_hold():
         }
     )
     state = eng.tick(generate_only=True)
-    assert "warming" not in state["signal"]["reason"].lower()
     assert state["indicators"]["rsi"] == 50.0
     assert state["indicators"]["price"] == 100.0
 

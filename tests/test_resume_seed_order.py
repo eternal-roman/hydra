@@ -8,9 +8,9 @@ quote than the exchange — and the inflated sibling peaks armed their 15%
 breakers on the next restart with no loss at all.
 """
 
-import inspect
 import os
 import sys
+from types import SimpleNamespace
 from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -91,7 +91,42 @@ def test_reconcile_then_seed_matches_the_exchange_pool():
 
 
 def test_run_reconciles_before_seeding_balances():
-    src = inspect.getsource(HydraAgent.run)
-    reconcile_at = src.index("self._reconcile_stale_placed()")
-    seed_at = src.index("self._set_engine_balances(")
-    assert reconcile_at < seed_at
+    class _StopAfterSeed(Exception):
+        pass
+
+    agent = _agent_with_resting_buy()
+    agent.interval = 60
+    agent.candle_interval = 60
+    agent.s3 = None
+    agent.broadcaster = SimpleNamespace(start=lambda: None)
+    agent._print_banner = lambda: None
+    agent._remember_account_balance = lambda _bal: None
+    agent._compute_balance_usd = lambda _bal: {
+        "tradable_usd": 900.0,
+        "staked_usd": 0.0,
+        "total_usd": 900.0,
+    }
+
+    call_order = []
+    agent._reconcile_stale_placed = lambda: call_order.append("reconcile")
+
+    def _record_seed(_per_pair_usd):
+        call_order.append("seed")
+        raise _StopAfterSeed()
+
+    agent._set_engine_balances = _record_seed
+
+    with (
+        mock.patch("hydra_agent.time.sleep"),
+        mock.patch.object(KrakenCLI, "cancel_after", return_value={}),
+        mock.patch.object(KrakenCLI, "load_pair_constants", return_value={}),
+        mock.patch.object(KrakenCLI, "ohlc", return_value=[]),
+        mock.patch.object(KrakenCLI, "balance", return_value={"USD": 900.0}),
+        mock.patch.object(KrakenCLI, "free_balance", return_value={"USD": 900.0}),
+    ):
+        try:
+            agent.run()
+        except _StopAfterSeed:
+            pass
+
+    assert call_order == ["reconcile", "seed"]

@@ -318,56 +318,6 @@ class TestBalanceStreamLabel:
         assert bs._stream_label() == "BALANCE_WS"
 
 
-# ═══════════════════════════════════════════════════════════════
-# RUNNER
-# ���══════════════════════════════════════════════════════════════
-
-
-def run_tests():
-    passed = 0
-    failed = 0
-    errors = []
-
-    test_classes = [
-        TestBalanceStreamDispatch,
-        TestBalanceStreamBuildCmd,
-        TestBalanceStreamPaper,
-        TestBalanceStreamLabel,
-    ]
-
-    for cls in test_classes:
-        instance = cls()
-        methods = [m for m in dir(instance) if m.startswith("test_")]
-        for method_name in sorted(methods):
-            test_name = f"{cls.__name__}.{method_name}"
-            try:
-                getattr(instance, method_name)()
-                passed += 1
-                print(f"  PASS  {test_name}")
-            except AssertionError as e:
-                failed += 1
-                errors.append((test_name, str(e)))
-                print(f"  FAIL  {test_name}: {e}")
-            except Exception as e:
-                failed += 1
-                errors.append((test_name, str(e)))
-                print(f"  FAIL  {test_name} (error): {e}")
-
-    print(f"\n  {'=' * 60}")
-    print(f"  BalanceStream Tests: {passed}/{passed + failed} passed, {failed} failed")
-    print(f"  {'=' * 60}")
-    if errors:
-        print("\n  Failures:")
-        for name, err in errors:
-            print(f"    {name}: {err}")
-    return failed == 0
-
-
-if __name__ == "__main__":
-    success = run_tests()
-    sys.exit(0 if success else 1)
-
-
 def test_reconnect_snapshot_drops_assets_absent_from_it():
     """An asset sold to zero while the stream was down is absent from the
     reconnect snapshot. Merging kept its stale balance (inflated equity and

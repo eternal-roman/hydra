@@ -2,9 +2,10 @@
 # One-command install for Linux and macOS (audit section 9).
 #   bash install.sh
 # Finds Python 3.11+ (or uses uv to fetch one), creates .venv, installs Hydra
-# editable with its dev tools and the heartbeat package, then runs
-# `hydra setup` (dashboard packages, kraken-cli check, doctor). It never
-# downloads kraken-cli itself. Safe to re-run.
+# editable with its dev tools and the heartbeat package, writes the desktop
+# program (a Freedesktop entry, or a macOS app) over any older Hydra shortcut,
+# then runs `hydra setup` (dashboard packages, kraken-cli check, doctor). It
+# never downloads kraken-cli itself. Safe to re-run.
 set -eu
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 cd "$ROOT"
@@ -37,6 +38,8 @@ VPY="$ROOT/.venv/bin/python"
 "$VPY" -m pip install --upgrade pip >/dev/null
 echo "install: installing Hydra (editable) and the heartbeat package"
 "$VPY" -m pip install -e ".[dev]" -e heartbeat
+echo "install: desktop program, replacing any that point at an older install"
+"$VPY" -m hydra_cli shortcuts --apply
 "$VPY" -m hydra_cli setup "$@"
 echo
 echo "install: done. Activate with: source .venv/bin/activate"

@@ -100,7 +100,6 @@ class BacktestWorkerPool:
         max_workers: int = DEFAULT_MAX_WORKERS,
         store: Optional[ExperimentStore] = None,
         broadcaster: Optional[Any] = None,
-        reviewer: Optional[Any] = None,
         queue_depth: int = DEFAULT_QUEUE_DEPTH,
         error_log_dir: Optional[Path] = None,
         progress_every_n_ticks: int = 5,
@@ -120,7 +119,6 @@ class BacktestWorkerPool:
         self.max_workers = max_workers
         self.store = store if store is not None else ExperimentStore()
         self.broadcaster = broadcaster
-        self.reviewer = reviewer  # Phase 7; None for now
         self.progress_every_n_ticks = max(1, int(progress_every_n_ticks))
         self._queue: "queue.Queue[Optional[_PoolJob]]" = queue.Queue(maxsize=queue_depth)
         self._cancel_tokens: Dict[str, threading.Event] = {}
@@ -320,18 +318,6 @@ class BacktestWorkerPool:
             else:
                 self._broadcast_result(experiment_id, exp)
 
-            # Phase 7 wiring: run the reviewer if present. Failures here
-            # must not mark the experiment failed — reviewer bugs are
-            # orthogonal to the backtest's correctness.
-            if self.reviewer is not None and result.status == "complete":
-                try:
-                    review = self.reviewer.review(exp)
-                    exp.review = review
-                    self.store.save(exp)
-                    self._broadcast_review(experiment_id, review)
-                except Exception as e:
-                    self._log_error(experiment_id, e, note="reviewer")
-
         except Exception as e:
             exp.status = "failed"
             if exp.result is None:
@@ -422,17 +408,6 @@ class BacktestWorkerPool:
                 "rejects": exp.result.rejects,
             }
         self._broadcast("backtest_result", summary)
-
-    def _broadcast_review(self, experiment_id: str, review: Any) -> None:
-        # Keep the review payload opaque at Phase 6 — Phase 7 defines the
-        # schema and the dashboard parses it then.
-        self._broadcast(
-            "backtest_review",
-            {
-                "experiment_id": experiment_id,
-                "review": review if isinstance(review, dict) else str(review),
-            },
-        )
 
     def _broadcast_error(self, experiment_id: str, message: str) -> None:
         self._broadcast(
@@ -543,7 +518,6 @@ def mount_backtest_routes(
       experiment_list_request  — "list_experiments via WS" for UI
       experiment_get_request   — single experiment by id
       experiment_delete        — DENIED (write path forbidden per I8)
-      review_request           — stub for Phase 7 reviewer hook
 
     If `dispatcher` is provided, dashboard-initiated experiments go through
     it so they share the same audit + quota path the brain uses. Callers
@@ -676,33 +650,12 @@ def mount_backtest_routes(
             },
         }
 
-    def _review_request(payload: Dict[str, Any]) -> Dict[str, Any]:
-        eid = payload.get("experiment_id")
-        if not eid:
-            return {"success": False, "error": "experiment_id required"}
-        # Phase 7 reviewer will hook here. For now we just report no reviewer.
-        if pool.reviewer is None:
-            return {"success": False, "error": "reviewer not configured"}
-        try:
-            exp = pool.store.load(eid)
-        except KeyError:
-            return {"success": False, "error": "not found"}
-        try:
-            review = pool.reviewer.review(exp)
-            exp.review = review
-            pool.store.save(exp)
-            pool._broadcast_review(eid, review)
-            return {"success": True, "experiment_id": eid}
-        except Exception as e:
-            return {"success": False, "error": str(e)}
-
     broadcaster.register_handler("backtest_start", _start)
     broadcaster.register_handler("backtest_cancel", _cancel)
     broadcaster.register_handler("experiment_list_request", _list)
     broadcaster.register_handler("experiment_get_request", _get)
     broadcaster.register_handler("experiment_compare_request", _compare)
     broadcaster.register_handler("experiment_delete", _deny_delete)
-    broadcaster.register_handler("review_request", _review_request)
 
     # ── Research tab WS routes ────────────────────────────────────────
     # Dataset coverage is read-only against hydra_history.sqlite.

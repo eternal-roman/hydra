@@ -17,9 +17,9 @@ from hydra_engine import HydraEngine
 from hydra_kraken_cli import KrakenCLI
 from hydra_quant_rules import apply_rules
 
-# v2.29: three independent stable-quoted cores — the SOL triangle is no
-# longer the default universe (90d real-tape studies found no SOL edge).
-CORES = ["BTC/USD", "ETH/USD", "ZEC/USD"]
+# Live default cores. The SOL triangle is not the default universe.
+# ZEC is not a core and a ZEC holding is not a satellite.
+CORES = ["BTC/USD", "ETH/USD"]
 
 
 def _stub_kraken(monkeypatch, balance, constants):
@@ -63,14 +63,32 @@ def test_cores_only_when_nothing_extra_held(monkeypatch):
     assert discover_portfolio_pairs("USD") == CORES
 
 
-def test_no_sol_pair_in_default_universe(monkeypatch):
-    """Regression guard for the v2.29 default flip: with no SOL held,
-    the discovered universe must contain no SOL pair at all."""
+def test_held_core_bases_do_not_duplicate_cores(monkeypatch):
     monkeypatch.delenv("HYDRA_AUTO_QUOTE", raising=False)
     _stub_kraken(monkeypatch, {"ZUSD": 500.0, "XXBT": 0.1, "XETH": 2.0}, {})
+    assert discover_portfolio_pairs("USD") == CORES
+
+
+def test_held_zec_is_not_traded(monkeypatch):
+    """ZEC is not a core, and a holding must not come back as a satellite."""
+    monkeypatch.delenv("HYDRA_AUTO_QUOTE", raising=False)
+    _stub_kraken(
+        monkeypatch,
+        {"ZUSD": 100.0, "ZEC": 2.0},
+        {
+            "ZEC/USD": {
+                "price_decimals": 2,
+                "ordermin": 0.01,
+                "costmin": 0.5,
+                "base": "ZEC",
+                "quote": "USD",
+                "lot_decimals": 8,
+            }
+        },
+    )
     pairs = discover_portfolio_pairs("USD")
-    assert not any(p.startswith("SOL/") or p.endswith("/SOL") for p in pairs)
     assert pairs == CORES
+    assert not any(p.split("/")[0] == "ZEC" for p in pairs)
 
 
 def test_held_sol_becomes_tradable_satellite(monkeypatch):
@@ -85,9 +103,9 @@ def test_held_sol_becomes_tradable_satellite(monkeypatch):
     assert discover_portfolio_pairs("USD") == CORES + ["SOL/USD"]
 
 
-def test_non_usd_quote_core_falls_back_when_unlisted(monkeypatch):
-    """ZEC/USDC does not exist on Kraken — a USDC-quoted core set must
-    swap the unlisted core to BASE/USD instead of seeding a dead pair."""
+def test_usdc_cores_are_btc_and_eth(monkeypatch):
+    """Both default cores list in USDC, so a funded USDC book stays there.
+    ZEC/USD is not appended."""
     monkeypatch.delenv("HYDRA_AUTO_QUOTE", raising=False)
     _stub_kraken(
         monkeypatch,
@@ -111,7 +129,7 @@ def test_non_usd_quote_core_falls_back_when_unlisted(monkeypatch):
             },
         },
     )
-    assert discover_portfolio_pairs("USDC") == ["BTC/USDC", "ETH/USDC", "ZEC/USD"]
+    assert discover_portfolio_pairs("USDC") == ["BTC/USDC", "ETH/USDC"]
 
 
 def test_balance_error_falls_back_to_cores(monkeypatch):
@@ -147,7 +165,7 @@ ETH_USDC = {
     "quote": "USDC",
     "lot_decimals": 8,
 }
-USDC_CORES = ["BTC/USDC", "ETH/USDC", "ZEC/USD"]
+USDC_CORES = ["BTC/USDC", "ETH/USDC"]
 
 
 def test_usdc_preferred_when_funded(monkeypatch):
@@ -167,10 +185,8 @@ def test_usdc_preferred_when_funded(monkeypatch):
 
 
 def test_cores_follow_funded_stable_when_usd_empty(monkeypatch):
-    """`--pairs auto` advertised USDC-if-funded, but cores stayed on the
-    DEFAULT_QUOTE (USD). A USDC-only account then ran BTC/USD+ETH/USD+ZEC/USD
-    at $0 cash — prices printed, sizer refused every BUY, dashboard looked
-    dead. Cores must spend the stable that is actually held."""
+    """A USDC-only account used to stay on USD cores at $0 cash.
+    Cores must spend the stable that is actually held."""
     monkeypatch.delenv("HYDRA_AUTO_QUOTE", raising=False)
     _stub_kraken(
         monkeypatch,
@@ -643,7 +659,7 @@ def _cash(agent):
 
 
 def test_a_restart_keeps_each_restored_flat_books_cash():
-    """A sleeve that banked gains while its siblings sat flat keeps them.
+    """An engine that banked gains while its siblings sat flat keeps them.
 
     The equal re-split gave each engine 1100: BTC came back 15.4% under its
     own 1300 peak, its breaker halted it, and the reset could not clear it

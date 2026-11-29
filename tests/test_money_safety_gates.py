@@ -20,7 +20,6 @@ from hydra_companions.executor import TradeProposal
 from hydra_companions.live_executor import LiveExecutor
 from hydra_engine import HydraEngine
 from hydra_kraken_cli import KRAKEN_REST_FLOOR_S, KrakenCLI
-from hydra_quant_rules import evaluate_qfe
 
 # ─── M-CLI: hard reject market ─────────────────────────────────
 
@@ -267,26 +266,44 @@ def test_agent_quant_rules_DO_run_when_switch_unset(monkeypatch):
     assert state["ai_decision"]["rules_force_hold"] is True
 
 
-# ─── H3 QFE agent rewrite contract (pure + wiring shape) ───────
+# ─── H3 QFE agent rewrite contract (behavioral) ────────────────
 
 
-def test_qfe_restores_sell_when_profitable_no_squeeze():
-    r = evaluate_qfe(
-        position_size=1.0,
-        unrealized_pnl_pct=2.5,
-        quant_indicators={"oi_price_regime": "balanced", "funding_bps_8h": 0.0},
-        positioning_bias="crowded_short",  # alone must not veto
-    )
-    assert r.force_exit is True
+def test_agent_qfe_requires_quant_enabled(monkeypatch):
+    """QFE rescues a profitable SELL blocked by a cached VETO when quant rules
+    are enabled, and stays off when HYDRA_QUANT_INDICATORS_DISABLED=1."""
 
+    def _sell_state():
+        return {
+            "price": 103.0,
+            "position": {"size": 1.0, "avg_entry": 100.0},
+            "signal": {"action": "SELL", "confidence": 0.80, "reason": "momentum"},
+            "ai_decision": {
+                "final_signal": "HOLD",
+                "size_multiplier": 0.0,
+                "summary": "cached veto",
+            },
+            "quant_indicators": {
+                "funding_bps_8h": 0.0,
+                "oi_price_regime": "balanced",
+                "cvd_divergence_sigma": 0.1,
+                "basis_apr_pct": 5.0,
+                "staleness_s": 10.0,
+            },
+        }
 
-def test_agent_qfe_block_requires_quant_enabled():
-    """Source contract: QFE only runs when quant rules are not disabled."""
-    src = (ROOT / "hydra_agent.py").read_text(encoding="utf-8")
-    assert "not _quant_rules_disabled" in src
-    # QFE assignment sites
-    assert 'state["signal"]["action"] = "SELL"' in src
-    assert "qfe_trigger_values" in src
+    monkeypatch.delenv("HYDRA_QUANT_INDICATORS_DISABLED", raising=False)
+    st_on = _sell_state()
+    _guardrail_agent()._apply_quant_guardrails("BTC/USD", st_on, keep_brain=True)
+    assert st_on["signal"]["action"] == "SELL"
+    assert "QFE" in st_on["signal"]["reason"]
+    assert st_on["ai_decision"]["qfe_trigger_values"]
+
+    monkeypatch.setenv("HYDRA_QUANT_INDICATORS_DISABLED", "1")
+    st_off = _sell_state()
+    _guardrail_agent()._apply_quant_guardrails("BTC/USD", st_off, keep_brain=True)
+    assert st_off["signal"]["action"] == "HOLD"
+    assert not st_off["ai_decision"].get("qfe_trigger_values")
 
 
 # ─── M-RM + M-SYN brain prompts ────────────────────────────────

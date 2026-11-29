@@ -171,10 +171,6 @@ def test_dataset_requirements_keys():
     assert "ohlcv" in blob
     assert req.get("unsupported", {}).get("ohlcv_only") is True
     assert "not supported" in req["unsupported"]["reason"].lower()
-    assert (
-        "yagni" in req["unsupported"]["hint"].lower()
-        or "yagni" in req["unsupported"]["reason"].lower()
-    )
 
 
 def test_ohlcv_only_raises_invalid_dataset():
@@ -196,7 +192,7 @@ def test_ohlcv_only_raises_invalid_dataset():
     assert ei.value.hint
     blob = (str(ei.value) + " " + (ei.value.hint or "")).lower()
     assert "ohlcv" in blob or "aggressor" in blob or "side" in blob
-    assert "yagni" in (ei.value.hint or "").lower() or "not supported" in blob
+    assert "not supported" in blob
 
 
 def test_fixture_sample_trades_csv_loads():

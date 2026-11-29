@@ -20,10 +20,14 @@ if pgrep -f "[h]eartbeat.*run --pair" >/dev/null 2>&1; then
   exit 0
 fi
 
-if command -v heartbeat >/dev/null 2>&1; then
+if [ -x "$ROOT/.venv/bin/heartbeat" ]; then
+  HB=("$ROOT/.venv/bin/heartbeat")
+elif command -v heartbeat >/dev/null 2>&1; then
   HB=(heartbeat)
 else
-  if command -v python >/dev/null 2>&1; then
+  if [ -x "$ROOT/.venv/bin/python" ]; then
+    PY="$ROOT/.venv/bin/python"
+  elif command -v python >/dev/null 2>&1; then
     PY=python
   elif command -v python3 >/dev/null 2>&1; then
     PY=python3

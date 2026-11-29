@@ -104,18 +104,3 @@ def _values_equal(a: Any, b: Any) -> bool:
             return False
         return all(_values_equal(a[k], b[k]) for k in a)
     return a == b
-
-
-# Convenience wrapper: capture before, run fn, capture after, assert.
-def with_rollback_check(engine, scenario_name: str, fn):
-    """Run `fn` between two state captures and assert the engine state matches.
-
-    Returns fn's return value. Use this for scenarios where the harness drives
-    execute_signal -> _execute_trade -> restore_position and wants a one-liner
-    rollback verification.
-    """
-    before = capture_engine_state(engine)
-    result = fn()
-    after = capture_engine_state(engine)
-    assert_rollback_complete(before, after, scenario_name)
-    return result

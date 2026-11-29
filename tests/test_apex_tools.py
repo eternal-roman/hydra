@@ -8,7 +8,6 @@ with .latest_state and an .engines dict of engine-like objects with
 
 from __future__ import annotations
 
-import json
 import pathlib
 import sys
 
@@ -204,16 +203,6 @@ def test_enforce_tool_access_no_raise_on_allow():
     )
 
 
-def test_all_souls_have_expected_v11_tools():
-    """Verify the three souls on disk all grant the v1.1 tool set."""
-    souls_dir = ROOT / "hydra_companions" / "souls"
-    expected = {"get_order_journal", "get_chart_snapshot", "get_chart_summary"}
-    for sp in souls_dir.glob("*.soul.json"):
-        raw = json.loads(sp.read_text(encoding="utf-8"))
-        allow = set((raw.get("capabilities") or {}).get("tool_access") or [])
-        assert expected.issubset(allow), f"{sp.stem}: missing {expected - allow}"
-
-
 # ───── get_order_journal ─────
 
 
@@ -264,9 +253,22 @@ def test_get_order_journal_since_iso_filter():
 def test_get_order_journal_disk_fallback_when_memory_empty():
     """With empty memory journal, tool falls through to disk read."""
     a = FakeAgent({"tick": 0, "pairs": {}, "order_journal": []}, {})
-    out = t.get_order_journal(a, limit=1)
-    # Disk may be empty in a fresh checkout; just assert the source flag.
+    disk_row = {
+        "pair": "BTC/USD",
+        "side": "BUY",
+        "placed_at": "2026-04-18T08:00:00+00:00",
+        "lifecycle": {"state": "FILLED", "avg_fill_price": 65000.0, "vol_exec": 0.01},
+        "intent": {"limit_price": 65000.0, "amount": 0.01, "paper": True},
+    }
+    orig_loader = t._load_journal_from_disk
+    t._load_journal_from_disk = lambda: [disk_row]
+    try:
+        out = t.get_order_journal(a, limit=1)
+    finally:
+        t._load_journal_from_disk = orig_loader
     assert out["source"] == "disk"
+    assert out["count"] == 1
+    assert out["trades"][0]["pair"] == "BTC/USD"
 
 
 # ───── get_chart_snapshot ─────
@@ -338,15 +340,16 @@ def test_get_chart_summary_no_engine_returns_error():
 
 def test_compose_blob_chart_gated_on_allowlist():
     a = _agent()
-    # Denied soul: chart section should not appear in blob
+    # Denied soul: chart and journal sections must not appear in blob
     denied = {"id": "stranger", "capabilities": {"tool_access": []}}
     blob = t.compose_context_blob(
         a, pair="BTC/USDC", soul=denied, include_chart=True, include_journal_tail=True
     )
     assert "[chart" not in blob
     assert "recent trades" not in blob
+    assert "[journal:" not in blob
 
-    # Granted soul: both sections present
+    # Granted soul: both sections present from memory
     granted = {
         "id": "apex",
         "capabilities": {"tool_access": ["get_chart_snapshot", "get_order_journal"]},
@@ -356,6 +359,7 @@ def test_compose_blob_chart_gated_on_allowlist():
     )
     assert "[chart BTC/USDC]" in blob
     assert "recent trades" in blob
+    assert "source=memory" in blob
 
 
 def test_compose_blob_respects_max_bytes():
@@ -389,23 +393,6 @@ def test_tool_registry_has_v11_tools():
 # ───────────────────────────────────────────────────────────────
 
 
-def test_compose_blob_uses_enforce_tool_access_on_denial():
-    """Denied soul must not leak chart or journal into the blob.
-    Enforcement path is via enforce_tool_access (not advisory check)."""
-    a = _agent()
-    denied = {"id": "stranger", "capabilities": {"tool_access": []}}
-    blob = t.compose_context_blob(
-        a,
-        pair="BTC/USDC",
-        soul=denied,
-        include_chart=True,
-        include_journal_tail=True,
-    )
-    assert "[chart" not in blob
-    assert "recent trades" not in blob
-    assert "[journal:" not in blob  # denied soul gets no journal marker at all
-
-
 def test_compose_blob_emits_zero_entries_marker_when_journal_empty():
     """Granted soul + empty journal must produce an explicit zero-entries
     line so the companion cannot hallucinate 'journal empty' from
@@ -427,28 +414,6 @@ def test_compose_blob_emits_zero_entries_marker_when_journal_empty():
     finally:
         t._load_journal_from_disk = orig_loader
     assert "[journal: 0 entries" in blob, f"missing zero-entries marker in blob: {blob!r}"
-
-
-def test_compose_blob_includes_journal_when_granted_and_populated():
-    a = _agent()
-    granted = {
-        "id": "apex",
-        "capabilities": {
-            "tool_access": [
-                "get_order_journal",
-                "get_chart_snapshot",
-            ]
-        },
-    }
-    blob = t.compose_context_blob(
-        a,
-        pair="BTC/USDC",
-        soul=granted,
-        include_chart=False,
-        include_journal_tail=True,
-    )
-    assert "recent trades" in blob
-    assert "source=memory" in blob
 
 
 def test_companion_respond_includes_journal_on_market_state_query():

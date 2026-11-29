@@ -138,17 +138,11 @@ class Harness:
         self._hold_through_prev = os.environ.get("HYDRA_HOLD_THROUGH")
         os.environ["HYDRA_HOLD_THROUGH"] = "0"
 
-        # The scenarios pin the 1h engine's plumbing. With the default
-        # HYDRA_TREND_SLEEVE=auto, an operator's passing gate report in
-        # research/data/ would put the harness pairs on the trend sleeve.
-        self._trend_sleeve_prev = os.environ.get("HYDRA_TREND_SLEEVE")
-        os.environ["HYDRA_TREND_SLEEVE"] = "0"
-
         # Stash real on-disk state files so they don't leak into the harness.
-        # HydraAgent.__init__ runs the legacy journal migrator AND merges
-        # the rolling order journal, either of which would otherwise pull
-        # production trades into a test agent. Rename -> restore is atomic
-        # and leaves no window where the file is partially valid.
+        # HydraAgent.__init__ merges the rolling order journal, which would
+        # otherwise pull production trades into a test agent. Rename ->
+        # restore is atomic and leaves no window where the file is partially
+        # valid.
         base_dir = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
         # Never follow a `hydra migrate` marker into the operator's live
         # profile, and never let a profile override redirect harness agents.
@@ -159,10 +153,7 @@ class Harness:
         stash_names = (
             "hydra_session_snapshot.json",
             "hydra_order_journal.json",
-            # Legacy shape — migrator would move it on __init__, so stash it too
-            "hydra_trades_live.json",
-            # Migrator audit sidecar — avoid leaking across test runs
-            "hydra_trades_live.json.migrated",
+            "hydra_preferences.json",
         )
         for fname in stash_names:
             path = os.path.join(base_dir, fname)
@@ -209,11 +200,6 @@ class Harness:
             os.environ.pop("HYDRA_HOLD_THROUGH", None)
         else:
             os.environ["HYDRA_HOLD_THROUGH"] = prev
-        prev = getattr(self, "_trend_sleeve_prev", None)
-        if prev is None:
-            os.environ.pop("HYDRA_TREND_SLEEVE", None)
-        else:
-            os.environ["HYDRA_TREND_SLEEVE"] = prev
         # Restore real time.sleep if we patched it
         if hasattr(self, "_original_time_sleep"):
             time.sleep = self._original_time_sleep
@@ -559,7 +545,7 @@ def main() -> int:
 
     # isolate_environment() RENAMES the operator's real
     # hydra_session_snapshot.json / hydra_order_journal.json /
-    # hydra_trades_live.json to *.harness_stash. Everything from here to the
+    # hydra_preferences.json to *.harness_stash. Everything from here to the
     # final restore must therefore be exception-safe: the mock/validate/live
     # path previously had no try/finally, so a failure in the `scenarios`
     # import (syntax error, bad top-level import) or a Ctrl-C during a long

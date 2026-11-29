@@ -1,4 +1,4 @@
-"""Flywheel Phase 0 — validate slow trend-following on REAL daily data.
+"""Flywheel Phase 0 — validate slow trend-following on REAL BTC daily data.
 
 Candidate directional sleeve: long-or-flat time-series momentum on a daily
 timeframe (resampled from the canonical 60m store), volatility-targeted
@@ -164,7 +164,7 @@ def bench(closes):
 
 def main():
     results = {}
-    for pair in ("BTC/USD", "SOL/USD"):
+    for pair in ("BTC/USD",):
         closes = daily_closes(pair)
         # skip the earliest illiquid era for BTC (pre-2015 mtgox-era data)
         if pair == "BTC/USD":

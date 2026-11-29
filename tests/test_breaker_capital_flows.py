@@ -552,3 +552,211 @@ def test_snapshot_round_trip_carries_the_halt_flag_and_basis(tmp_path):
     assert saved["portfolio_drawdown"]["buy_halted"] is True
     assert saved["portfolio_drawdown"]["basis"] == "engine_books"
     assert saved["portfolio_drawdown"]["peak_usd"] == pytest.approx(3_000.0)
+
+
+def test_shutdown_leaves_orders_unless_cancel_on_exit_is_on(monkeypatch):
+    calls = []
+    monkeypatch.setattr(
+        "hydra_agent.KrakenCLI.cancel_all",
+        lambda: calls.append("cancel") or {},
+    )
+    monkeypatch.setattr(
+        "hydra_agent.KrakenCLI.cancel_after",
+        lambda timeout: calls.append(("cancel_after", timeout)) or {},
+    )
+    agent = object.__new__(HydraAgent)
+    agent.paper = False
+    agent.running = True
+    agent.cancel_orders_on_exit = False
+    agent._exit_orders_finalized = False
+    for name in (
+        "execution_stream",
+        "candle_stream",
+        "ticker_stream",
+        "balance_stream",
+        "book_stream",
+        "derivatives_stream",
+        "_tape_capture",
+        "backtest_pool",
+        "broadcaster",
+    ):
+        setattr(agent, name, None)
+    agent._save_snapshot = lambda: None
+
+    _quiet(agent._handle_shutdown, None, None)
+    assert calls == [("cancel_after", 0)]
+    # Idempotent: a second shutdown call does not repeat exchange commands.
+    _quiet(agent._handle_shutdown, None, None)
+    assert calls == [("cancel_after", 0)]
+
+    calls.clear()
+    agent.cancel_orders_on_exit = True
+    agent.running = True
+    agent._exit_orders_finalized = False
+    _quiet(agent._handle_shutdown, None, None)
+    assert calls == ["cancel"]
+
+
+def test_resume_halted_snapshot_clears_when_limit_off_and_preserves_under_custom_limit(
+    tmp_path, monkeypatch
+):
+    from hydra_agent import load_trading_prefs, save_trading_prefs
+
+    def _boot_with_prefs(usd: float, reset: bool = False):
+        if reset:
+            monkeypatch.setenv("HYDRA_RESET_CIRCUIT_BREAKER", "1")
+        else:
+            monkeypatch.delenv("HYDRA_RESET_CIRCUIT_BREAKER", raising=False)
+        agent = _agent(tmp_path, usd)
+        prefs = load_trading_prefs(str(tmp_path))
+        agent.drawdown_limit_pct = prefs["drawdown_limit_pct"]
+        agent.cancel_orders_on_exit = prefs["cancel_orders_on_exit"]
+        _quiet(agent._apply_drawdown_limit)
+        _quiet(agent._load_snapshot)
+        _quiet(agent._set_engine_balances, usd / len(CORES))
+        return agent
+
+    first = _first_session(tmp_path, 3_000.0)
+    eng = first.engines["BTC/USD"]
+    eng.balance = 800.0  # 20% under 1,000 peak
+    eng.halted = True
+    eng.halt_reason = "CIRCUIT BREAKER: drawdown 20.0% >= 20.0% limit"
+    first._portfolio_buy_halted = True
+    first._portfolio_peak_usd = 3_000.0
+    _quiet(first._save_snapshot)
+
+    # With drawdown limit OFF (default), resuming clears the saved halt.
+    resumed_off = _boot_with_prefs(2_800.0)
+    assert resumed_off.drawdown_limit_pct is None
+    assert resumed_off.engines["BTC/USD"].halted is False
+    assert resumed_off._portfolio_buy_halted is False
+
+    # With a saved 20% limit in hydra_preferences.json, resuming preserves the halt.
+    save_trading_prefs(str(tmp_path), {"cancel_orders_on_exit": False, "drawdown_limit_pct": 20})
+    _quiet(first._save_snapshot)
+    resumed_on = _boot_with_prefs(2_800.0)
+    assert resumed_on.drawdown_limit_pct == 20.0
+    assert resumed_on.engines["BTC/USD"].halted is True
+    assert resumed_on._portfolio_buy_halted is True
+
+    # HYDRA_RESET_CIRCUIT_BREAKER=1 clears both under an active limit.
+    resumed_reset = _boot_with_prefs(2_800.0, reset=True)
+    monkeypatch.delenv("HYDRA_RESET_CIRCUIT_BREAKER", raising=False)
+    assert resumed_reset.engines["BTC/USD"].halted is False
+    assert resumed_reset._portfolio_buy_halted is False
+
+
+def test_drawdown_limit_defaults_off_and_a_set_limit_arms(tmp_path):
+    from hydra_agent import load_trading_prefs, save_trading_prefs
+
+    assert load_trading_prefs(str(tmp_path)) == {
+        "cancel_orders_on_exit": False,
+        "drawdown_limit_pct": None,
+    }
+    saved = save_trading_prefs(
+        str(tmp_path), {"cancel_orders_on_exit": True, "drawdown_limit_pct": 20}
+    )
+    assert saved == {"cancel_orders_on_exit": True, "drawdown_limit_pct": 20.0}
+    assert load_trading_prefs(str(tmp_path)) == saved
+    # Outside the dial is not stored.
+    assert (
+        save_trading_prefs(
+            str(tmp_path), {"cancel_orders_on_exit": False, "drawdown_limit_pct": 80}
+        )["drawdown_limit_pct"]
+        is None
+    )
+
+    agent = _agent(tmp_path, 100.0)
+    eng = agent.engines["BTC/USD"]
+    eng.halted = True
+    eng.halt_reason = "CIRCUIT BREAKER: drawdown 20.0% >= 15.0% limit"
+    agent._portfolio_buy_halted = True
+    agent.drawdown_limit_pct = None
+    _quiet(agent._apply_drawdown_limit)
+    assert eng.halted is False
+    assert eng.circuit_breaker_pct is None
+    assert agent._portfolio_buy_halted is False
+
+    agent.drawdown_limit_pct = 20
+    agent._portfolio_peak_usd = 100.0
+    agent._portfolio_max_drawdown_pct = 0.0
+    agent._portfolio_current_drawdown_pct = 0.0
+    _quiet(agent._apply_drawdown_limit)
+    agent._note_portfolio_equity(70.0)
+    assert agent._portfolio_buy_halted is True
+    assert eng.circuit_breaker_pct == 20.0
+
+
+def test_save_trading_prefs_handler_updates_state_and_skips_disk_in_demo(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    import hydra_auth
+    from hydra_agent import PREFERENCES_FILE, load_trading_prefs, parse_drawdown_limit
+
+    assert parse_drawdown_limit(True) is None
+    assert parse_drawdown_limit(False) is None
+
+    monkeypatch.setattr(
+        hydra_auth, "verify_token", lambda tok: {"sub": "op"} if tok == "t" else None
+    )
+    monkeypatch.setattr(hydra_auth, "get_user", lambda u: {"username": u, "role": "admin"})
+
+    agent = _agent(tmp_path, 100.0)
+    agent.demo = True
+    agent.drawdown_limit_pct = None
+    agent.cancel_orders_on_exit = False
+    agent.broadcaster = SimpleNamespace(latest_state={"tick": 1})
+
+    ack = _quiet(
+        agent._handle_save_trading_prefs,
+        {"jwt": "t", "cancel_orders_on_exit": True, "drawdown_limit_pct": 25},
+    )
+    assert ack == {"success": True, "cancel_orders_on_exit": True, "drawdown_limit_pct": 25.0}
+    assert agent.broadcaster.latest_state["trading_prefs"] == {
+        "cancel_orders_on_exit": True,
+        "drawdown_limit_pct": 25.0,
+    }
+    assert not os.path.exists(os.path.join(str(tmp_path), PREFERENCES_FILE))
+
+    # Unauthorized / invalid JWT is rejected.
+    bad_auth = _quiet(
+        agent._handle_save_trading_prefs,
+        {"jwt": "bad", "cancel_orders_on_exit": False, "drawdown_limit_pct": 15},
+    )
+    assert bad_auth["success"] is False
+
+    # Non-demo mode persists atomically, validates range, and clears halts when turned off.
+    agent.demo = False
+    for invalid in (3, 60, "bad", True):
+        bad = _quiet(
+            agent._handle_save_trading_prefs,
+            {"jwt": "t", "cancel_orders_on_exit": False, "drawdown_limit_pct": invalid},
+        )
+        assert bad["success"] is False
+
+    saved_ack = _quiet(
+        agent._handle_save_trading_prefs,
+        {"jwt": "t", "cancel_orders_on_exit": True, "drawdown_limit_pct": 20},
+    )
+    assert saved_ack == {"success": True, "cancel_orders_on_exit": True, "drawdown_limit_pct": 20.0}
+    assert load_trading_prefs(str(tmp_path)) == {
+        "cancel_orders_on_exit": True,
+        "drawdown_limit_pct": 20.0,
+    }
+
+    # Turning the limit off clears active engine and portfolio halts.
+    eng = agent.engines["BTC/USD"]
+    eng.halted = True
+    eng.halt_reason = "CIRCUIT BREAKER: test"
+    agent._portfolio_buy_halted = True
+    off_ack = _quiet(
+        agent._handle_save_trading_prefs,
+        {"jwt": "t", "cancel_orders_on_exit": False, "drawdown_limit_pct": None},
+    )
+    assert off_ack == {"success": True, "cancel_orders_on_exit": False, "drawdown_limit_pct": None}
+    assert eng.halted is False
+    assert agent._portfolio_buy_halted is False
+    assert load_trading_prefs(str(tmp_path)) == {
+        "cancel_orders_on_exit": False,
+        "drawdown_limit_pct": None,
+    }

@@ -17,8 +17,7 @@ def test_cli_help_lists_run_dataset():
     sub = next(a for a in parser._actions if isinstance(a, argparse._SubParsersAction))
     assert "run-dataset" in sub.choices
     help_text = parser.format_help()
-    # subcommand name appears in help for required subparsers
-    assert "run-dataset" in help_text or "run-dataset" in sub.choices
+    assert "run-dataset" in help_text
 
 
 def test_cli_run_dataset_help_mentions_symbol_and_json():

@@ -41,7 +41,7 @@ def _falling(n, start=300.0, step=0.3):
 
 
 def _engine(**kw) -> HydraEngine:
-    return HydraEngine(initial_balance=10000.0, asset="SOL/USD", **kw)
+    return HydraEngine(initial_balance=10000.0, asset="BTC/USD", **kw)
 
 
 # ─── warmup / fail-open ────────────────────────────────────────
@@ -182,7 +182,7 @@ def test_conviction_sizing_floors_kelly(monkeypatch):
     monkeypatch.setenv("HYDRA_FRICTION_GATE_DISABLED", "1")
     eng = HydraEngine(
         initial_balance=10000.0,
-        asset="SOL/USD",
+        asset="BTC/USD",
         sizing=dict(SIZING_COMPETITION),
         hold_through=False,
     )
@@ -240,7 +240,7 @@ def test_conviction_kill_switch(monkeypatch):
     monkeypatch.setenv("HYDRA_FRICTION_GATE_DISABLED", "1")
     eng = HydraEngine(
         initial_balance=10000.0,
-        asset="SOL/USD",
+        asset="BTC/USD",
         sizing=dict(SIZING_COMPETITION),
         hold_through=False,
     )
@@ -280,3 +280,58 @@ def test_ingest_extends_daily_series():
     )
     assert eng._daily_closes[-1] == (last_day + 1, 501.0)
     assert len([d for d, _ in eng._daily_closes if d == last_day + 1]) == 1
+
+
+def test_execute_signal_unknown_strategy_falls_back_to_momentum(monkeypatch):
+    monkeypatch.setenv("HYDRA_FRICTION_GATE_DISABLED", "1")
+    eng = HydraEngine(initial_balance=10000.0, asset="BTC/USD", hold_through=False)
+    # Seed a valid candle so execute_signal can price the order
+    eng.ingest_candle(
+        {
+            "open": 100.0,
+            "high": 101.0,
+            "low": 99.0,
+            "close": 100.0,
+            "volume": 10.0,
+            "timestamp": DAY,
+        }
+    )
+    trade = eng.execute_signal("BUY", 0.85, "fallback_test", "UNKNOWN_STRATEGY")
+    assert trade is not None
+    assert trade.strategy == Strategy.MOMENTUM.value
+
+
+def test_overlay_applies_to_any_pair():
+    eng = HydraEngine(initial_balance=10000.0, asset="SOL/USD", hold_through=True)
+    eng.seed_daily_closes(_daily(_falling(300)))
+    assert eng.trend_overlay is True
+    assert eng.daily_trend_long() is False
+    sig = Signal(SignalAction.BUY, 0.9, "MOM", Strategy.MOMENTUM)
+    out = eng._apply_hold_through(Regime.TREND_UP, sig)
+    assert out.action == SignalAction.HOLD
+    assert "daily_trend_flat" in out.reason
+
+
+def test_build_state_exposes_trend_overlay_status():
+    eng = _engine()
+    eng.ingest_candle(
+        {
+            "open": 100.0,
+            "high": 101.0,
+            "low": 99.0,
+            "close": 100.0,
+            "volume": 10.0,
+            "timestamp": DAY,
+        }
+    )
+    st_warm = eng.tick(generate_only=True)
+    assert st_warm["trend_overlay"]["enabled"] is True
+    assert st_warm["trend_overlay"]["long"] is None
+    assert st_warm["trend_overlay"]["score"] is None
+    assert st_warm["trend_overlay"]["vol_mult"] == 1.0
+
+    eng.seed_daily_closes(_daily(_rising(300)))
+    st_long = eng.tick(generate_only=True)
+    assert st_long["trend_overlay"]["long"] is True
+    assert st_long["trend_overlay"]["score"] >= eng.TREND_SCORE_LONG
+    assert 0.2 <= st_long["trend_overlay"]["vol_mult"] <= 1.0

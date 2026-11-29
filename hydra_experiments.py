@@ -70,7 +70,6 @@ DEFAULT_STORE_ROOT = Path(".hydra-experiments")
 PRESETS_FILENAME = "presets.json"
 EXPERIMENTS_DIRNAME = "experiments"
 AUDIT_LOG = "audit.log"
-REVIEW_HISTORY = "review_history.jsonl"
 
 # Known BacktestConfig fields — used to filter dict on load so unknown stamps
 # (e.g. from a future schema) don't raise KeyError on reconstruction.
@@ -603,7 +602,6 @@ class ExperimentStore:
         self.root = Path(root) if root else DEFAULT_STORE_ROOT
         self._exp_dir = self.root / EXPERIMENTS_DIRNAME
         self._audit_path = self.root / AUDIT_LOG
-        self._review_history_path = self.root / REVIEW_HISTORY
         # RLock: delete() acquires the lock, then audit_log() re-acquires it
         # from the same thread for the append. Non-reentrant Lock deadlocks.
         self._lock = threading.RLock()
@@ -613,8 +611,6 @@ class ExperimentStore:
         self._exp_dir.mkdir(parents=True, exist_ok=True)
         if not self._audit_path.exists():
             self._audit_path.touch()
-        if not self._review_history_path.exists():
-            self._review_history_path.touch()
 
     # ---- CRUD ----
 
@@ -769,16 +765,6 @@ class ExperimentStore:
             except json.JSONDecodeError:
                 continue
         return out
-
-    def log_review(self, exp_id: str, review: Dict[str, Any]) -> None:
-        """Append a review record to review_history.jsonl. Phase 7 wiring."""
-        record = {"exp_id": exp_id, "ts": _iso_utc_now(), "review": review}
-        # Sanitize — reviewer output can contain non-finite floats from MC
-        # evidence on pathological inputs, which would otherwise break the
-        # round-trip when self_retrospective() reads the log back.
-        with self._lock:
-            with self._review_history_path.open("a", encoding="utf-8") as fh:
-                fh.write(json.dumps(_sanitize_json(record), sort_keys=True) + "\n")
 
 
 # ═══════════════════════════════════════════════════════════════

@@ -1,21 +1,32 @@
 import { useState, useEffect, useRef, useCallback } from "react";
 import "./App.css";
 import ResearchTab from "./components/ResearchTab";
+import SettingsTab from "./components/SettingsTab";
 import { COLORS, heading, mono, regimeColor, signalColor } from "./theme.js";
 import {
   aiChipLabel,
   currentDrawdownPct,
   displaySignal,
+  drawdownLimitCell,
   fmtInd,
   fmtPrice,
   deadManCell,
   finitePct,
-  launchModesFor,
+  trendOverlayBadge,
+  accountPanelNotice,
+  engineModeOf,
+  loginModeDefault,
+  loginModeHint,
+  loginModeOrder,
+  modeConfirmCopy,
+  modeSwitchPlan,
+  modeToggleOrder,
   engineBelongsToOther,
   reduceAuthAck,
   sessionUserMissing,
   setupIsPending,
   shouldApplyLiveState,
+  shouldClearKrakenKeyStatus,
   shouldRevertAgentUrl,
   tokenUrlsFor,
   TRADABLE_FALSE_TITLE,
@@ -35,6 +46,23 @@ const DEFAULT_WS_URL = import.meta.env.VITE_HYDRA_WS_URL || "ws://127.0.0.1:8765
 // query trusts `RegExp.test()` on an anchored pattern as a guard, whereas it
 // does not follow string round-trips through `new URL(...)`.
 const SAFE_WS_URL_RE = /^wss?:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::\d{1,5})?(?:\/[\w\-./]*)?$/;
+
+async function fetchWsToken(url) {
+  let lastError = null;
+  for (const tokenUrl of tokenUrlsFor(url)) {
+    try {
+      const r = await fetch(`${tokenUrl}?t=${Date.now()}`, { cache: "no-store" });
+      if (!r.ok) throw new Error(`status ${r.status}`);
+      const j = await r.json();
+      return typeof j.token === "string" ? j.token : "";
+    } catch (e) {
+      lastError = e;
+    }
+  }
+  console.error("[HYDRA] WS token fetch failed:", lastError);
+  return "";
+}
+
 function sanitizeWsUrl(candidate) {
   if (typeof candidate === "string" && SAFE_WS_URL_RE.test(candidate)) {
     return candidate;
@@ -84,7 +112,8 @@ const pairPrefix = (pair) => {
 
 
 /** Kraken Account empty-state. "Loading..." only while connected with no tick yet. */
-function krakenAccountEmptyCopy({ connected, isLoaded, demo }) {
+function krakenAccountEmptyCopy({ connected, isLoaded, demo, notice }) {
+  if (notice) return notice;
   if (!isLoaded) return connected ? "Loading..." : "No balances";
   if (demo) return "Offline demo — no exchange account";
   return "No balances";
@@ -174,158 +203,12 @@ function QuantumIcon({ active = true, size = 14, color }) {
   );
 }
 
-// Distance from the current price to a level, as a signed percent of price.
-function pctFrom(price, level) {
-  if (!price || level == null || !Number.isFinite(level)) return null;
-  return ((level - price) / price) * 100;
-}
-
-function fmtUtcDay(epochSec) {
-  if (!epochSec) return "—";
-  return new Date(epochSec * 1000).toISOString().slice(0, 16).replace("T", " ") + " UTC";
-}
-
-// The plan the trend sleeve trades, from state.trend_sleeve.plan
-// (hydra_engine.sleeve_plan): the daily close that flips the decision,
-// each ensemble term's level, the re-size, and where the breaker sits.
-// What stops the plan from acting (a halt, a blocked or unfilled entry,
-// a pending exit) replaces the trigger line, so the card never shows an
-// entry level the engine cannot act on.
-function TradePlan({ pair, ps, buyHalt }) {
-  const sleeve = ps.trend_sleeve || {};
-  const gate = ps.strategy_gate || null;
-  const prefix = pairPrefix(pair);
-  const quote = String(pair).split("/")[1] || "quote";
-  const row = { display: "flex", justifyContent: "space-between", gap: 12, fontSize: 11, fontFamily: mono, padding: "2px 0" };
-  const right = { textAlign: "right", overflowWrap: "anywhere", minWidth: 0 };
-  const dim = { color: COLORS.textDim, flexShrink: 0 };
-  const box = { border: `1px solid ${COLORS.panelBorder}`, borderRadius: 8, padding: "8px 10px", marginBottom: 10, background: COLORS.raised };
-  if (!sleeve.enabled) {
-    return (
-      <div style={{ ...box, ...row }} title={"Which strategy trades this pair, and why. The daily trend sleeve trades a pair only after its pre-registered test passes on your own price history. A verdict such as FIDELITY_FAIL, INSUFFICIENT_DATA or no gate result means it has not, so the pair stays on the 1h capital-preservation engine. Run run_strategy_gate.bat to test. Details: docs/TRADE_PLAN.md."}>
-        <span style={dim}>STRATEGY</span>
-        <span style={{ ...right, color: COLORS.textMuted }}>
-          1h rails engine: capital preservation, rarely trades by design{gate?.reason ? ` — ${gate.reason}` : ""}
-        </span>
-      </div>
-    );
-  }
-  const evidence = (() => {
-    const at = gate?.gate_generated_at ? Date.parse(gate.gate_generated_at) : NaN;
-    if (!Number.isFinite(at)) return "";
-    const days = Math.max(0, Math.floor((Date.now() - at) / 86400000));
-    return ` · ${days}d old, re-run the gate quarterly`;
-  })();
-  const why = gate?.reason ? (
-    <div style={row}>
-      <span style={dim}>Why</span>
-      <span style={{ ...right, color: COLORS.textMuted }}>{gate.reason}{evidence}</span>
-    </div>
-  ) : null;
-  const fmtScore = (v) => (v == null || !Number.isFinite(Number(v)) ? "—" : Number(v).toFixed(1));
-  const plan = sleeve.plan;
-  if (!plan) {
-    return (
-      <div style={box}>
-        <div style={row}>
-          <span style={dim}>TREND SLEEVE</span>
-          <span style={{ ...right, color: COLORS.textMuted }}>
-            {sleeve.score == null
-              ? "warming up — needs 210 completed daily closes"
-              : `score ${fmtScore(sleeve.score)} (long ≥ 0.6) · this agent version does not publish the plan`}
-          </span>
-        </div>
-        {why}
-      </div>
-    );
-  }
-  const price = ps.price || 0;
-  const held = plan.state === "long";
-  const due = plan.wants_long != null && plan.wants_long !== held;
-  const trigger = held ? plan.exit_below : plan.enter_above;
-  const dist = pctFrom(price, trigger);
-  const lv = plan.levels || {};
-  const pct = (v) => (v == null ? "—" : `${(v * 100).toFixed(1)}%`);
-  const signedPct = (d) => (d == null ? "" : ` (${d >= 0 ? "+" : ""}${d.toFixed(1)}%)`);
-  // Status that overrides the trigger line, most binding first.
-  let status = null;
-  const ddNow = Number(ps.portfolio?.current_drawdown_pct);
-  if (ps.halted && held) {
-    status = ["15% breaker halted: selling this pair, no new buys", COLORS.danger];
-  } else if (ps.halted && Number.isFinite(ddNow) && ddNow >= 15) {
-    status = [`15% breaker halted: in cash ${ddNow.toFixed(1)}% under its peak. A reset starts a new drawdown epoch here`, COLORS.danger];
-  } else if (ps.halted) {
-    status = ["15% breaker halted: no new buys until HYDRA_RESET_CIRCUIT_BREAKER=1 and a restart", COLORS.danger];
-  } else if (due && held) {
-    status = ["Exit due: the last daily close took the score under 0.6, selling", COLORS.sell];
-  } else if (due && buyHalt) {
-    status = ["Wants long, but the portfolio 15% halt blocks new buys", COLORS.warn];
-  } else if (due && ps.exit_only) {
-    status = ["Wants long, but this pair is exit-only", COLORS.warn];
-  } else if (due && ps.tradable === false) {
-    status = [`Wants long, but there is no ${quote} to buy with`, COLORS.warn];
-  } else if (due) {
-    status = ["Wants long: entry not filled yet", COLORS.buy];
-  }
-  const ema = lv.ema20_over_ema100;
-  const breakerDist = pctFrom(price, plan.breaker_price);
-  return (
-    <div style={box} aria-label={`${pair} trade plan`}>
-      <div style={{ ...row, fontSize: 12, fontWeight: 700, flexWrap: "wrap", rowGap: 0 }}>
-        <span style={{ color: held ? COLORS.buy : COLORS.textMuted }}
-              title="The sleeve is long while the daily trend score is 0.6 or more.">
-          TREND SLEEVE · {held ? "LONG" : "FLAT"} · score {fmtScore(plan.score)} (long ≥ 0.6)
-        </span>
-        <span style={{ ...dim, fontWeight: 400 }}>decides {fmtUtcDay(plan.decides_at_utc)}</span>
-      </div>
-      {status ? (
-        <div style={{ ...row, fontSize: 12 }}>
-          <span style={{ ...right, textAlign: "left", color: status[1], fontWeight: 700 }}>{status[0]}</span>
-        </div>
-      ) : (
-        <div style={{ ...row, fontSize: 12 }}>
-          <span>{held ? "Exits if a daily close is below" : "Enters if a daily close is above"}</span>
-          <span style={{ ...right, color: held ? COLORS.sell : COLORS.buy, fontWeight: 700 }}>
-            {trigger == null ? "no level in range" : fmtPrice(trigger, prefix)}
-            {trigger != null && <span style={dim}>{signedPct(dist)}</span>}
-          </span>
-        </div>
-      )}
-      <div style={row}>
-        <span style={dim}>Terms</span>
-        <span style={right}>
-          SMA200 {fmtPrice(lv.sma200, prefix)} · EMA20&gt;EMA100 {ema > 0 ? `above ${fmtPrice(ema, prefix)}` : "at any close"} · {lv.donchian_long
-            ? `Donchian holds while ≥ 20d low ${fmtPrice(lv.donchian_20d_low, prefix)}`
-            : `Donchian breakout above 55d high ${fmtPrice(lv.donchian_55d_high, prefix)}`}
-        </span>
-      </div>
-      <div style={row}>
-        <span style={dim}>Size</span>
-        <span style={right}>
-          {held
-            ? `${pct(sleeve.exposure)} of equity · target ${pct(sleeve.target_exposure)}${sleeve.next_resize_day ? ` · re-size ${fmtUtcDay(sleeve.next_resize_day * 86400).slice(0, 10)}` : ""}`
-            : `flat · ${pct(sleeve.target_exposure)} of equity if it enters`}
-        </span>
-      </div>
-      <div style={row}>
-        <span style={dim}>Engine 15% stop</span>
-        <span style={{ ...right, color: plan.breaker_reachable ? COLORS.warn : COLORS.textMuted }}>
-          {plan.breaker_reachable
-            ? `below ${fmtPrice(plan.breaker_price, prefix)}${signedPct(breakerDist)}: sells this pair, blocks its buys`
-            : held ? "price alone cannot trip it" : "flat, nothing at risk"}
-        </span>
-      </div>
-      {why}
-    </div>
-  );
-}
-
 function StatCard({ label, value, unit, color = COLORS.text }) {
   return (
-    <div style={{ padding: "12px 16px", background: COLORS.panel, border: `1px solid ${COLORS.panelBorder}`, borderRadius: 8, flex: "1 1 0" }}>
-      <div style={{ fontSize: 10, color: COLORS.textDim, textTransform: "uppercase", letterSpacing: "0.08em", marginBottom: 4, fontFamily: mono }}>{label}</div>
-      <div style={{ fontSize: 20, fontWeight: 700, color, fontFamily: heading, letterSpacing: "-0.02em" }}>
-        {value}<span style={{ fontSize: 11, fontWeight: 400, opacity: 0.6, marginLeft: 2 }}>{unit}</span>
+    <div style={{ padding: "14px 16px", background: COLORS.panel, border: `1px solid ${COLORS.panelBorder}`, borderRadius: 10, flex: "1 1 0" }}>
+      <div style={{ fontSize: 11, color: COLORS.textDim, textTransform: "uppercase", letterSpacing: "0.08em", marginBottom: 6, fontFamily: mono }}>{label}</div>
+      <div style={{ fontSize: 22, fontWeight: 700, color, fontFamily: heading, letterSpacing: "-0.02em", lineHeight: 1.15 }}>
+        {value}<span style={{ fontSize: 12, fontWeight: 400, opacity: 0.65, marginLeft: 3 }}>{unit}</span>
       </div>
     </div>
   );
@@ -1367,7 +1250,7 @@ function LoadingScreen({ connected, wsUrl = DEFAULT_WS_URL, authProblem = "" }) 
 
       <div role="status" style={{ fontSize: 12, color: authProblem ? COLORS.warn : COLORS.textMuted, fontFamily: mono, marginTop: 8, maxWidth: "90vw", textAlign: "center", lineHeight: 1.5 }}>
         {authProblem
-          ? `The agent at ${wsUrl} refused this dashboard (${authProblem}). Reload the page. If it persists, serve the dashboard from the same checkout as the agent, or go to Settings and choose Back to the main engine.`
+          ? `The agent at ${wsUrl} refused this dashboard (${authProblem}). Reload the page. If it persists, serve the dashboard from the same checkout as the agent, or use the mode switch to return to the main engine.`
           : connected
             ? "Signed in. Waiting for the agent's first tick."
             : `Waiting for the agent at ${wsUrl}. Start it with start_demo or start_hydra.`}
@@ -1378,7 +1261,7 @@ function LoadingScreen({ connected, wsUrl = DEFAULT_WS_URL, authProblem = "" }) 
 
 // ─── Main App ───
 
-export function HydraDashboard({ jwtToken, onLogout, keysStatus = "", role = "" }) {
+export function HydraDashboard({ jwtToken, onLogout, keysStatus = "", role = "", launchMode = "" }) {
   const [connected, setConnected] = useState(false);
   const [state, setState] = useState(null);
   const [history, setHistory] = useState([]);
@@ -1389,6 +1272,15 @@ export function HydraDashboard({ jwtToken, onLogout, keysStatus = "", role = "" 
   const [activeTab, setActiveTab] = useState(
     () => (keysStatus && keysStatus !== "ready" ? "SETTINGS" : "LIVE")
   );
+  const [settingsNav, setSettingsNav] = useState({ section: "", seq: 0 });
+  const openSettings = useCallback((section = "") => {
+    setSettingsNav((prev) => ({ section, seq: prev.seq + 1 }));
+    setActiveTab("SETTINGS");
+  }, []);
+  const handleSelectTab = useCallback((tab) => {
+    setSettingsNav({ section: "", seq: 0 });
+    setActiveTab(tab);
+  }, []);
   // M6 (v2.36.0): a session restored from storage may still carry a key
   // status from a live sign-in. The first demo frame moves the key nag's
   // Settings default back to LIVE, once.
@@ -1529,6 +1421,9 @@ export function HydraDashboard({ jwtToken, onLogout, keysStatus = "", role = "" 
   // in StrictMode which double-mounts in dev). WS callbacks capture the
   // ref closure and bail out cleanly when the component has unmounted.
   const mountedRef = useRef(true);
+  const modeSwitchLock = useRef(false);
+  const modeSwitchTimerRef = useRef(null);
+  const launchApplied = useRef(false);
   const onLogoutRef = useRef(onLogout);
   onLogoutRef.current = onLogout;
 
@@ -1558,23 +1453,24 @@ export function HydraDashboard({ jwtToken, onLogout, keysStatus = "", role = "" 
   // in v2.15.0 until this was hoisted).
   const refreshWsToken = useCallback(async (url) => {
     const target = typeof url === "string" ? url : wsUrlRef.current;
-    let lastError = null;
-    for (const tokenUrl of tokenUrlsFor(target)) {
-      try {
-        const r = await fetch(`${tokenUrl}?t=${Date.now()}`, { cache: "no-store" });
-        if (!r.ok) throw new Error(`status ${r.status}`);
-        const j = await r.json();
-        wsTokenRef.current = j.token || "";
-        return wsTokenRef.current;
-      } catch (e) {
-        lastError = e;
-      }
-    }
-    console.error("[HYDRA] WS token fetch failed:", lastError);
-    return "";
+    const token = await fetchWsToken(target);
+    wsTokenRef.current = token;
+    return token;
   }, []);
 
   const [wsUrl, setWsUrl] = useState(() => sanitizeWsUrl(localStorage.getItem("hydra_ws_url")));
+  const [connectEpoch, setConnectEpoch] = useState(0);
+  const [hostMode, setHostMode] = useState(() => {
+    try {
+      const saved = sessionStorage.getItem("hydra_host_mode");
+      return saved === "live" || saved === "paper" || saved === "demo" ? saved : null;
+    } catch {
+      return null;
+    }
+  });
+  const [modeNotice, setModeNotice] = useState(null);
+  const [modeConfirm, setModeConfirm] = useState(null);
+  const [switching, setSwitching] = useState(false);
 
   const connect = useCallback(() => {
     const cur = wsRef.current;
@@ -1889,6 +1785,24 @@ export function HydraDashboard({ jwtToken, onLogout, keysStatus = "", role = "" 
               }].slice(-200));
               return;
             }
+            case "save_trading_prefs_ack":
+              if (msg.success) {
+                setState((prev) =>
+                  prev
+                    ? {
+                        ...prev,
+                        trading_prefs: {
+                          cancel_orders_on_exit: msg.cancel_orders_on_exit === true,
+                          drawdown_limit_pct: msg.drawdown_limit_pct ?? null,
+                        },
+                      }
+                    : prev
+                );
+              }
+              try {
+                window.dispatchEvent(new CustomEvent("hydra_save_trading_prefs_ack", { detail: msg }));
+              } catch { /* ignore */ }
+              return;
             case "save_keys_ack":
               // SettingsSurface listens via window event so it can clear
               // secrets only on real success (not optimistic timers).
@@ -1910,14 +1824,43 @@ export function HydraDashboard({ jwtToken, onLogout, keysStatus = "", role = "" 
               try {
                 window.dispatchEvent(new CustomEvent("hydra_start_agent_ack", { detail: msg }));
               } catch { /* ignore */ }
+              clearTimeout(modeSwitchTimerRef.current);
+              modeSwitchTimerRef.current = null;
+              setSwitching(false);
+              modeSwitchLock.current = false;
+              if (msg.success) {
+                const label = String(msg.mode || "engine").toUpperCase();
+                setModeNotice({
+                  type: "success",
+                  msg: msg.already_attached
+                    ? `Already on ${label}. This dashboard follows that engine.`
+                    : msg.already_running
+                      ? `Already running: ${label} on port ${msg.port}.`
+                      : `Switched to ${label}.`,
+                });
+              } else {
+                setModeNotice({ type: "error", msg: msg.error || "Switch failed." });
+              }
               if (msg.success && Number.isInteger(msg.port) && msg.port > 0 && msg.port < 65536) {
                 const newUrl = sanitizeWsUrl(`ws://127.0.0.1:${msg.port}`);
-                localStorage.setItem("hydra_ws_url", newUrl);
-                // The new agent binds a few seconds after the ack; start the
-                // retry budget and the backoff from zero.
                 agentSwitchFailuresRef.current = 0;
                 reconnectAttemptsRef.current = 0;
-                setWsUrl(newUrl);
+                if (msg.already_attached && newUrl === wsUrlRef.current) {
+                  if (newUrl === DEFAULT_WS_URL) localStorage.removeItem("hydra_ws_url");
+                } else {
+                  setConnected(false);
+                  clearAppliedLiveState();
+                  setEngineNotYours(false);
+                  setAuthProblem("");
+                  if (msg.already_attached && newUrl === DEFAULT_WS_URL) {
+                    localStorage.removeItem("hydra_ws_url");
+                    setWsUrl(DEFAULT_WS_URL);
+                  } else {
+                    localStorage.setItem("hydra_ws_url", newUrl);
+                    setWsUrl(newUrl);
+                  }
+                  setConnectEpoch((n) => n + 1);
+                }
               }
               return;
             case "stop_agent_ack":
@@ -1994,20 +1937,163 @@ export function HydraDashboard({ jwtToken, onLogout, keysStatus = "", role = "" 
       ws.close();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [applyLiveState, clearAppliedLiveState, refreshWsToken, wsUrl]);
+  }, [applyLiveState, clearAppliedLiveState, connectEpoch, refreshWsToken, wsUrl]);
 
   // Keep `connectRef` pointing at the freshest connect closure
   useEffect(() => { connectRef.current = connect; }, [connect]);
 
-  useEffect(() => { refreshWsToken(wsUrl); }, [refreshWsToken, wsUrl]);
+  useEffect(() => { refreshWsToken(wsUrl); }, [refreshWsToken, wsUrl, connectEpoch]);
 
-  // Settings → "Back to the main engine": follow the default agent again.
+  // Settings mode switch → follow the default agent again.
   const followMainEngine = useCallback(() => {
     agentSwitchFailuresRef.current = 0;
     reconnectAttemptsRef.current = 0;
     localStorage.removeItem("hydra_ws_url");
+    setConnected(false);
+    clearAppliedLiveState();
+    setEngineNotYours(false);
+    setAuthProblem("");
     setWsUrl(DEFAULT_WS_URL);
-  }, []);
+    setConnectEpoch((n) => n + 1);
+  }, [clearAppliedLiveState]);
+
+  const followPort = useCallback((port) => {
+    const url = sanitizeWsUrl(`ws://127.0.0.1:${port}`);
+    if (!Number.isInteger(port) || url === DEFAULT_WS_URL) {
+      followMainEngine();
+      return;
+    }
+    agentSwitchFailuresRef.current = 0;
+    reconnectAttemptsRef.current = 0;
+    localStorage.setItem("hydra_ws_url", url);
+    setConnected(false);
+    clearAppliedLiveState();
+    setEngineNotYours(false);
+    setAuthProblem("");
+    setWsUrl(url);
+    setConnectEpoch((n) => n + 1);
+  }, [clearAppliedLiveState, followMainEngine]);
+
+  // Remember the main engine's mode while we are looking at it, so a later
+  // switch back from PAPER or DEMO follows that process.
+  useEffect(() => {
+    if (wsUrl !== DEFAULT_WS_URL) return;
+    const mode = engineModeOf(state);
+    if (!mode) return;
+    setHostMode(mode);
+    try { sessionStorage.setItem("hydra_host_mode", mode); } catch { /* ignore */ }
+  }, [state, wsUrl]);
+
+  const commandMainEngine = useCallback(async (steps) => {
+    const token = await fetchWsToken(DEFAULT_WS_URL);
+    if (!token) {
+      return { success: false, error: "Could not read the main engine's dashboard token." };
+    }
+    const jwt = jwtToken || "";
+    return await new Promise((resolve) => {
+      let ws = null;
+      let step = 0;
+      let settled = false;
+      let timer = 0;
+      const finish = (result) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        try { ws?.close(); } catch { /* ignore */ }
+        resolve(result);
+      };
+      timer = setTimeout(() => {
+        finish({ success: false, error: "The main engine did not answer." });
+      }, 8000);
+      const sendStep = () => {
+        if (!ws || step >= steps.length) {
+          finish({ success: true });
+          return;
+        }
+        try {
+          ws.send(JSON.stringify({ ...steps[step], auth: token, jwt }));
+        } catch {
+          finish({ success: false, error: "Could not reach the main engine." });
+        }
+      };
+      try {
+        ws = new WebSocket(DEFAULT_WS_URL);
+      } catch {
+        finish({ success: false, error: "Could not reach the main engine." });
+        return;
+      }
+      ws.onopen = () => {
+        try {
+          ws.send(JSON.stringify({ type: "auth", auth: token, jwt }));
+        } catch {
+          finish({ success: false, error: "Could not reach the main engine." });
+        }
+      };
+      ws.onmessage = (event) => {
+        let msg;
+        try { msg = JSON.parse(event.data); } catch { return; }
+        if (msg.type === "auth_ack") {
+          if (!msg.success && !engineBelongsToOther(msg)) {
+            finish({ success: false, error: msg.error || "The main engine refused this dashboard." });
+            return;
+          }
+          sendStep();
+          return;
+        }
+        const expect = steps[step] ? `${steps[step].type}_ack` : "";
+        if (msg.type !== expect) return;
+        if (!msg.success) {
+          const gone = steps[step].type === "stop_agent" && /not running/i.test(msg.error || "");
+          if (!gone) {
+            finish(msg);
+            return;
+          }
+          msg = { success: true, already_stopped: true };
+        }
+        step += 1;
+        if (step >= steps.length) finish(msg);
+        else sendStep();
+      };
+      ws.onerror = () => finish({ success: false, error: "Could not reach the main engine." });
+      ws.onclose = () => finish({ success: false, error: "The main engine closed the connection." });
+    });
+  }, [jwtToken]);
+
+  const requestMode = useCallback((target) => {
+    const followingChild = wsUrl !== DEFAULT_WS_URL;
+    const plan = modeSwitchPlan({
+      current: engineModeOf(state),
+      target,
+      hostMode: followingChild ? hostMode : engineModeOf(state),
+      followingChild,
+      canLive: role === "admin",
+      engineNotYours,
+    });
+    if (plan.action === "stay") return;
+    if (plan.action === "deny") {
+      setModeNotice({ type: "error", msg: plan.reason });
+      return;
+    }
+    setModeConfirm({
+      target,
+      plan,
+      copy: modeConfirmCopy(target, plan, followingChild ? hostMode : engineModeOf(state)),
+    });
+  }, [engineNotYours, hostMode, role, state, wsUrl]);
+
+  // The login screen's mode is applied once, after the first frame (or on an
+  // `engine_not_yours` socket when the user chose paper/demo), through the
+  // same confirm switch. A reload does not ask again.
+  useEffect(() => {
+    if (launchApplied.current || !launchMode) return;
+    if (state) {
+      launchApplied.current = true;
+      if (engineModeOf(state) !== launchMode) requestMode(launchMode);
+    } else if (engineNotYours) {
+      launchApplied.current = true;
+      if (launchMode === "paper" || launchMode === "demo") requestMode(launchMode);
+    }
+  }, [engineNotYours, launchMode, state, requestMode]);
 
   // Phase 8: send a typed WS message.
   // v2.15.0: every send carries the per-session auth token.
@@ -2026,6 +2112,89 @@ export function HydraDashboard({ jwtToken, onLogout, keysStatus = "", role = "" 
       return false;
     }
   }, [jwtToken]);
+
+  const runConfirmedMode = useCallback(async () => {
+    const pending = modeConfirm;
+    if (!pending || switching || modeSwitchLock.current) return;
+    modeSwitchLock.current = true;
+    const { target, plan } = pending;
+    const followingChild = wsUrl !== DEFAULT_WS_URL;
+    setModeConfirm(null);
+    setSwitching(true);
+    setModeNotice({ type: "info", msg: `Switching to ${String(target).toUpperCase()}...` });
+    const detachView = () => {
+      const ws = wsRef.current;
+      wsRef.current = null;
+      if (!ws) return;
+      ws.onclose = null;
+      ws.onerror = null;
+      ws.onmessage = null;
+      if (ws.readyState === WebSocket.CONNECTING) {
+        ws.onopen = () => { try { ws.close(); } catch { /* ignore */ } };
+      } else {
+        try { ws.close(); } catch { /* ignore */ }
+      }
+    };
+    const request = { type: "start_agent", mode: target };
+    if (target === "live") request.confirm = "LIVE";
+    try {
+      if (plan.action === "follow-host") {
+        if (followingChild) detachView();
+        followMainEngine();
+        if (plan.stopChild) {
+          const stopped = await commandMainEngine([{ type: "stop_agent" }]);
+          if (!mountedRef.current) return;
+          if (!stopped.success && !/not running/i.test(stopped.error || "")) {
+            setModeNotice({ type: "error", msg: stopped.error || "Could not stop the other engine." });
+            return;
+          }
+        }
+        if (!mountedRef.current) return;
+        setModeNotice({ type: "success", msg: "Following the main engine." });
+        return;
+      }
+      if (plan.action === "replace") {
+        if (followingChild) detachView();
+        const ack = await commandMainEngine([{ type: "stop_agent" }, request]);
+        if (!mountedRef.current) return;
+        if (!ack.success) {
+          followMainEngine();
+          setModeNotice({ type: "error", msg: ack.error || "Switch failed." });
+          return;
+        }
+        followPort(ack.port);
+        setModeNotice({
+          type: "success",
+          msg: ack.already_attached
+            ? `Already on ${String(target).toUpperCase()}. This dashboard follows that engine.`
+            : `Switched to ${String(target).toUpperCase()}.`,
+        });
+        return;
+      }
+      const ok = sendMessage(request);
+      if (!ok) {
+        modeSwitchLock.current = false;
+        setSwitching(false);
+        setModeNotice({ type: "error", msg: "WebSocket not connected." });
+        return;
+      }
+      clearTimeout(modeSwitchTimerRef.current);
+      modeSwitchTimerRef.current = setTimeout(() => {
+        modeSwitchTimerRef.current = null;
+        if (!modeSwitchLock.current) return;
+        modeSwitchLock.current = false;
+        if (mountedRef.current) {
+          setSwitching(false);
+          setModeNotice({ type: "error", msg: "Mode switch timed out — check the engine logs." });
+        }
+      }, 8000);
+    } finally {
+      if (plan.action !== "start") {
+        modeSwitchLock.current = false;
+        if (mountedRef.current) setSwitching(false);
+      }
+    }
+  }, [commandMainEngine, followMainEngine, followPort, modeConfirm, sendMessage, switching, wsUrl]);
 
   // ─── Companion send/switch + connect kickoff ───
   const companionConnect = useCallback(() => {
@@ -2185,6 +2354,8 @@ export function HydraDashboard({ jwtToken, onLogout, keysStatus = "", role = "" 
     return () => {
       mountedRef.current = false;
       clearTimeout(reconnectRef.current);
+      clearTimeout(modeSwitchTimerRef.current);
+      modeSwitchTimerRef.current = null;
       const ws = wsRef.current;
       wsRef.current = null;
       if (!ws) return;
@@ -2229,6 +2400,7 @@ export function HydraDashboard({ jwtToken, onLogout, keysStatus = "", role = "" 
   }, [isLoaded]);
   const balance = state?.balance || {};
   const balanceUsd = state?.balance_usd || null;
+  const accountNotice = accountPanelNotice(state?.balance_status);
   const aiBrain = state?.ai_brain || null;
   const tick = state?.tick || 0;
   const elapsed = state?.elapsed || 0;
@@ -2297,7 +2469,7 @@ export function HydraDashboard({ jwtToken, onLogout, keysStatus = "", role = "" 
         <div className="hydra-header-controls" style={{ display: "flex", alignItems: "center", gap: 12 }}>
           <TabSwitcher
             activeTab={activeTab}
-            onChange={setActiveTab}
+            onChange={handleSelectTab}
           />
           {/* Mode pill — indicates whether the AI brain is attached on top of
               the engine. Prior copy was "AI LIVE" / "LIVE TRADING" which
@@ -2307,7 +2479,7 @@ export function HydraDashboard({ jwtToken, onLogout, keysStatus = "", role = "" 
               row of controls. QuantumIcon uses COLORS.text (near-white) when
               the brain is active so it pops cleanly against the blue-tinted
               pill background instead of blending with the blue border/text. */}
-          <button type="button" onClick={() => setActiveTab("SETTINGS")}
+          <button type="button" onClick={() => openSettings("ai")}
                aria-label={`${aiChipLabel(state)}. Open AI settings.`}
                title={aiBrain
                 ? "The AI brain reviews engine signals: it may veto or turn an entry into an exit, never open one. Click for AI settings."
@@ -2324,21 +2496,12 @@ export function HydraDashboard({ jwtToken, onLogout, keysStatus = "", role = "" 
             {aiChipLabel(state)}
           </button>
           <ConnectionStatus connected={connected} tick={tick} />
-          {/* Paper/demo sessions were visually indistinguishable from live —
-              and in paper mode the Total Balance card shows the REAL Kraken
-              account while P&L and fills are simulated. Say which it is. */}
-          {(state?.demo || state?.paper) && (
-            <span style={{
-              fontSize: 10, fontFamily: mono, fontWeight: 700,
-              letterSpacing: 0.6, padding: "2px 7px", borderRadius: 4,
-              color: COLORS.onVivid, background: state?.demo ? COLORS.demo : COLORS.paper,
-            }}
-            title={state?.demo
-              ? "Offline demo — synthetic fills, no exchange contact"
-              : "Paper mode — simulated fills; the balance card still shows your REAL account"}>
-              {state?.demo ? "DEMO" : "PAPER"}
-            </span>
-          )}
+          <ModeToggle
+            mode={engineModeOf(state)}
+            role={role}
+            disabled={switching}
+            onPick={requestMode}
+          />
           {elapsed > 0 && (
             <span style={{ fontSize: 11, fontFamily: mono, color: COLORS.textDim }}>
               {Math.floor(elapsed / 60)}m{Math.floor(elapsed % 60)}s{remaining > 0 ? ` / ${Math.floor((elapsed + remaining) / 60)}m` : ""}
@@ -2346,6 +2509,18 @@ export function HydraDashboard({ jwtToken, onLogout, keysStatus = "", role = "" 
           )}
         </div>
       </div>
+
+      {modeNotice && (
+        <div role="status" style={{
+          margin: "12px 24px 0", padding: "10px 14px", borderRadius: 6,
+          border: `1px solid ${modeNotice.type === "error" ? COLORS.danger : modeNotice.type === "success" ? COLORS.accent : COLORS.blue}55`,
+          background: `${modeNotice.type === "error" ? COLORS.danger : modeNotice.type === "success" ? COLORS.accent : COLORS.blue}14`,
+          color: modeNotice.type === "error" ? COLORS.danger : modeNotice.type === "success" ? COLORS.accent : COLORS.blue,
+          fontFamily: mono, fontSize: 12,
+        }}>
+          {modeNotice.msg}
+        </div>
+      )}
 
       {engineNotYours && (
         <div role="status" style={{
@@ -2379,7 +2554,7 @@ export function HydraDashboard({ jwtToken, onLogout, keysStatus = "", role = "" 
           </span>
           <button
             type="button"
-            onClick={() => setActiveTab("SETTINGS")}
+            onClick={() => openSettings("exchanges")}
             style={{
               background: "transparent",
               color: COLORS.warn,
@@ -2422,13 +2597,27 @@ export function HydraDashboard({ jwtToken, onLogout, keysStatus = "", role = "" 
           <>
             {activeTab === "SETTINGS" && (
               <div style={{ padding: "16px 24px" }}>
-                <SettingsSurface
+                <SettingsTab
                   wsSend={sendMessage}
                   isAdmin={role === "admin"}
                   role={role}
-                  wsUrl={wsUrl}
-                  defaultWsUrl={DEFAULT_WS_URL}
-                  onUseMainEngine={followMainEngine}
+                  engineMode={engineModeOf(state)}
+                  switching={switching}
+                  modeToggle={(
+                    <ModeToggle
+                      mode={engineModeOf(state)}
+                      role={role}
+                      disabled={switching}
+                      onPick={requestMode}
+                    />
+                  )}
+                  tradingPrefs={state?.trading_prefs}
+                  keysStatus={keysStatus}
+                  balanceStatus={state?.balance_status}
+                  aiProviders={state?.ai_providers}
+                  aiBrain={state?.ai_brain}
+                  jwtToken={jwtToken}
+                  sectionRequest={settingsNav}
                 />
               </div>
             )}
@@ -2468,13 +2657,13 @@ export function HydraDashboard({ jwtToken, onLogout, keysStatus = "", role = "" 
       ) : null}
 
       {activeTab === "LIVE" && isLoaded && (
-        <div style={{ padding: "16px 24px", animation: "hc-dashboard-fade-in 0.8s ease-out forwards" }}>
+        <div style={{ padding: "18px 24px", animation: "hc-dashboard-fade-in 0.8s ease-out forwards" }}>
           <style>{`@keyframes hc-dashboard-fade-in { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: translateY(0); } }`}</style>
           {/* Full grid — stats span top, then pair panels + sidebar below */}
-          <div className="hydra-live-grid" style={{ display: "grid", gap: 12, alignItems: "start" }}>
+          <div className="hydra-live-grid" style={{ display: "grid", gap: 14, alignItems: "start" }}>
             {/* Stats Row — spans both columns for edge-to-edge alignment.
                 Hydra-only toggle gates Fills / Win Rate / P&L cards. */}
-            <div className="hydra-stat-row" style={{ gridColumn: "1 / -1", display: "flex", gap: 8, alignItems: "stretch" }}>
+            <div className="hydra-stat-row" style={{ gridColumn: "1 / -1", display: "flex", gap: 10, alignItems: "stretch" }}>
               <button
                 onClick={() => {
                   const next = !hydraOnly;
@@ -2523,63 +2712,70 @@ export function HydraDashboard({ jwtToken, onLogout, keysStatus = "", role = "" 
                 sidebar cards. A journal-derived equity-curve drawdown that respects
                 the Hydra-only toggle is on the v2.21.0 backlog. */}
             {/* LEFT: Pair panels + equity + trade log */}
-            <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+            <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
               {pairNames.map((pair) => {
                 const ps = pairs[pair];
                 const sig = ps.signal || {};
                 const port = ps.portfolio || {};
                 const pos = ps.position || {};
                 const ind = ps.indicators || {};
-                // A sleeve pair decides on completed daily closes; the 1h
-                // indicator tiles and research meters drive none of it.
-                const sleeveOn = !!(ps.trend_sleeve && ps.trend_sleeve.enabled);
+                const overlay = trendOverlayBadge(ps.trend_overlay);
+                const overlayColor = overlay?.tone === "buy" ? COLORS.buy
+                  : overlay?.tone === "warn" ? COLORS.warn
+                  : COLORS.textMuted;
 
                 return (
-                  <div key={pair} style={{ background: COLORS.panel, border: `1px solid ${COLORS.panelBorder}`, borderRadius: 10, padding: 16 }}>
+                  <div key={pair} style={{ background: COLORS.panel, border: `1px solid ${COLORS.panelBorder}`, borderRadius: 10, padding: 18 }}>
                     {/* Pair header */}
-                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10 }}>
-                      <div style={{ display: "flex", alignItems: "baseline", gap: 10 }}>
-                        <span style={{ fontSize: 16, fontWeight: 700, fontFamily: heading, color: COLORS.text }}>{pair}</span>
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 10, marginBottom: 12 }}>
+                      <div style={{ display: "flex", alignItems: "baseline", flexWrap: "wrap", gap: 10 }}>
+                        <span style={{ fontSize: 17, fontWeight: 700, fontFamily: heading, color: COLORS.text }}>{pair}</span>
                         <span style={{ fontSize: 22, fontWeight: 700, fontFamily: mono, color: COLORS.text }}>{fmtPrice(ps.price || 0, pairPrefix(pair))}</span>
                         {ps.tradable === false && (
                           <span title={TRADABLE_FALSE_TITLE}
-                                style={{ fontSize: 9, fontFamily: mono, color: COLORS.warn,
-                                         background: `${COLORS.warn}18`, padding: "2px 6px",
-                                         borderRadius: 3, letterSpacing: "0.08em", fontWeight: 700 }}>
+                                style={{ fontSize: 10, fontFamily: mono, color: COLORS.warn,
+                                         background: `${COLORS.warn}18`, padding: "2px 7px",
+                                         borderRadius: 4, letterSpacing: "0.06em", fontWeight: 700 }}>
                             ENTRIES BLOCKED
                           </span>
                         )}
                         {ps.exit_only === true && (
                           <span title="Exit only: new entries are blocked. Sells are still allowed."
-                                style={{ fontSize: 9, fontFamily: mono, color: COLORS.warn,
-                                         background: `${COLORS.warn}18`, padding: "2px 6px",
-                                         borderRadius: 3, letterSpacing: "0.08em", fontWeight: 700 }}>
+                                style={{ fontSize: 10, fontFamily: mono, color: COLORS.warn,
+                                         background: `${COLORS.warn}18`, padding: "2px 7px",
+                                         borderRadius: 4, letterSpacing: "0.06em", fontWeight: 700 }}>
                             EXIT-ONLY
                           </span>
                         )}
                       </div>
-                      <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                      <div style={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
+                        {overlay && (
+                          <span title={overlay.detail}
+                                style={{ fontSize: 10, fontFamily: mono, fontWeight: 700,
+                                         color: overlayColor,
+                                         background: `${overlayColor}18`,
+                                         border: `1px solid ${overlayColor}40`,
+                                         padding: "2px 7px", borderRadius: 4,
+                                         letterSpacing: "0.05em", textTransform: "uppercase" }}>
+                            {overlay.label}
+                          </span>
+                        )}
                         <div style={{ width: 7, height: 7, borderRadius: "50%", background: regimeColor(ps.regime),
                                       boxShadow: `0 0 12px ${regimeColor(ps.regime)}cc, 0 0 4px ${regimeColor(ps.regime)}` }} />
-                        <span title={sleeveOn ? "1h regime: shown for context; the trend sleeve decides on daily closes" : undefined}
-                              style={{ fontSize: 11, fontWeight: 700, color: regimeColor(ps.regime), fontFamily: mono,
-                                       textTransform: "uppercase", textShadow: `0 0 10px ${regimeColor(ps.regime)}80`,
-                                       opacity: sleeveOn ? 0.55 : 1 }}>
-                          {sleeveOn ? "1h " : ""}{(ps.regime || "").replace("_", " ")}
+                        <span style={{ fontSize: 11, fontWeight: 700, color: regimeColor(ps.regime), fontFamily: mono,
+                                       textTransform: "uppercase", textShadow: `0 0 10px ${regimeColor(ps.regime)}80` }}>
+                          {(ps.regime || "").replace("_", " ")}
                         </span>
                         {ps.strategy && (
                           <span style={{ fontSize: 11, fontFamily: mono, color: COLORS.text,
-                                         background: `${regimeColor(ps.regime)}26`, padding: "2px 7px",
-                                         borderRadius: 3, letterSpacing: "0.05em", textTransform: "uppercase",
+                                         background: `${regimeColor(ps.regime)}26`, padding: "2px 8px",
+                                         borderRadius: 4, letterSpacing: "0.05em", textTransform: "uppercase",
                                          boxShadow: `0 0 8px ${regimeColor(ps.regime)}30` }}>
                             {ps.strategy.replace("_", " ")}
                           </span>
                         )}
                       </div>
                     </div>
-
-                    {/* Trade plan: what the next daily close must do, or which engine runs and why */}
-                    <TradePlan pair={pair} ps={ps} buyHalt={state?.portfolio_drawdown?.buy_halted === true} />
 
                     {/* Candlestick Chart */}
                     {(ps.candles && ps.candles.length >= 1) && (
@@ -2591,7 +2787,6 @@ export function HydraDashboard({ jwtToken, onLogout, keysStatus = "", role = "" 
                     {/* Research surfaces — display/shadow only; never order path (thesis).
                         Same meter row as ConfidenceMeter: mono label left, value right. */}
                     {(() => {
-                      if (sleeveOn) return null;
                       const qi = ps.quant_indicators
                         || ps.ai_decision?.quant_indicators
                         || null;
@@ -2701,86 +2896,78 @@ export function HydraDashboard({ jwtToken, onLogout, keysStatus = "", role = "" 
                     })()}
 
                     {/* Signal + Position + Equity row */}
-                    <div className="hydra-signal-row" style={{ display: "flex", gap: 16, marginTop: 10 }}>
+                    <div className="hydra-signal-row" style={{ display: "flex", gap: 18, marginTop: 14, paddingTop: 12, borderTop: `1px solid ${COLORS.panelBorder}` }}>
                       {/* Signal */}
-                      <div style={{ flex: 1 }}>
-                        {sleeveOn ? (
-                          <div style={{ fontSize: 10, fontFamily: mono, color: COLORS.textDim, letterSpacing: "0.06em" }}>
-                            SIGNAL · daily trend sleeve, see the plan above
-                          </div>
-                        ) : (
-                          <ConfidenceMeter confidence={sig.confidence || 0} signal={sig.action || "HOLD"} positionSize={pos.size} />
-                        )}
+                      <div style={{ flex: 1, minWidth: 0 }}>
+                        <ConfidenceMeter confidence={sig.confidence || 0} signal={sig.action || "HOLD"} positionSize={pos.size} />
                         {ps.cross_pair_override && ps.cross_pair_override.confluence_source && (
                           <div style={{ marginTop: 4, display: "inline-flex", alignItems: "center", gap: 6,
                                         fontSize: 10, fontFamily: mono, color: COLORS.accent,
-                                        background: `${COLORS.accent}18`, padding: "2px 6px", borderRadius: 3,
+                                        background: `${COLORS.accent}18`, padding: "2px 7px", borderRadius: 4,
                                         letterSpacing: "0.04em", fontWeight: 700 }}
                                title={`Rule 4 confluence: ${ps.cross_pair_override.confluence_source.source_pair} conf ${ps.cross_pair_override.confluence_source.other_conf}`}>
                             ρ={(ps.cross_pair_override.confluence_source.rho ?? 0).toFixed(2)}
                             &nbsp;↑ +{(ps.cross_pair_override.confluence_source.bonus ?? 0).toFixed(3)}
                           </div>
                         )}
-                        <div style={{ fontSize: 11, color: COLORS.textMuted, fontFamily: mono, lineHeight: 1.4 }}>{sig.reason || ""}</div>
+                        <div style={{ fontSize: 11, color: COLORS.textMuted, fontFamily: mono, lineHeight: 1.5, marginTop: 2 }}>{sig.reason || ""}</div>
                       </div>
                       {/* Position */}
-                      <div className="hydra-signal-col" style={{ minWidth: 170, borderLeft: `1px solid ${COLORS.panelBorder}`, paddingLeft: 16 }}>
-                        <div style={{ fontSize: 10, color: COLORS.textDim, textTransform: "uppercase", fontFamily: mono, marginBottom: 4 }}>Position</div>
+                      <div className="hydra-signal-col" style={{ minWidth: 175, borderLeft: `1px solid ${COLORS.panelBorder}`, paddingLeft: 16 }}>
+                        <div style={{ fontSize: 11, color: COLORS.textDim, textTransform: "uppercase", fontFamily: mono, letterSpacing: "0.06em", marginBottom: 6 }}>Position</div>
                         {pos.size > 0 ? (
                           <>
-                            <div style={{ fontSize: 14, fontWeight: 700, fontFamily: mono }}>{pos.size.toFixed(8)}</div>
-                            <div style={{ fontSize: 10, color: COLORS.textDim, fontFamily: mono }}>@ {fmtPrice(pos.avg_entry || 0, pairPrefix(pair))}</div>
-                            <div style={{ fontSize: 12, fontWeight: 700, fontFamily: mono, color: (pos.unrealized_pnl || 0) >= 0 ? COLORS.buy : COLORS.sell, marginTop: 2 }}>
+                            <div style={{ fontSize: 15, fontWeight: 700, fontFamily: mono }}>{pos.size.toFixed(8)}</div>
+                            <div style={{ fontSize: 11, color: COLORS.textDim, fontFamily: mono, marginTop: 2 }}>@ {fmtPrice(pos.avg_entry || 0, pairPrefix(pair))}</div>
+                            <div style={{ fontSize: 12, fontWeight: 700, fontFamily: mono, color: (pos.unrealized_pnl || 0) >= 0 ? COLORS.buy : COLORS.sell, marginTop: 4 }}>
                               {fmtPrice(Math.abs(pos.unrealized_pnl || 0), (pos.unrealized_pnl || 0) >= 0 ? "+" + pairPrefix(pair) : "-" + pairPrefix(pair))}
                             </div>
                           </>
                         ) : (
-                          <div style={{ fontSize: 11, color: COLORS.textMuted, fontFamily: mono }}>Flat</div>
+                          <div style={{ fontSize: 12, color: COLORS.textMuted, fontFamily: mono }}>Flat</div>
                         )}
                       </div>
                       {/* Equity */}
-                      <div className="hydra-signal-col" style={{ minWidth: 110, borderLeft: `1px solid ${COLORS.panelBorder}`, paddingLeft: 16 }}>
-                        <div style={{ fontSize: 10, color: COLORS.textDim, textTransform: "uppercase", fontFamily: mono, marginBottom: 4 }}>Balance</div>
-                        <div style={{ fontSize: 14, fontWeight: 700, fontFamily: mono }}>{fmtPrice(port.equity || 0, pairPrefix(pair))}</div>
-                        <div style={{ fontSize: 11, fontFamily: mono, color: (port.pnl_pct || 0) >= 0 ? COLORS.buy : COLORS.sell }}>
+                      <div className="hydra-signal-col" style={{ minWidth: 120, borderLeft: `1px solid ${COLORS.panelBorder}`, paddingLeft: 16 }}>
+                        <div style={{ fontSize: 11, color: COLORS.textDim, textTransform: "uppercase", fontFamily: mono, letterSpacing: "0.06em", marginBottom: 6 }}>Balance</div>
+                        <div style={{ fontSize: 15, fontWeight: 700, fontFamily: mono }}>{fmtPrice(port.equity || 0, pairPrefix(pair))}</div>
+                        <div style={{ fontSize: 12, fontFamily: mono, fontWeight: 600, marginTop: 2, color: (port.pnl_pct || 0) >= 0 ? COLORS.buy : COLORS.sell }}>
                           {(port.pnl_pct || 0) >= 0 ? "+" : ""}{(port.pnl_pct || 0).toFixed(2)}%
                         </div>
                       </div>
                     </div>
 
-                    {/* Indicators */}
-                    {ind.rsi !== undefined && (
-                      <div style={{ display: "flex", gap: 16, marginTop: 8, fontSize: 11, fontFamily: mono, color: COLORS.textDim, flexWrap: "wrap" }}>
-                        {!sleeveOn && (<>
-                        <span>RSI <span style={{ color: ind.rsi > 70 ? COLORS.sell : ind.rsi < 30 ? COLORS.buy : COLORS.text, fontWeight: 600 }}>{ind.rsi}</span></span>
-                        <span>MACD <span style={{ color: (ind.macd_histogram || 0) > 0 ? COLORS.buy : COLORS.sell, fontWeight: 600 }}>{fmtInd(ind.macd_histogram)}</span></span>
-                        <span>BB <span style={{ color: COLORS.text }}>[{fmtInd(ind.bb_lower)} — {fmtInd(ind.bb_upper)}]</span></span>
-                        <span>Width <span style={{ color: (ind.bb_width || 0) > 0.06 ? COLORS.volatile : COLORS.text, fontWeight: 600 }}>{((ind.bb_width || 0) * 100).toFixed(2)}%</span></span>
-                        </>)}
-                        {(() => {
-                          const fees = state?.fee_tier?.pair_fees?.[pair];
-                          if (!fees) return null;
-                          const m = fees.maker_pct;
-                          const t = fees.taker_pct;
-                          // Only render when at least one side has a real numeric value —
-                          // otherwise null would silently collapse to "0.00%" via `?? 0`,
-                          // misleading the user into thinking fees are zero.
-                          if (m == null && t == null) return null;
-                          const fmt = (v) => (v == null ? "—" : v.toFixed(2));
-                          return (
-                            <span>Fee M/T <span style={{ color: COLORS.text, fontWeight: 600 }}>
-                              {fmt(m)}/{fmt(t)}%
-                            </span></span>
-                          );
-                        })()}
+                    {/* Indicators + Spread (unified mono rail) */}
+                    {(ind.rsi !== undefined || (ps.spread && ps.spread.spread_bps != null)) && (
+                      <div style={{ display: "flex", gap: 16, marginTop: 12, paddingTop: 10, borderTop: `1px solid ${COLORS.panelBorder}`, fontSize: 11, fontFamily: mono, color: COLORS.textDim, flexWrap: "wrap", alignItems: "baseline" }}>
+                        {ind.rsi !== undefined && (
+                          <>
+                            <span>RSI <span style={{ color: ind.rsi > 70 ? COLORS.sell : ind.rsi < 30 ? COLORS.buy : COLORS.text, fontWeight: 600 }}>{ind.rsi}</span></span>
+                            <span>MACD <span style={{ color: (ind.macd_histogram || 0) > 0 ? COLORS.buy : COLORS.sell, fontWeight: 600 }}>{fmtInd(ind.macd_histogram)}</span></span>
+                            <span>BB <span style={{ color: COLORS.text }}>[{fmtInd(ind.bb_lower)} — {fmtInd(ind.bb_upper)}]</span></span>
+                            <span>Width <span style={{ color: (ind.bb_width || 0) > 0.06 ? COLORS.volatile : COLORS.text, fontWeight: 600 }}>{((ind.bb_width || 0) * 100).toFixed(2)}%</span></span>
+                            {(() => {
+                              const fees = state?.fee_tier?.pair_fees?.[pair];
+                              if (!fees) return null;
+                              const m = fees.maker_pct;
+                              const t = fees.taker_pct;
+                              // Only render when at least one side has a real numeric value —
+                              // otherwise null would silently collapse to "0.00%" via `?? 0`,
+                              // misleading the user into thinking fees are zero.
+                              if (m == null && t == null) return null;
+                              const fmt = (v) => (v == null ? "—" : v.toFixed(2));
+                              return (
+                                <span>Fee M/T <span style={{ color: COLORS.text, fontWeight: 600 }}>
+                                  {fmt(m)}/{fmt(t)}%
+                                </span></span>
+                              );
+                            })()}
+                          </>
+                        )}
+                        {ps.spread && ps.spread.spread_bps != null && (
+                          <span>Spread <span style={{ color: COLORS.text, fontWeight: 600 }}>{(ps.spread.spread_bps || 0).toFixed(1)}</span> bps</span>
+                        )}
                       </div>
-                    )}
-
-                    {/* Spread from TickerStream */}
-                    {ps.spread && ps.spread.spread_bps != null && (
-                      <span style={{ marginLeft: 12, color: COLORS.textMuted, fontSize: 11 }}>
-                        Spread <span style={{ color: COLORS.text, fontWeight: 600 }}>{(ps.spread.spread_bps || 0).toFixed(1)}</span> bps
-                      </span>
                     )}
 
                     {/* AI Reasoning — v2.14.2 7-band redesign. Each band
@@ -2811,19 +2998,19 @@ export function HydraDashboard({ jwtToken, onLogout, keysStatus = "", role = "" 
                         : COLORS.textMuted;
                       const pill = (txt, color, bg = null, extra = {}) => (
                         <span style={{
-                          fontSize: 8, fontFamily: mono, fontWeight: 700, letterSpacing: "0.06em",
-                          textTransform: "uppercase", padding: "2px 6px", borderRadius: 3,
+                          fontSize: 10, fontFamily: mono, fontWeight: 700, letterSpacing: "0.06em",
+                          textTransform: "uppercase", padding: "2px 7px", borderRadius: 4,
                           background: bg ?? `${color}18`, color, ...extra,
                         }}>{txt}</span>
                       );
                       const label = (txt, color) => (
                         <span style={{
-                          fontSize: 8, fontWeight: 700, fontFamily: mono, color,
+                          fontSize: 10, fontWeight: 700, fontFamily: mono, color,
                           textTransform: "uppercase", letterSpacing: "0.08em",
                         }}>{txt}</span>
                       );
                       return (
-                        <div style={{ marginTop: 8, padding: "10px 12px", background: `${COLORS.purple}10`, border: `1px solid ${COLORS.purple}25`, borderRadius: 6, display: "flex", flexDirection: "column", gap: 8 }}>
+                        <div style={{ marginTop: 12, padding: "12px 14px", background: `${COLORS.purple}10`, border: `1px solid ${COLORS.purple}25`, borderRadius: 8, display: "flex", flexDirection: "column", gap: 10 }}>
                           {/* Band 1 — Header row */}
                           <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
                             {pill(`AI ${ai.action}`, actionColor, `${actionColor}20`)}
@@ -3043,58 +3230,68 @@ export function HydraDashboard({ jwtToken, onLogout, keysStatus = "", role = "" 
               )}
 
               {/* Order Journal */}
-              <div style={{ background: COLORS.panel, border: `1px solid ${COLORS.panelBorder}`, borderRadius: 10, overflow: "hidden" }}>
-                <div style={{ padding: "8px 14px", borderBottom: `1px solid ${COLORS.panelBorder}`, fontSize: 10, fontWeight: 600, color: COLORS.textDim, fontFamily: mono, textTransform: "uppercase", letterSpacing: "0.08em" }}>
-                  Order Journal ({orderJournal.length})
-                </div>
-                <div style={{ maxHeight: 180, overflowY: "auto" }}>
-                  {orderJournal.length === 0 && (
-                    <div style={{ color: COLORS.textMuted, fontSize: 10, padding: 12, fontFamily: mono }}>Awaiting first order...</div>
-                  )}
-                  {orderJournal.filter(e => e?.lifecycle?.state !== "PLACEMENT_FAILED").slice().reverse().map((entry, i) => {
-                    const lifecycle = entry.lifecycle || {};
-                    const intent = entry.intent || {};
-                    const decision = entry.decision || {};
-                    // Renamed from `state` to `entryState` to avoid shadowing
-                    // the outer `state` component state variable.
-                    const entryState = lifecycle.state || "PLACED";
-                    const isFilled = entryState === "FILLED";
-                    const icon = isFilled ? "\u2713" : (entryState === "PLACED" ? "\u22ef" : "\u2717");
-                    const iconColor = isFilled ? COLORS.accent : (entryState === "PLACED" ? COLORS.textDim : COLORS.danger);
-                    const amount = intent.amount || 0;
-                    const price = lifecycle.avg_fill_price || intent.limit_price || 0;
-                    const reasonLine = lifecycle.terminal_reason
-                      ? `${entryState}: ${lifecycle.terminal_reason}`
-                      : (decision.reason || entryState);
-                    return (
-                      <div key={i} style={{ display: "flex", alignItems: "center", gap: 6, padding: "5px 12px", borderBottom: `1px solid ${COLORS.panelBorder}`, fontSize: 9, fontFamily: mono }}>
-                        <span style={{ width: 14, fontWeight: 700, color: iconColor }}>{icon}</span>
-                        <span style={{ width: 30, fontWeight: 700, color: entry.side === "BUY" ? COLORS.buy : COLORS.sell }}>{entry.side}</span>
-                        <span style={{ width: 75 }}>{amount.toFixed(6)}</span>
-                        <span style={{ width: 65, color: COLORS.textDim }}>{entry.pair}</span>
-                        <span style={{ width: 85 }}>{fmtPrice(price, pairPrefix(entry.pair))}</span>
-                        <span style={{ flex: 1, color: COLORS.textMuted, fontSize: 8, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{reasonLine}</span>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
+              {(() => {
+                const visibleJournal = orderJournal.filter(e => e?.lifecycle?.state !== "PLACEMENT_FAILED");
+                return (
+                  <div style={{ background: COLORS.panel, border: `1px solid ${COLORS.panelBorder}`, borderRadius: 10, overflow: "hidden" }}>
+                    <div style={{ padding: "10px 14px", borderBottom: `1px solid ${COLORS.panelBorder}`, fontSize: 11, fontWeight: 700, color: COLORS.textDim, fontFamily: mono, textTransform: "uppercase", letterSpacing: "0.08em" }}>
+                      Order Journal ({visibleJournal.length})
+                    </div>
+                    <div style={{ maxHeight: 220, overflowY: "auto" }}>
+                      {visibleJournal.length === 0 && (
+                        <div style={{ color: COLORS.textMuted, fontSize: 11, padding: "14px", fontFamily: mono }}>Awaiting first order...</div>
+                      )}
+                      {visibleJournal.slice().reverse().map((entry, i) => {
+                        const lifecycle = entry.lifecycle || {};
+                        const intent = entry.intent || {};
+                        const decision = entry.decision || {};
+                        // Renamed from `state` to `entryState` to avoid shadowing
+                        // the outer `state` component state variable.
+                        const entryState = lifecycle.state || "PLACED";
+                        const isFilled = entryState === "FILLED";
+                        const icon = isFilled ? "\u2713" : (entryState === "PLACED" ? "\u22ef" : "\u2717");
+                        const iconColor = isFilled ? COLORS.accent : (entryState === "PLACED" ? COLORS.textDim : COLORS.danger);
+                        const amount = intent.amount || 0;
+                        const price = lifecycle.avg_fill_price || intent.limit_price || 0;
+                        const reasonLine = lifecycle.terminal_reason
+                          ? `${entryState}: ${lifecycle.terminal_reason}`
+                          : (decision.reason || entryState);
+                        return (
+                          <div key={i} style={{ display: "flex", alignItems: "center", gap: 10, padding: "8px 14px", borderBottom: `1px solid ${COLORS.panelBorder}`, fontSize: 11, fontFamily: mono }}>
+                            <span style={{ width: 14, fontWeight: 700, color: iconColor, flexShrink: 0 }}>{icon}</span>
+                            <span style={{ width: 34, fontWeight: 700, color: entry.side === "BUY" ? COLORS.buy : COLORS.sell, flexShrink: 0 }}>{entry.side}</span>
+                            <span style={{ width: 82, flexShrink: 0 }}>{amount.toFixed(6)}</span>
+                            <span style={{ width: 72, color: COLORS.textDim, flexShrink: 0 }}>{entry.pair}</span>
+                            <span style={{ width: 92, flexShrink: 0 }}>{fmtPrice(price, pairPrefix(entry.pair))}</span>
+                            <span style={{ flex: 1, minWidth: 0, color: COLORS.textMuted, fontSize: 10, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={reasonLine}>{reasonLine}</span>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })()}
             </div>
 
             {/* RIGHT SIDEBAR — aligned with first pair panel */}
-            <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+            <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
               {/* Kraken Account */}
-              <div style={{ background: COLORS.panel, border: `1px solid ${COLORS.panelBorder}`, borderRadius: 8, padding: 12 }}>
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
-                  <div style={{ fontSize: 10, color: COLORS.textDim, textTransform: "uppercase", letterSpacing: "0.08em", fontFamily: mono }}>Kraken Account</div>
-                  {balanceUsd && !state?.demo && (
-                    <div style={{ fontSize: 11, color: COLORS.text, fontWeight: 700, fontFamily: mono }}>${balanceUsd.total_usd?.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
+              <div style={{ background: COLORS.panel, border: `1px solid ${COLORS.panelBorder}`, borderRadius: 10, padding: 14 }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10 }}>
+                  <div style={{ fontSize: 11, fontWeight: 700, color: COLORS.textDim, textTransform: "uppercase", letterSpacing: "0.08em", fontFamily: mono }}>Kraken Account</div>
+                  {balanceUsd && !state?.demo && (state?.balance_status?.ok || balanceUsd.assets?.length > 0) && (
+                    <div style={{ fontSize: 12, color: COLORS.text, fontWeight: 700, fontFamily: mono }}>${balanceUsd.total_usd?.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
                   )}
                 </div>
+                {state?.balance_status?.ok && !state?.demo && (
+                  <div style={{ fontSize: 10, color: COLORS.textMuted, fontFamily: mono, marginTop: -6, marginBottom: 8 }}>
+                    {state.paper ? "Exchange account · paper fills" : "Exchange account"}
+                  </div>
+                )}
                 {balanceUsd?.assets?.length > 0 ? balanceUsd.assets.map((a) => (
-                  <div key={a.asset} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontFamily: mono, fontSize: 11, padding: "2px 0", opacity: a.staked ? 0.5 : 1 }}>
+                  <div key={a.asset} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontFamily: mono, fontSize: 11, padding: "3px 0", opacity: a.staked ? 0.5 : 1 }}>
                     <span style={{ color: COLORS.textDim }}>
-                      {a.asset}{a.staked && <span style={{ fontSize: 8, color: COLORS.warn, marginLeft: 4, textTransform: "uppercase" }}>staked</span>}
+                      {a.asset}{a.staked && <span style={{ fontSize: 9, color: COLORS.warn, marginLeft: 5, textTransform: "uppercase" }}>staked</span>}
                     </span>
                     <span style={{ display: "flex", gap: 8 }}>
                       <span style={{ color: COLORS.textMuted }}>{(a.amount ?? 0).toFixed(6)}</span>
@@ -3102,17 +3299,22 @@ export function HydraDashboard({ jwtToken, onLogout, keysStatus = "", role = "" 
                     </span>
                   </div>
                 )) : Object.entries(balance).length > 0 ? Object.entries(balance).map(([asset, amount]) => (
-                  <div key={asset} style={{ display: "flex", justifyContent: "space-between", fontFamily: mono, fontSize: 11, padding: "2px 0" }}>
+                  <div key={asset} style={{ display: "flex", justifyContent: "space-between", fontFamily: mono, fontSize: 11, padding: "3px 0" }}>
                     <span style={{ color: COLORS.textDim }}>{asset}</span>
                     <span style={{ color: COLORS.text, fontWeight: 600 }}>{typeof amount === "number" ? amount.toFixed(6) : amount}</span>
                   </div>
                 )) : (
-                  <div style={{ fontSize: 9, color: COLORS.textMuted, fontFamily: mono }}>
-                    {krakenAccountEmptyCopy({ connected, isLoaded, demo: !!state?.demo })}
+                  <div style={{ fontSize: 11, color: accountNotice ? COLORS.warn : COLORS.textMuted, fontFamily: mono, lineHeight: 1.5 }}>
+                    {krakenAccountEmptyCopy({ connected, isLoaded, demo: !!state?.demo, notice: accountNotice })}
+                  </div>
+                )}
+                {accountNotice && (balanceUsd?.assets?.length > 0 || Object.keys(balance).length > 0) && (
+                  <div style={{ marginTop: 8, fontSize: 11, color: COLORS.warn, fontFamily: mono, lineHeight: 1.45 }}>
+                    {accountNotice}
                   </div>
                 )}
                 {balanceUsd && balanceUsd.staked_usd > 0 && (
-                  <div style={{ marginTop: 6, paddingTop: 6, borderTop: `1px solid ${COLORS.panelBorder}`, display: "flex", justifyContent: "space-between", fontFamily: mono, fontSize: 10 }}>
+                  <div style={{ marginTop: 8, paddingTop: 8, borderTop: `1px solid ${COLORS.panelBorder}`, display: "flex", justifyContent: "space-between", fontFamily: mono, fontSize: 11 }}>
                     <span style={{ color: COLORS.textMuted }}>Tradable</span>
                     <span style={{ color: COLORS.accent, fontWeight: 600 }}>${balanceUsd.tradable_usd?.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
                   </div>
@@ -3120,8 +3322,8 @@ export function HydraDashboard({ jwtToken, onLogout, keysStatus = "", role = "" 
               </div>
 
               {/* Strategy Matrix */}
-              <div style={{ background: COLORS.panel, border: `1px solid ${COLORS.panelBorder}`, borderRadius: 8, padding: 12 }}>
-                <div style={{ fontSize: 10, color: COLORS.textDim, textTransform: "uppercase", letterSpacing: "0.08em", marginBottom: 8, fontFamily: mono }}>Strategy Matrix</div>
+              <div style={{ background: COLORS.panel, border: `1px solid ${COLORS.panelBorder}`, borderRadius: 10, padding: 14 }}>
+                <div style={{ fontSize: 11, fontWeight: 700, color: COLORS.textDim, textTransform: "uppercase", letterSpacing: "0.08em", marginBottom: 10, fontFamily: mono }}>Strategy Matrix</div>
                 <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
                   {[
                     { regime: "TREND_UP", strategy: "MOMENTUM" },
@@ -3194,12 +3396,12 @@ export function HydraDashboard({ jwtToken, onLogout, keysStatus = "", role = "" 
                 const curDd = currentDrawdownPct(ps.portfolio);
                 const maxDd = finitePct(ps.portfolio?.max_drawdown_pct);
                 return (
-                  <div key={pair} style={{ background: `${regimeColor(ps.regime)}08`, border: `1px solid ${regimeColor(ps.regime)}25`, borderRadius: 8, padding: 12 }}>
-                    <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 6 }}>
+                  <div key={pair} style={{ background: `${regimeColor(ps.regime)}08`, border: `1px solid ${regimeColor(ps.regime)}25`, borderRadius: 10, padding: 14 }}>
+                    <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 10 }}>
                       <div style={{ width: 8, height: 8, borderRadius: "50%", background: regimeColor(ps.regime), boxShadow: `0 0 10px ${regimeColor(ps.regime)}80` }} />
                       <span style={{ fontSize: 12, fontWeight: 700, color: regimeColor(ps.regime), fontFamily: mono }}>{pair}</span>
                     </div>
-                    <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 4, fontSize: 10, fontFamily: mono }}>
+                    <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6, fontSize: 11, fontFamily: mono }}>
                       <span style={{ color: COLORS.textDim }}>Fills</span>
                       <span style={{ color: COLORS.text, textAlign: "right" }}>{pairFills}{pairFills > 0 ? ` (${pf.buys}B/${pf.sells}S)` : ""}</span>
                       <span style={{ color: COLORS.textDim }}>P&L</span>
@@ -3225,12 +3427,12 @@ export function HydraDashboard({ jwtToken, onLogout, keysStatus = "", role = "" 
 
               {/* AI Brain */}
               {aiBrain && (
-                <div style={{ background: `${COLORS.blue}08`, border: `1px solid ${COLORS.blue}25`, borderRadius: 8, padding: 12 }}>
-                  <div style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 6 }}>
+                <div style={{ background: `${COLORS.blue}08`, border: `1px solid ${COLORS.blue}25`, borderRadius: 10, padding: 14 }}>
+                  <div style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 10 }}>
                     <div style={{ width: 6, height: 6, borderRadius: "50%", background: aiBrain.active ? COLORS.accent : COLORS.danger, boxShadow: `0 0 6px ${aiBrain.active ? COLORS.accent : COLORS.danger}` }} />
-                    <span style={{ fontSize: 10, color: COLORS.blue, textTransform: "uppercase", letterSpacing: "0.08em", fontFamily: mono, fontWeight: 700 }}>AI Brain</span>
+                    <span style={{ fontSize: 11, color: COLORS.blue, textTransform: "uppercase", letterSpacing: "0.08em", fontFamily: mono, fontWeight: 700 }}>AI Brain</span>
                   </div>
-                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 4, fontSize: 10, fontFamily: mono }}>
+                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6, fontSize: 11, fontFamily: mono }}>
                     <span style={{ color: COLORS.textDim }}>Decisions</span>
                     <span style={{ color: COLORS.text, textAlign: "right" }}>{aiBrain.decisions_today}</span>
                     <span style={{ color: COLORS.textDim }}>Overrides</span>
@@ -3253,15 +3455,14 @@ export function HydraDashboard({ jwtToken, onLogout, keysStatus = "", role = "" 
                 const haltedPairs = pairNames.filter((p) => pairs[p]?.halted);
                 const pddObj = state?.portfolio_drawdown;
                 const pdd = pddObj?.current_pct;
-                const portHalt = pddObj?.buy_halted === true
-                  || (typeof pdd === "number" && pdd >= 15);
+                const portHalt = pddObj?.buy_halted === true;
                 if (!haltedPairs.length && !portHalt) return null;
                 return (
                   <div style={{
                     background: `${COLORS.danger}14`,
                     border: `1px solid ${COLORS.danger}50`,
-                    borderRadius: 8, padding: 10, marginBottom: 8,
-                    fontSize: 10, fontFamily: mono, color: COLORS.danger,
+                    borderRadius: 10, padding: 12,
+                    fontSize: 11, fontFamily: mono, color: COLORS.danger, lineHeight: 1.45,
                   }}>
                     {haltedPairs.length
                       ? `HALTED ${haltedPairs.join(", ")}`
@@ -3274,25 +3475,33 @@ export function HydraDashboard({ jwtToken, onLogout, keysStatus = "", role = "" 
               })()}
 
               {/* Session Info */}
-              <div style={{ background: `${COLORS.purple}08`, border: `1px solid ${COLORS.purple}25`, borderRadius: 8, padding: 12 }}>
-                <div style={{ fontSize: 10, color: COLORS.purple, textTransform: "uppercase", letterSpacing: "0.08em", marginBottom: 6, fontFamily: mono, fontWeight: 700 }}>Session</div>
-                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 4, fontSize: 10, fontFamily: mono }}>
-                  <span style={{ color: COLORS.textDim }}>Orders</span>
-                  <span style={{ color: COLORS.text, textAlign: "right" }}>Limit Post-Only</span>
-                  <span style={{ color: COLORS.textDim }}>Interval</span>
-                  <span style={{ color: COLORS.text, textAlign: "right" }}>{state?.interval ? `${state.interval}s` : "—"}</span>
-                  <span style={{ color: COLORS.textDim }}>Pairs</span>
-                  <span style={{ color: COLORS.text, textAlign: "right" }}>{pairNames.length}</span>
-                  <span style={{ color: COLORS.textDim }}>Circuit Brk</span>
-                  <span style={{ color: COLORS.text, textAlign: "right" }}>15% DD</span>
-                  <span style={{ color: COLORS.textDim }}>Dead Man</span>
-                  <span style={{ color: deadMan.neutral ? COLORS.textMuted : COLORS.text, textAlign: "right" }}>{deadMan.text}</span>
-                  <span style={{ color: COLORS.textDim }}>Sizing</span>
-                  <span style={{ color: COLORS.text, textAlign: "right" }}>{state?.mode === "competition" ? "Half-Kelly" : "Quarter-Kelly"}</span>
-                  <span style={{ color: COLORS.textDim }}>FX Session</span>
-                  <span style={{ color: getForexSession().color, textAlign: "right" }}>{getForexSession().label}</span>
-                </div>
-              </div>
+              {(() => {
+                const ddCell = drawdownLimitCell(state?.trading_prefs);
+                const cancelExit = state?.trading_prefs?.cancel_orders_on_exit === true;
+                return (
+                  <div style={{ background: `${COLORS.purple}08`, border: `1px solid ${COLORS.purple}25`, borderRadius: 10, padding: 14 }}>
+                    <div style={{ fontSize: 11, color: COLORS.purple, textTransform: "uppercase", letterSpacing: "0.08em", marginBottom: 10, fontFamily: mono, fontWeight: 700 }}>Session</div>
+                    <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6, fontSize: 11, fontFamily: mono }}>
+                      <span style={{ color: COLORS.textDim }}>Orders</span>
+                      <span style={{ color: COLORS.text, textAlign: "right" }}>Limit Post-Only</span>
+                      <span style={{ color: COLORS.textDim }}>Interval</span>
+                      <span style={{ color: COLORS.text, textAlign: "right" }}>{state?.interval ? `${state.interval}s` : "—"}</span>
+                      <span style={{ color: COLORS.textDim }}>Pairs</span>
+                      <span style={{ color: COLORS.text, textAlign: "right" }}>{pairNames.length}</span>
+                      <span style={{ color: COLORS.textDim }}>Drawdown</span>
+                      <span style={{ color: ddCell.active ? COLORS.warn : COLORS.textMuted, fontWeight: ddCell.active ? 700 : 400, textAlign: "right" }}>{ddCell.text}</span>
+                      <span style={{ color: COLORS.textDim }}>On Exit</span>
+                      <span style={{ color: cancelExit ? COLORS.warn : COLORS.textMuted, textAlign: "right" }}>{cancelExit ? "Cancel open" : "Keep open"}</span>
+                      <span style={{ color: COLORS.textDim }}>Dead Man</span>
+                      <span style={{ color: deadMan.neutral ? COLORS.textMuted : COLORS.text, textAlign: "right" }}>{deadMan.text}</span>
+                      <span style={{ color: COLORS.textDim }}>Sizing</span>
+                      <span style={{ color: COLORS.text, textAlign: "right" }}>{state?.mode === "competition" ? "Half-Kelly" : "Quarter-Kelly"}</span>
+                      <span style={{ color: COLORS.textDim }}>FX Session</span>
+                      <span style={{ color: getForexSession().color, textAlign: "right" }}>{getForexSession().label}</span>
+                    </div>
+                  </div>
+                );
+              })()}
             </div>
           </div>
         </div>
@@ -3324,16 +3533,16 @@ export function HydraDashboard({ jwtToken, onLogout, keysStatus = "", role = "" 
       />
 
       {/* Footer */}
-      <div style={{ padding: "10px 24px", borderTop: `1px solid ${COLORS.panelBorder}`, display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-        <div style={{ fontSize: 8, color: COLORS.textMuted, fontFamily: mono }}>
-          HYDRA v2.36.0 | {krakenCliLabel(state)} | {wsUrl}
+      <div style={{ padding: "12px 24px", borderTop: `1px solid ${COLORS.panelBorder}`, display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
+        <div style={{ fontSize: 11, color: COLORS.textMuted, fontFamily: mono }}>
+          HYDRA v2.37.0 | {krakenCliLabel(state)} | {wsUrl}
           {jwtToken && (
             <span style={{ marginLeft: 16, cursor: "pointer", color: COLORS.warn }} onClick={onLogout}>
               [Logout]
             </span>
           )}
         </div>
-        <div style={{ fontSize: 8, color: COLORS.textMuted, fontFamily: mono }}>
+        <div style={{ fontSize: 11, color: COLORS.textMuted, fontFamily: mono }}>
           Not financial advice.{" "}
           {(state?.demo || state?.paper)
             ? (state?.demo ? "Offline demo — no orders reach Kraken."
@@ -3341,6 +3550,16 @@ export function HydraDashboard({ jwtToken, onLogout, keysStatus = "", role = "" 
             : "Real money at risk."}
         </div>
       </div>
+
+      {modeConfirm && (
+        <ModeConfirmDialog
+          copy={modeConfirm.copy}
+          target={modeConfirm.target}
+          busy={switching}
+          onCancel={() => { if (!switching) setModeConfirm(null); }}
+          onConfirm={runConfirmedMode}
+        />
+      )}
     </div>
   );
 }
@@ -3358,7 +3577,10 @@ function AuthSurface({ onLogin }) {
   const [error, setError] = useState("");
   // null until setup_status answers. True only on a fresh local install.
   const [pendingSetup, setPendingSetup] = useState(null);
+  const [loginMode, setLoginMode] = useState("paper");
+  const [hostEngine, setHostEngine] = useState("");
   const loginWsRef = useRef(null);
+  const modeTouched = useRef(false);
 
   // The login socket is short-lived but was never closed on error and was
   // replaced on every submit, so failed attempts accumulated open sockets.
@@ -3391,6 +3613,8 @@ function AuthSurface({ onLogin }) {
         if (msg.type !== "setup_status_ack") return;
         settled = true;
         setPendingSetup(setupIsPending(msg));
+        setHostEngine(msg.engine_mode || "");
+        if (!modeTouched.current) setLoginMode(loginModeDefault(msg.engine_mode));
         try { ws.close(); } catch { /* already closed */ }
       };
       ws.onerror = fail;
@@ -3413,7 +3637,7 @@ function AuthSurface({ onLogin }) {
       try { ws?.close(); } catch { /* already closed */ }
       if (loginWsRef.current === ws) loginWsRef.current = null;
       setLoading(false);
-      if (token) onLogin(token, keysStatus, role);
+      if (token) onLogin(token, keysStatus, role, loginMode);
     };
 
     try {
@@ -3486,24 +3710,25 @@ function AuthSurface({ onLogin }) {
   return (
     <div style={{
       display: "flex", alignItems: "center", justifyContent: "center",
-      minHeight: "100vh", fontFamily: mono, color: COLORS.text,
+      minHeight: "100vh", padding: 16, fontFamily: mono, color: COLORS.text,
       background: `radial-gradient(circle at 50% 50%, ${COLORS.panel}, ${COLORS.bg})`
     }}>
       <div style={{
-        padding: "40px 32px",
+        padding: "32px 28px",
         background: `${COLORS.panel}dd`,
         backdropFilter: "blur(12px)",
         border: `1px solid ${COLORS.panelBorder}`,
         borderRadius: 12,
-        width: 420,
+        width: "100%",
+        maxWidth: 440,
         boxShadow: `0 8px 32px rgba(0,0,0,0.5), inset 0 0 20px ${COLORS.accent}11`,
         textAlign: "center"
       }}>
-        <div style={{ marginBottom: 32 }}>
+        <div style={{ marginBottom: 24 }}>
           <div style={{
             display: "inline-flex", alignItems: "center", justifyContent: "center",
-            width: 94, height: 94,
-            marginBottom: 16
+            width: 82, height: 82,
+            marginBottom: 12
           }}>
             <img src="/favicon.png" alt="Hydra" style={{ width: "100%", height: "100%", filter: "drop-shadow(0 0 16px rgba(16, 185, 129, 0.6))" }} />
           </div>
@@ -3561,6 +3786,23 @@ function AuthSurface({ onLogin }) {
               }}
             />
           )}
+          <div style={{ textAlign: "left" }}>
+            <div style={{ fontSize: 10, color: COLORS.textDim, letterSpacing: "0.08em", textTransform: "uppercase", marginBottom: 8, fontFamily: mono }}>
+              Session
+            </div>
+            <ModeToggle
+              mode={loginMode}
+              choices={loginModeOrder()}
+              disabled={loading || pendingSetup === null}
+              onPick={(next) => {
+                modeTouched.current = true;
+                setLoginMode(next);
+              }}
+            />
+            <p style={{ fontSize: 12, color: COLORS.textDim, lineHeight: 1.45, margin: "8px 0 0" }}>
+              {loginModeHint(loginMode, hostEngine)}
+            </p>
+          </div>
           {error && <div style={{ color: COLORS.danger, fontSize: 12, marginTop: -4, lineHeight: 1.45, overflowWrap: "anywhere" }}>{error}</div>}
           <button
             type="submit"
@@ -3581,7 +3823,7 @@ function AuthSurface({ onLogin }) {
                 ? (pendingSetup ? "Saving..." : "Authenticating...")
                 : pendingSetup
                   ? "Save account"
-                  : "Initialize Session"}
+                  : "Sign in"}
           </button>
         </form>
       </div>
@@ -3589,472 +3831,126 @@ function AuthSurface({ onLogin }) {
   );
 }
 
-const LAUNCH_MODE_COPY = {
-  paper: "Paper: Kraken public prices, simulated fills. No real money. Needs kraken-cli.",
-  demo: "Demo: synthetic prices and fills. No keys, no kraken-cli, nothing saved.",
-  live: "Live: REAL limit orders on Kraken with this account's saved key.",
-};
+function modeAccent(mode) {
+  if (mode === "live") return COLORS.danger;
+  if (mode === "paper") return COLORS.paper;
+  return COLORS.demo;
+}
 
-function SettingsSurface({
-  wsSend,
-  isAdmin = false,
-  role = "",
-  wsUrl = "",
-  defaultWsUrl = "",
-  onUseMainEngine = () => {},
-}) {
-  const [apiKey, setApiKey] = useState("");
-  const [apiSecret, setApiSecret] = useState("");
-  const [saving, setSaving] = useState(false);
-  const [cbKey, setCbKey] = useState("");
-  const [cbSecret, setCbSecret] = useState("");
-  const [savingCoinbase, setSavingCoinbase] = useState(false);
-  const [status, setStatus] = useState(null);
-  const [currentPassword, setCurrentPassword] = useState("");
-  const [newPassword, setNewPassword] = useState("");
-  const [changingPassword, setChangingPassword] = useState(false);
-  const [newUsername, setNewUsername] = useState("");
-  const [newUserPassword, setNewUserPassword] = useState("");
-  const [addingUser, setAddingUser] = useState(false);
-  // H1 (v2.36.0): the launcher defaults to paper; live is admin-only and
-  // needs the word LIVE typed. The server enforces both again.
-  const [launchMode, setLaunchMode] = useState("paper");
-  const [liveConfirm, setLiveConfirm] = useState("");
-  const [launching, setLaunching] = useState(false);
-  const launchModes = launchModesFor(isAdmin ? "admin" : role);
-  const [aiKeys, setAiKeys] = useState({});
-  const followingChild = !!wsUrl && !!defaultWsUrl && wsUrl !== defaultWsUrl;
-
-  // v2.27.6: pass objects to wsSend (sendMessage JSON.stringifies + auth).
-  // Double-stringify previously produced character-index payloads with no
-  // `type`, so save_keys/start_agent never reached the server.
-  useEffect(() => {
-    const onSave = (ev) => {
-      const msg = ev.detail || {};
-      if (msg.exchange === "anthropic" || msg.exchange === "xai") {
-        const label = msg.exchange === "anthropic" ? "Anthropic" : "xAI";
-        setStatus(msg.success
-          ? { type: "success", msg: `${label} key saved (${msg.hint || "encrypted"}). Restart the agent to load it.` }
-          : { type: "error", msg: msg.error || `${label} key was not saved` });
-        return;
-      }
-      const exchange = msg.exchange === "coinbase" ? "coinbase" : "kraken";
-      if (exchange === "coinbase") setSavingCoinbase(false);
-      else setSaving(false);
-      if (msg.success) {
-        const savedWhere = "Saved in the encrypted account store. Restart the agent to load it. Nothing was written to a file.";
-        setStatus({
-          type: "success",
-          msg: exchange === "coinbase"
-            ? `Coinbase view key saved. Hydra does not place Coinbase orders. ${savedWhere}`
-            : `Kraken spot key saved. ${savedWhere}`,
-        });
-        if (exchange === "coinbase") {
-          setCbKey("");
-          setCbSecret("");
-        } else {
-          setApiKey("");
-          setApiSecret("");
-        }
-        try {
-          window.dispatchEvent(new CustomEvent("hydra_keys_saved"));
-        } catch { /* ignore */ }
-      } else {
-        setStatus({
-          type: "error",
-          msg: msg.error || "Save failed",
-        });
-      }
-    };
-    const onStart = (ev) => {
-      const msg = ev.detail || {};
-      setLaunching(false);
-      if (msg.success) {
-        setLiveConfirm("");
-        const mode = msg.mode ? `${msg.mode} ` : "";
-        setStatus({
-          type: "success",
-          msg: msg.port
-            ? `${msg.already_running ? "Already running" : "Started"}: ${mode}engine on port ${msg.port}. The dashboard now follows it.`
-            : "Agent started",
-        });
-      } else {
-        setStatus({
-          type: "error",
-          msg: msg.error || "Start failed",
-        });
-      }
-    };
-    const onStop = (ev) => {
-      const msg = ev.detail || {};
-      setStatus(msg.success
-        ? { type: "success", msg: `Asked the ${msg.mode || ""} engine on port ${msg.port || "?"} to shut down. It cancels its resting orders first.` }
-        : { type: "error", msg: msg.error || "Stop failed" });
-    };
-    const onPassword = (ev) => {
-      const msg = ev.detail || {};
-      setChangingPassword(false);
-      if (msg.success) {
-        setCurrentPassword("");
-        setNewPassword("");
-        setStatus({ type: "success", msg: "Password saved on this machine" });
-      } else {
-        setStatus({ type: "error", msg: msg.error || "Password was not changed" });
-      }
-    };
-    const onAddUser = (ev) => {
-      const msg = ev.detail || {};
-      setAddingUser(false);
-      if (msg.success) {
-        setNewUsername("");
-        setNewUserPassword("");
-        setStatus({ type: "success", msg: `Account ${msg.username || ""} saved. They sign in with that name.` });
-      } else {
-        setStatus({ type: "error", msg: msg.error || "Account was not added" });
-      }
-    };
-    window.addEventListener("hydra_save_keys_ack", onSave);
-    window.addEventListener("hydra_start_agent_ack", onStart);
-    window.addEventListener("hydra_stop_agent_ack", onStop);
-    window.addEventListener("hydra_change_password_ack", onPassword);
-    window.addEventListener("hydra_add_user_ack", onAddUser);
-    return () => {
-      window.removeEventListener("hydra_save_keys_ack", onSave);
-      window.removeEventListener("hydra_start_agent_ack", onStart);
-      window.removeEventListener("hydra_stop_agent_ack", onStop);
-      window.removeEventListener("hydra_change_password_ack", onPassword);
-      window.removeEventListener("hydra_add_user_ack", onAddUser);
-    };
-  }, []);
-
-  const handleSave = (exchange) => {
-    const coinbase = exchange === "coinbase";
-    const key = coinbase ? cbKey : apiKey;
-    const secret = coinbase ? cbSecret : apiSecret;
-    if (coinbase) setSavingCoinbase(true);
-    else setSaving(true);
-    setStatus(null);
-    const jwt = localStorage.getItem("hydra_jwt");
-    const ok = wsSend({
-      type: "save_keys",
-      jwt,
-      exchange: coinbase ? "coinbase" : "kraken",
-      api_key: key,
-      api_secret: secret,
-    });
-    if (!ok) {
-      if (coinbase) setSavingCoinbase(false);
-      else setSaving(false);
-      setStatus({ type: "error", msg: "WebSocket not connected" });
-      return;
-    }
-    // Timeout only as error path — success comes from save_keys_ack.
-    setTimeout(() => {
-      const settle = (prev) => {
-        if (prev) {
-          setStatus({
-            type: "error",
-            msg: "No save_keys_ack within 8s — check WS auth/server",
-          });
-        }
-        return false;
-      };
-      if (coinbase) setSavingCoinbase(settle);
-      else setSaving(settle);
-    }, 8000);
-  };
-
-  const handleSaveAiKey = (provider) => {
-    const key = (aiKeys[provider] || "").trim();
-    if (!key) return;
-    setStatus(null);
-    const ok = wsSend({
-      type: "save_keys",
-      jwt: localStorage.getItem("hydra_jwt"),
-      exchange: provider,
-      api_secret: key,
-    });
-    if (!ok) {
-      setStatus({ type: "error", msg: "WebSocket not connected" });
-      return;
-    }
-    setAiKeys((k) => ({ ...k, [provider]: "" }));
-  };
-
-  const handleChangePassword = () => {
-    setChangingPassword(true);
-    setStatus(null);
-    const ok = wsSend({
-      type: "change_password",
-      current_password: currentPassword,
-      new_password: newPassword,
-    });
-    if (!ok) {
-      setChangingPassword(false);
-      setStatus({ type: "error", msg: "WebSocket not connected" });
-      return;
-    }
-    setTimeout(() => {
-      setChangingPassword((prev) => {
-        if (prev) {
-          setStatus({
-            type: "error",
-            msg: "No change_password_ack within 8s — check WS auth/server",
-          });
-        }
-        return false;
-      });
-    }, 8000);
-  };
-
-  const handleAddUser = () => {
-    if (newUserPassword.length < 8) {
-      setStatus({ type: "error", msg: "Password must be at least 8 characters." });
-      return;
-    }
-    setAddingUser(true);
-    setStatus(null);
-    const ok = wsSend({
-      type: "add_user",
-      username: newUsername.trim(),
-      password: newUserPassword,
-    });
-    if (!ok) {
-      setAddingUser(false);
-      setStatus({ type: "error", msg: "WebSocket not connected" });
-      return;
-    }
-    setTimeout(() => {
-      setAddingUser((prev) => {
-        if (prev) {
-          setStatus({
-            type: "error",
-            msg: "No add_user_ack within 8s — check WS auth/server",
-          });
-        }
-        return false;
-      });
-    }, 8000);
-  };
-
-  const liveReady = launchMode !== "live" || liveConfirm === "LIVE";
-
-  const handleStart = () => {
-    if (!launchModes.includes(launchMode) || !liveReady) return;
-    setLaunching(true);
-    setStatus({ type: "info", msg: `Starting a ${launchMode} engine...` });
-    const jwt = localStorage.getItem("hydra_jwt");
-    const request = { type: "start_agent", jwt, mode: launchMode };
-    if (launchMode === "live") request.confirm = liveConfirm;
-    const ok = wsSend(request);
-    if (!ok) {
-      setLaunching(false);
-      setStatus({ type: "error", msg: "WebSocket not connected" });
-      return;
-    }
-    setTimeout(() => setLaunching(false), 8000);
-  };
-
-  const handleStop = () => {
-    const jwt = localStorage.getItem("hydra_jwt");
-    const ok = wsSend({ type: "stop_agent", jwt });
-    if (!ok) setStatus({ type: "error", msg: "WebSocket not connected" });
-  };
-
+function ModeToggle({ mode, role = "", disabled = false, onPick, choices }) {
+  const items = choices && choices.length ? choices : modeToggleOrder(role, mode);
   return (
-    <div style={{
-      padding: "24px", backgroundColor: COLORS.panel, borderRadius: "8px",
-      border: `1px solid ${COLORS.panelBorder}`, maxWidth: "720px", margin: "32px auto"
-    }}>
-      <h2 style={{ fontSize: "24px", fontWeight: "bold", color: COLORS.text, marginBottom: "24px" }}>Engine Settings</h2>
-      
-      <div style={{ display: "flex", flexDirection: "column", gap: "24px" }}>
-        <div style={{ backgroundColor: COLORS.raised, padding: "16px", borderRadius: "6px", border: `1px solid ${COLORS.panelBorder}` }}>
-          <h3 style={{ fontSize: "18px", color: COLORS.accent, fontWeight: "600", marginBottom: "8px" }}>1. Kraken spot key</h3>
-          <p style={{ fontSize: "14px", color: COLORS.textDim, marginBottom: "12px", lineHeight: 1.5 }}>
-            Hydra places Kraken spot limit orders only. It cannot withdraw. The Coinbase form below is a separate view key.
-          </p>
-          <ol style={{ fontSize: "13px", color: COLORS.textDim, margin: "0 0 16px", paddingLeft: 18, lineHeight: 1.5 }}>
-            <li>In Kraken Pro, open Settings, then API, and create a spot key. Do not create a Futures key.</li>
-            <li>Turn on Query Funds, Query Open Orders &amp; Trades, Query Closed Orders &amp; Trades, Create &amp; Modify Orders (the form may say Modify Orders), Cancel/Close Orders, and Access WebSocket API (the form may say WebSocket interface).</li>
-            <li>Leave off Withdraw Funds, Deposit Funds, Add Withdrawal Addresses, Earn, Export Data, and key 2FA. Leave the IP allowlist empty if this computer uses a VPN.</li>
-            <li>Save stores the key encrypted for this account. It is not written to a file. Close the agent and start it again to load the key into that process. A key already in the environment is left as it is.</li>
-          </ol>
-          
-          <div style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
-            <div>
-              <label style={{ display: "block", fontSize: "12px", fontWeight: "500", color: COLORS.textDim, marginBottom: "4px" }}>Kraken API Key</label>
-              <input type="text" value={apiKey} onChange={e => setApiKey(e.target.value)} style={{ width: "100%", backgroundColor: COLORS.bg, border: `1px solid ${COLORS.panelBorder}`, borderRadius: "4px", padding: "8px 12px", color: COLORS.text, outline: "none" }} placeholder="..." />
-            </div>
-            <div>
-              <label style={{ display: "block", fontSize: "12px", fontWeight: "500", color: COLORS.textDim, marginBottom: "4px" }}>Kraken API Secret</label>
-              <input type="password" value={apiSecret} onChange={e => setApiSecret(e.target.value)} style={{ width: "100%", backgroundColor: COLORS.bg, border: `1px solid ${COLORS.panelBorder}`, borderRadius: "4px", padding: "8px 12px", color: COLORS.text, outline: "none" }} placeholder="..." />
-            </div>
-            <button onClick={() => handleSave("kraken")} disabled={saving || !apiKey || !apiSecret} style={{
-              width: "100%", padding: "8px 0", backgroundColor: `${COLORS.accent}33`, color: COLORS.accent,
-              borderRadius: "4px", fontWeight: "500", border: "none", cursor: (saving || !apiKey || !apiSecret) ? "not-allowed" : "pointer", opacity: (saving || !apiKey || !apiSecret) ? 0.5 : 1
-            }}>
-              {saving ? "Saving..." : "Save Kraken key"}
-            </button>
-          </div>
+    <div role="radiogroup" aria-label="Engine mode" className="hydra-mode-toggle" style={{ display: "inline-flex", flexWrap: "wrap", gap: 0 }}>
+      {items.map((item, index) => {
+        const selected = item === mode;
+        const color = modeAccent(item);
+        return (
+          <button
+            key={item}
+            type="button"
+            role="radio"
+            aria-checked={selected}
+            disabled={disabled}
+            onClick={() => { if (!selected) onPick(item); }}
+            title={item === "live"
+              ? "Live engine. Real limit orders on Kraken."
+              : item === "paper"
+                ? "Paper engine. Kraken prices, simulated fills, no real orders."
+                : "Demo engine. Synthetic prices, nothing saved."}
+            style={{
+              minHeight: 38,
+              padding: "0 12px",
+              fontFamily: mono,
+              fontSize: 12,
+              fontWeight: 700,
+              letterSpacing: "0.08em",
+              textTransform: "uppercase",
+              cursor: disabled ? "default" : "pointer",
+              color: selected ? color : COLORS.textDim,
+              background: selected ? `${color}18` : "transparent",
+              border: `1px solid ${selected ? color : COLORS.panelBorder}`,
+              borderRadius: index === 0 ? "4px 0 0 4px" : index === items.length - 1 ? "0 4px 4px 0" : 0,
+              marginLeft: index === 0 ? 0 : -1,
+              opacity: disabled ? 0.6 : 1,
+            }}
+          >
+            {item.toUpperCase()}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+function ModeConfirmDialog({ copy, target, busy, onCancel, onConfirm }) {
+  useEffect(() => {
+    const onKey = (event) => {
+      if (event.key === "Escape" && !busy) onCancel();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [busy, onCancel]);
+  const hot = target === "live";
+  const color = hot ? COLORS.danger : COLORS.blue;
+  return (
+    <div
+      role="presentation"
+      onClick={() => { if (!busy) onCancel(); }}
+      style={{
+        position: "fixed", inset: 0, zIndex: 9500,
+        background: "rgba(0,0,0,0.62)",
+        display: "flex", alignItems: "center", justifyContent: "center",
+        padding: 16,
+      }}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="mode-switch-title"
+        onClick={(event) => event.stopPropagation()}
+        style={{
+          width: "100%", maxWidth: 440,
+          background: COLORS.panel,
+          border: `1px solid ${color}66`,
+          borderRadius: 8,
+          padding: 20,
+        }}
+      >
+        <h2 id="mode-switch-title" style={{ margin: "0 0 10px", fontSize: 18, color: color, fontFamily: heading }}>
+          {copy.title}
+        </h2>
+        <p style={{ margin: "0 0 18px", color: COLORS.text, fontSize: 14, lineHeight: 1.5 }}>
+          {copy.body}
+        </p>
+        <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
+          <button
+            type="button"
+            onClick={onCancel}
+            disabled={busy}
+            style={{
+              minHeight: 38, padding: "0 14px", borderRadius: 4,
+              border: `1px solid ${COLORS.panelBorder}`, background: "transparent",
+              color: COLORS.text, fontFamily: mono, fontSize: 12, fontWeight: 700,
+              cursor: busy ? "default" : "pointer",
+            }}
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            onClick={onConfirm}
+            disabled={busy}
+            style={{
+              minHeight: 38, padding: "0 14px", borderRadius: 4, border: "none",
+              background: `${color}33`, color,
+              fontFamily: mono, fontSize: 12, fontWeight: 700,
+              cursor: busy ? "default" : "pointer",
+              opacity: busy ? 0.6 : 1,
+            }}
+          >
+            {busy ? "Switching..." : copy.confirm}
+          </button>
         </div>
-
-        <div style={{ backgroundColor: COLORS.raised, padding: "16px", borderRadius: "6px", border: `1px solid ${COLORS.panelBorder}` }}>
-          <h3 style={{ fontSize: "18px", color: COLORS.accent, fontWeight: "600", marginBottom: "8px" }}>2. Coinbase view key</h3>
-          <p style={{ fontSize: "14px", color: COLORS.textDim, marginBottom: "12px", lineHeight: 1.5 }}>
-            This stores a Coinbase Advanced Trade key for this machine. Hydra does not place Coinbase orders. Leave Trade and Transfer off.
-          </p>
-          <ol style={{ fontSize: "13px", color: COLORS.textDim, margin: "0 0 16px", paddingLeft: 18, lineHeight: 1.5 }}>
-            <li>In Coinbase Developer Platform, create a secret API key and turn on View only.</li>
-            <li>Paste the JSON name field. It looks like organizations/…/apiKeys/…. There is no passphrase on this key.</li>
-            <li>Paste the private key. It starts with BEGIN EC PRIVATE KEY or BEGIN PRIVATE KEY.</li>
-            <li>Save stores the key encrypted for this account. It is not written to a file. Close the agent and start it again to load the key. Hydra still does not place Coinbase orders.</li>
-          </ol>
-          <div style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
-            <div>
-              <label style={{ display: "block", fontSize: "12px", fontWeight: "500", color: COLORS.textDim, marginBottom: "4px" }}>Coinbase key name</label>
-              <input type="text" value={cbKey} onChange={e => setCbKey(e.target.value)} style={{ width: "100%", backgroundColor: COLORS.bg, border: `1px solid ${COLORS.panelBorder}`, borderRadius: "4px", padding: "8px 12px", color: COLORS.text, outline: "none" }} placeholder="organizations/…/apiKeys/…" />
-            </div>
-            <div>
-              <label style={{ display: "block", fontSize: "12px", fontWeight: "500", color: COLORS.textDim, marginBottom: "4px" }}>Coinbase private key</label>
-              <textarea value={cbSecret} onChange={e => setCbSecret(e.target.value)} rows={4} style={{ width: "100%", backgroundColor: COLORS.bg, border: `1px solid ${COLORS.panelBorder}`, borderRadius: "4px", padding: "8px 12px", color: COLORS.text, outline: "none", fontFamily: "monospace" }} placeholder="-----BEGIN EC PRIVATE KEY-----" />
-            </div>
-            <button onClick={() => handleSave("coinbase")} disabled={savingCoinbase || !cbKey || !cbSecret} style={{
-              width: "100%", padding: "8px 0", backgroundColor: `${COLORS.accent}33`, color: COLORS.accent,
-              borderRadius: "4px", fontWeight: "500", border: "none", cursor: (savingCoinbase || !cbKey || !cbSecret) ? "not-allowed" : "pointer", opacity: (savingCoinbase || !cbKey || !cbSecret) ? 0.5 : 1
-            }}>
-              {savingCoinbase ? "Saving..." : "Save Coinbase key"}
-            </button>
-          </div>
-        </div>
-
-        <div style={{ backgroundColor: COLORS.raised, padding: "16px", borderRadius: "6px", border: `1px solid ${COLORS.panelBorder}` }}>
-          <h3 style={{ fontSize: "18px", color: COLORS.text, fontWeight: "600", marginBottom: "8px" }}>3. Password</h3>
-          <p style={{ fontSize: "14px", color: COLORS.textDim, marginBottom: "16px" }}>Changes the account on this machine. It does not need a working Kraken key.</p>
-          <div style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
-            <input type="password" value={currentPassword} onChange={e => setCurrentPassword(e.target.value)} placeholder="Current password" style={{ width: "100%", backgroundColor: COLORS.bg, border: `1px solid ${COLORS.panelBorder}`, borderRadius: "4px", padding: "8px 12px", color: COLORS.text, outline: "none" }} />
-            <input type="password" value={newPassword} onChange={e => setNewPassword(e.target.value)} placeholder="New password" style={{ width: "100%", backgroundColor: COLORS.bg, border: `1px solid ${COLORS.panelBorder}`, borderRadius: "4px", padding: "8px 12px", color: COLORS.text, outline: "none" }} />
-            <button onClick={handleChangePassword} disabled={changingPassword || !currentPassword || !newPassword} style={{
-              width: "100%", padding: "8px 0", backgroundColor: `${COLORS.text}22`, color: COLORS.text,
-              borderRadius: "4px", fontWeight: "500", border: "none",
-              cursor: (changingPassword || !currentPassword || !newPassword) ? "not-allowed" : "pointer",
-              opacity: (changingPassword || !currentPassword || !newPassword) ? 0.5 : 1
-            }}>
-              {changingPassword ? "Saving password..." : "Save new password"}
-            </button>
-          </div>
-        </div>
-
-        <div style={{ backgroundColor: COLORS.raised, padding: "16px", borderRadius: "6px", border: `1px solid ${COLORS.panelBorder}` }}>
-          <h3 style={{ fontSize: "18px", color: COLORS.blue, fontWeight: "600", marginBottom: "8px" }}>4. Launch Engine</h3>
-          <p style={{ fontSize: "14px", color: COLORS.textDim, marginBottom: "12px", lineHeight: 1.5 }}>
-            Starts one more engine for this account with the default pairs and conservative sizing. The dashboard then follows it. It refuses a mode whose snapshot and journal another engine is already using. For the production engine use start_hydra.
-          </p>
-          {followingChild ? (
-            <div style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
-              <p style={{ fontSize: "13px", color: COLORS.text, margin: 0 }}>
-                Following the engine at {wsUrl}. Go back to the main engine to stop it.
-              </p>
-              <button onClick={onUseMainEngine} style={{
-                width: "100%", padding: "8px 0", backgroundColor: `${COLORS.blue}33`, color: COLORS.blue,
-                borderRadius: "4px", fontWeight: "500", border: "none", cursor: "pointer"
-              }}>Back to the main engine</button>
-            </div>
-          ) : (
-            <div style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
-              <div role="radiogroup" aria-label="Engine mode" style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
-                {launchModes.map((m) => (
-                  <label key={m} style={{
-                    display: "flex", alignItems: "center", gap: "6px", padding: "6px 10px", borderRadius: "4px", cursor: "pointer",
-                    border: `1px solid ${launchMode === m ? (m === "live" ? COLORS.danger : COLORS.blue) : COLORS.panelBorder}`,
-                    color: m === "live" ? COLORS.danger : COLORS.text, fontSize: "13px",
-                  }}>
-                    <input type="radio" name="hydra-launch-mode" value={m} checked={launchMode === m}
-                      onChange={() => { setLaunchMode(m); setLiveConfirm(""); }} />
-                    {m.toUpperCase()}
-                  </label>
-                ))}
-              </div>
-              <p style={{ fontSize: "13px", color: launchMode === "live" ? COLORS.danger : COLORS.textDim, margin: 0 }}>
-                {LAUNCH_MODE_COPY[launchMode]}
-              </p>
-              {launchMode === "live" && (
-                <input type="text" value={liveConfirm} onChange={e => setLiveConfirm(e.target.value)}
-                  placeholder="Type LIVE to confirm real trades" aria-label="Type LIVE to confirm real trades"
-                  autoComplete="off" spellCheck={false}
-                  style={{ width: "100%", backgroundColor: COLORS.bg, border: `1px solid ${COLORS.danger}`, borderRadius: "4px", padding: "8px 12px", color: COLORS.text, outline: "none" }} />
-              )}
-              <button onClick={handleStart} disabled={launching || !liveReady} style={{
-                width: "100%", padding: "8px 0",
-                backgroundColor: launchMode === "live" ? `${COLORS.danger}33` : `${COLORS.blue}33`,
-                color: launchMode === "live" ? COLORS.danger : COLORS.blue,
-                borderRadius: "4px", fontWeight: "500", border: "none",
-                cursor: (launching || !liveReady) ? "not-allowed" : "pointer",
-                opacity: (launching || !liveReady) ? 0.5 : 1,
-              }}>{launching ? "Starting..." : `Start ${launchMode} engine`}</button>
-              <button onClick={handleStop} style={{
-                width: "100%", padding: "8px 0", backgroundColor: `${COLORS.text}22`, color: COLORS.text,
-                borderRadius: "4px", fontWeight: "500", border: "none", cursor: "pointer"
-              }}>Stop the engine I started</button>
-            </div>
-          )}
-        </div>
-
-        <div style={{ backgroundColor: COLORS.raised, padding: "16px", borderRadius: "6px", border: `1px solid ${COLORS.panelBorder}` }}>
-          <h3 style={{ fontSize: "18px", color: COLORS.risk, fontWeight: "600", marginBottom: "8px" }}>5. AI (optional)</h3>
-          <p style={{ fontSize: "14px", color: COLORS.textDim, marginBottom: "12px", lineHeight: 1.5 }}>
-            Trading does not need AI. A provider key powers the brain (it may veto or exit, never open) and the companions. It is stored encrypted for this account and loaded when the agent starts; a key already in the environment wins.
-          </p>
-          <div style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
-            {[["anthropic", "Anthropic API key", "sk-ant-..."], ["xai", "xAI API key", "xai-..."]].map(([id, label, ph]) => (
-              <div key={id} style={{ display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap" }}>
-                <label htmlFor={`ai-${id}`} style={{ fontSize: "12px", color: COLORS.textDim, minWidth: 130 }}>{label}</label>
-                <input id={`ai-${id}`} type="password" value={aiKeys[id] || ""} autoComplete="off"
-                  onChange={e => setAiKeys(k => ({ ...k, [id]: e.target.value }))} placeholder={ph}
-                  style={{ flex: "1 1 200px", backgroundColor: COLORS.bg, border: `1px solid ${COLORS.panelBorder}`, borderRadius: "4px", padding: "8px 12px", color: COLORS.text, outline: "none" }} />
-                <button onClick={() => handleSaveAiKey(id)} disabled={!aiKeys[id]} style={{
-                  padding: "8px 14px", backgroundColor: `${COLORS.risk}33`, color: COLORS.risk, borderRadius: "4px",
-                  fontWeight: "500", border: "none", cursor: aiKeys[id] ? "pointer" : "not-allowed", opacity: aiKeys[id] ? 1 : 0.5,
-                }}>Save</button>
-              </div>
-            ))}
-          </div>
-          <p style={{ fontSize: "13px", color: COLORS.textDim, margin: "16px 0 0", lineHeight: 1.5 }}>
-            Or connect your own agent app (Claude Code or Claude Desktop) on your own plan, with no key stored here: run <code>python hydra_mcp.py --print-config</code> and add the line it prints. Its tools are read-only.
-          </p>
-        </div>
-
-        {isAdmin && (
-          <div style={{ backgroundColor: COLORS.raised, padding: "16px", borderRadius: "6px", border: `1px solid ${COLORS.panelBorder}` }}>
-            <h3 style={{ fontSize: "18px", color: COLORS.text, fontWeight: "600", marginBottom: "8px" }}>6. Add an account</h3>
-            <p style={{ fontSize: "14px", color: COLORS.textDim, marginBottom: "16px", lineHeight: 1.5 }}>
-              Adds a person on this machine. They are a user, not an admin. They sign in with this name. You cannot set their Kraken keys or change their password from here.
-            </p>
-            <div style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
-              <input type="text" value={newUsername} onChange={e => setNewUsername(e.target.value)} placeholder="Username" style={{ width: "100%", backgroundColor: COLORS.bg, border: `1px solid ${COLORS.panelBorder}`, borderRadius: "4px", padding: "8px 12px", color: COLORS.text, outline: "none" }} />
-              <input type="password" value={newUserPassword} onChange={e => setNewUserPassword(e.target.value)} placeholder="Password (8 or more characters)" style={{ width: "100%", backgroundColor: COLORS.bg, border: `1px solid ${COLORS.panelBorder}`, borderRadius: "4px", padding: "8px 12px", color: COLORS.text, outline: "none" }} />
-              <button onClick={handleAddUser} disabled={addingUser || !newUsername.trim() || !newUserPassword} style={{
-                width: "100%", padding: "8px 0", backgroundColor: `${COLORS.text}22`, color: COLORS.text,
-                borderRadius: "4px", fontWeight: "500", border: "none",
-                cursor: (addingUser || !newUsername.trim() || !newUserPassword) ? "not-allowed" : "pointer",
-                opacity: (addingUser || !newUsername.trim() || !newUserPassword) ? 0.5 : 1
-              }}>
-                {addingUser ? "Saving account..." : "Add account"}
-              </button>
-            </div>
-          </div>
-        )}
-
-        {status && (
-          <div style={{
-            padding: "12px", borderRadius: "4px", textAlign: "center", fontSize: "14px",
-            backgroundColor: status.type === "success" ? `${COLORS.accent}1A` : status.type === "error" ? `${COLORS.danger}1A` : `${COLORS.blue}1A`,
-            color: status.type === "success" ? COLORS.accent : status.type === "error" ? COLORS.danger : COLORS.blue,
-            border: `1px solid ${status.type === "success" ? `${COLORS.accent}33` : status.type === "error" ? `${COLORS.danger}33` : `${COLORS.blue}33`}`
-          }}>
-            {status.msg}
-          </div>
-        )}
       </div>
     </div>
   );
@@ -4066,18 +3962,24 @@ export default function App() {
   const [role, setRole] = useState(() => localStorage.getItem("hydra_role") || "");
 
   useEffect(() => {
-    const onSaved = () => {
-      sessionStorage.removeItem("hydra_keys_status");
-      setKeysStatus("");
+    const onSaved = (ev) => {
+      const exchange = ev?.detail?.exchange;
+      if (exchange && !shouldClearKrakenKeyStatus(exchange)) return;
+      sessionStorage.setItem("hydra_keys_status", "ready");
+      setKeysStatus("ready");
     };
     window.addEventListener("hydra_keys_saved", onSaved);
     return () => window.removeEventListener("hydra_keys_saved", onSaved);
   }, []);
 
-  const handleLogin = (token, status, nextRole) => {
+  const [launchMode, setLaunchMode] = useState("");
+
+  const handleLogin = (token, status, nextRole, mode) => {
+    localStorage.removeItem("hydra_ws_url");
+    try { sessionStorage.removeItem("hydra_host_mode"); } catch { /* ignore */ }
     setJwtToken(token);
     localStorage.setItem("hydra_jwt", token);
-    const next = status && status !== "ready" ? status : "";
+    const next = status || "";
     if (next) sessionStorage.setItem("hydra_keys_status", next);
     else sessionStorage.removeItem("hydra_keys_status");
     setKeysStatus(next);
@@ -4085,6 +3987,7 @@ export default function App() {
     if (roleValue) localStorage.setItem("hydra_role", roleValue);
     else localStorage.removeItem("hydra_role");
     setRole(roleValue);
+    setLaunchMode(mode === "live" || mode === "paper" || mode === "demo" ? mode : "");
   };
 
   const handleLogout = () => {
@@ -4092,13 +3995,16 @@ export default function App() {
     setRole("");
     localStorage.removeItem("hydra_jwt");
     localStorage.removeItem("hydra_role");
+    localStorage.removeItem("hydra_ws_url");
     sessionStorage.removeItem("hydra_keys_status");
+    try { sessionStorage.removeItem("hydra_host_mode"); } catch { /* ignore */ }
     setKeysStatus("");
+    setLaunchMode("");
   };
 
   if (!jwtToken) {
     return <AuthSurface onLogin={handleLogin} />;
   }
 
-  return <HydraDashboard jwtToken={jwtToken} onLogout={handleLogout} keysStatus={keysStatus} role={role} />;
+  return <HydraDashboard jwtToken={jwtToken} onLogout={handleLogout} keysStatus={keysStatus} role={role} launchMode={launchMode} />;
 }

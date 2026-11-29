@@ -104,12 +104,10 @@ SPOT_TO_DERIVATIVES: Dict[str, Dict[str, object]] = {
 FUNDING_BPS_SANITY_MAX = 500.0
 
 # Kraken Futures multi-collateral perps (PF_*) settle funding every HOUR, so
-# (fundingRate / markPrice) is a per-hour rate. The repo's real-data tooling
-# already reads this feed as hourly (tools/carry_backtest.py: relativeFundingRate
-# is "fraction of mark price per hour"; hydra_flywheel.funding_apr_pct
-# annualizes x24x365). `funding_bps_8h` and R1/R2's FUNDING_EXTREME_BPS are
-# 8h-denominated, but the per-hour value was stored unscaled, so R1/R2 needed
-# 80 bps PER HOUR (~7000% APR) to fire — never. Scale per-period bps to 8h.
+# (fundingRate / markPrice) is a per-hour rate. `funding_bps_8h` and R1/R2's
+# FUNDING_EXTREME_BPS are 8h-denominated, but the per-hour value was stored
+# unscaled, so R1/R2 needed 80 bps PER HOUR (~7000% APR) to fire — never.
+# Scale per-period bps to 8h.
 FUNDING_PERIOD_HOURS = 1.0
 FUNDING_PERIODS_PER_8H = 8.0 / FUNDING_PERIOD_HOURS
 

@@ -33,6 +33,17 @@ Subcommands:
         and hydra_history.sqlite (shared public OHLC) stay where they are,
         and nothing is re-encrypted.
 
+    hydra shortcuts [--apply]
+        Checks that Hydra Trader points at this checkout and that no Hydra
+        shortcut still points at another install. Windows writes a desktop
+        .lnk and a Start Menu shortcut (favicon.ico). Linux writes a
+        Freedesktop entry on the desktop and in the applications directory
+        (favicon.png, Terminal=true). macOS writes ~/Applications/Hydra
+        Trader.app and the same bundle on the desktop. --apply removes the
+        old shortcuts, writes these over, and checks again. It does not
+        delete a source tree. A machine with no Desktop folder still gets
+        the menu entry.
+
     hydra setup [--no-npm]
         Idempotent first-run steps: installs the dashboard's npm packages
         when Node is present and they are missing, creates HYDRA_HOME when
@@ -316,7 +327,316 @@ def doctor(mode: str = "demo", repo: Optional[Path] = None) -> Report:
     check_locks(rep)
     check_ports(rep)
     check_ai(rep, repo)
+    check_shortcuts(rep, repo)
     return rep
+
+
+_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
+
+def _shortcut_script() -> Path:
+    return hydra_platform.repo_root() / "create_shortcut.ps1"
+
+
+def _run_shortcut_ps(args: List[str]) -> subprocess.CompletedProcess:
+    cmd = [
+        "powershell",
+        "-NoProfile",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-File",
+        str(_shortcut_script()),
+        *args,
+    ]
+    return subprocess.run(
+        cmd,
+        capture_output=True,
+        text=True,
+        timeout=60,
+        creationflags=_NO_WINDOW,
+    )
+
+
+def read_shortcuts() -> dict:
+    """{'desktop': str, 'shortcuts': [entry, ...]}. Windows only."""
+    import tempfile
+
+    handle = tempfile.NamedTemporaryFile(prefix="hydra_shortcuts_", suffix=".json", delete=False)
+    handle.close()
+    out_path = Path(handle.name)
+    try:
+        proc = _run_shortcut_ps(["-Mode", "dump", "-OutFile", str(out_path)])
+        if proc.returncode != 0:
+            detail = (proc.stderr or proc.stdout or "").strip()
+            raise RuntimeError(detail or f"shortcut dump exited {proc.returncode}")
+        payload = json.loads(out_path.read_text(encoding="utf-8-sig"))
+    finally:
+        out_path.unlink(missing_ok=True)
+    shortcuts = payload.get("shortcuts") or []
+    if isinstance(shortcuts, dict):
+        shortcuts = [shortcuts]
+    seen = set()
+    unique = []
+    for entry in shortcuts:
+        key = os.path.normcase(str(entry.get("path") or ""))
+        if not key or key in seen:
+            continue
+        seen.add(key)
+        unique.append(entry)
+    payload["shortcuts"] = unique
+    return payload
+
+
+def _apply_shortcut_change(kind: str, entry: dict) -> None:
+    link = Path(str(entry.get("path") or ""))
+    if link.suffix.lower() != ".lnk":
+        raise RuntimeError(f"refusing to {kind} a non-shortcut: {link}")
+    if kind == "remove":
+        proc = _run_shortcut_ps(["-Mode", "remove", "-LinkPath", str(link)])
+    else:
+        proc = _run_shortcut_ps(
+            [
+                "-Mode",
+                "write",
+                "-LinkPath",
+                str(link),
+                "-TargetPath",
+                str(entry["target"]),
+                "-WorkingDirectory",
+                str(entry["workdir"]),
+                "-IconLocation",
+                str(entry["icon"]),
+                "-Description",
+                str(entry.get("description") or hydra_platform.DESKTOP_SHORTCUT_DESCRIPTION),
+            ]
+        )
+    if proc.returncode != 0:
+        detail = (proc.stderr or proc.stdout or "").strip()
+        raise RuntimeError(detail or f"shortcut {kind} exited {proc.returncode}")
+
+
+def probe_installed_python(repo: Path) -> List[str]:
+    """The venv interpreter must be the one the launchers will run."""
+    py = hydra_platform.venv_python(repo)
+    if not py.is_file():
+        return [f"installed python missing: {py}"]
+    code = (
+        "import importlib.metadata as m, sys\n"
+        "print(sys.executable)\n"
+        "print(m.version('hydra-agent'))\n"
+    )
+    proc = subprocess.run(
+        [str(py), "-c", code],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        cwd=str(repo),
+    )
+    if proc.returncode != 0:
+        detail = (proc.stderr or proc.stdout or "").strip().splitlines()
+        tail = detail[-1] if detail else f"exit {proc.returncode}"
+        return [f"installed python could not import hydra-agent: {tail}"]
+    lines = [line.strip() for line in (proc.stdout or "").splitlines() if line.strip()]
+    if len(lines) < 2:
+        return ["installed python did not report its path and package version"]
+    if Path(lines[0]).resolve() != py.resolve():
+        return [f"installed python ran {lines[0]}, expected {py}"]
+    return [f"python {py} (hydra-agent {lines[1]})"]
+
+
+def _dedupe_shortcuts(entries: list) -> list:
+    seen = set()
+    unique = []
+    for entry in entries:
+        key = hydra_platform.shortcut_identity(entry.get("path") or "")
+        if not key or key in seen:
+            continue
+        seen.add(key)
+        unique.append(entry)
+    return unique
+
+
+def _posix_program_dirs(host: str, desktop: Optional[Path]) -> List[Path]:
+    dirs: List[Path] = []
+    if desktop is not None and desktop.is_dir():
+        dirs.append(desktop)
+    menu_parent = hydra_platform.menu_program_path(host).parent
+    if menu_parent.is_dir():
+        dirs.append(menu_parent)
+    if host == "linux":
+        autostart = Path.home() / ".config" / "autostart"
+        if autostart.is_dir():
+            dirs.append(autostart)
+    return dirs
+
+
+def _list_posix_programs(directory: Path) -> List[Path]:
+    found: List[Path] = []
+    try:
+        children = list(directory.iterdir())
+    except OSError:
+        return found
+    for child in children:
+        if child.name.startswith("."):
+            continue
+        kind = hydra_platform.program_kind(child)
+        if kind == "desktop" or (kind in {"app", "command"} and "hydra" in child.name.lower()):
+            found.append(child)
+            continue
+        if not child.is_dir() or kind == "app":
+            continue
+        try:
+            nested = list(child.iterdir())
+        except OSError:
+            continue
+        for grandchild in nested:
+            gkind = hydra_platform.program_kind(grandchild)
+            named = "hydra" in grandchild.name.lower()
+            if gkind == "desktop" or (gkind in {"app", "command"} and named):
+                found.append(grandchild)
+    return found
+
+
+def discover_programs() -> dict:
+    """{'desktop': Path|None, 'menu': Path, 'found': [entry, ...]} for this host."""
+    host = hydra_platform.host_name()
+    if host == "windows":
+        payload = read_shortcuts()
+        desktop = Path(payload["desktop"]) if payload.get("desktop") else None
+        if desktop is not None and not desktop.is_dir():
+            desktop = None
+        found = payload["shortcuts"]
+    else:
+        desktop = hydra_platform.desktop_dir(host)
+        found = []
+        for directory in _posix_program_dirs(host, desktop):
+            for path in _list_posix_programs(directory):
+                try:
+                    found.append(hydra_platform.load_program(path))
+                except (OSError, UnicodeDecodeError, ValueError):
+                    found.append(
+                        {
+                            "path": str(path),
+                            "name": path.name,
+                            "target": "",
+                            "workdir": "",
+                            "icon": "",
+                            "description": "",
+                        }
+                    )
+    return {
+        "desktop": desktop,
+        "menu": hydra_platform.menu_program_path(host),
+        "found": _dedupe_shortcuts(found),
+    }
+
+
+def _write_program(entry: dict) -> None:
+    kind = hydra_platform.program_kind(entry["path"])
+    if kind == "lnk":
+        _apply_shortcut_change("write", entry)
+        return
+    hydra_platform.save_program(entry)
+
+
+def _remove_program(path: str, allowed: dict, host: Optional[str] = None) -> None:
+    ident = hydra_platform.shortcut_identity(path)
+    entry = allowed.get(ident)
+    if entry is None:
+        raise RuntimeError(f"refusing to delete a shortcut the scan did not see: {path}")
+    if not hydra_platform.is_hydra_launcher_shortcut(entry, host):
+        raise RuntimeError(f"refusing to delete non-Hydra shortcut {path}")
+    target = Path(path)
+    if target.is_symlink():
+        target.unlink()
+        return
+    if target.is_dir():
+        if target.suffix.lower() != ".app" or not hydra_platform.is_hydra_mac_app(target):
+            raise RuntimeError(f"refusing to delete directory {path}")
+        shutil.rmtree(target)
+        return
+    if target.suffix.lower() not in {".lnk", ".desktop", ".command"}:
+        raise RuntimeError(f"refusing to delete {path}")
+    if target.exists():
+        target.unlink()
+
+
+def _launcher_marker_problems(repo: Path) -> List[str]:
+    problems = []
+    expected = (
+        ("start_hydra.bat", ".venv\\Scripts\\python.exe"),
+        ("start_hydra.sh", ".venv/bin/python"),
+    )
+    for name, marker in expected:
+        text = (repo / name).read_text(encoding="utf-8")
+        if marker not in text:
+            problems.append(f"{name} does not run the installed .venv python")
+    return problems
+
+
+def refresh_shortcuts(repo: Path, apply: bool) -> tuple:
+    """(log lines, problems). apply rewrites shortcuts, then both paths re-read them."""
+    repo = Path(repo).resolve()
+    host = hydra_platform.host_name()
+    discovered = discover_programs()
+    desktop = discovered["desktop"]
+    menu = discovered["menu"]
+    found = discovered["found"]
+    log: List[str] = []
+    if apply:
+        plan = hydra_platform.plan_shortcut_refresh(found, repo, desktop, host=host, also=[menu])
+        allowed = {hydra_platform.shortcut_identity(entry.get("path")): entry for entry in found}
+        for path in plan["remove"]:
+            _remove_program(path, allowed, host=host)
+            log.append(f"shortcuts: removed {path}")
+        log.append(f"shortcuts: removed {len(plan['remove'])} old shortcut(s)")
+        for entry in plan["write"]:
+            _write_program(entry)
+            log.append(f"shortcuts: wrote {entry['path']}")
+            log.append(f"  target  {entry['target']}")
+            log.append(f"  icon    {entry['icon']}")
+        discovered = discover_programs()
+        found = discovered["found"]
+        desktop = discovered["desktop"]
+    problems = hydra_platform.shortcut_problems(found, repo, desktop, host=host, required=[menu])
+    probe = probe_installed_python(repo)
+    if probe and probe[0].startswith("python "):
+        log.extend(probe)
+    else:
+        problems.extend(probe)
+    problems.extend(_launcher_marker_problems(repo))
+    return log, problems
+
+
+def check_shortcuts(rep: Report, repo: Path) -> None:
+    try:
+        _log, problems = refresh_shortcuts(repo, apply=False)
+    except (OSError, RuntimeError, json.JSONDecodeError, subprocess.SubprocessError) as e:
+        rep.add(FAIL, "shortcut", f"could not read desktop shortcuts ({type(e).__name__})")
+        return
+    if problems:
+        for problem in problems:
+            rep.add(FAIL, "shortcut", problem)
+        return
+    rep.add(OK, "shortcut", "Hydra Trader points at this install")
+
+
+def shortcuts_command(apply: bool, repo: Optional[Path] = None) -> int:
+    repo = Path(repo) if repo is not None else hydra_platform.repo_root()
+    try:
+        log, problems = refresh_shortcuts(repo, apply=apply)
+    except (OSError, RuntimeError, json.JSONDecodeError, subprocess.SubprocessError) as e:
+        print(f"shortcuts: {type(e).__name__}: {e}", file=sys.stderr)
+        return 1
+    for line in log:
+        print(line)
+    for problem in problems:
+        print(f"  FAIL  {problem}")
+    if problems:
+        print("result: old shortcut or install check failed")
+        return 1
+    print("result: desktop shortcut matches this install")
+    return 0
 
 
 LIVE_CONFIRM_PHRASE = "LIVE"
@@ -413,11 +733,10 @@ MIGRATE_LIVE_PATTERNS = (
     "hydra_order_journal.json",
     "hydra_order_journal_backfill.json",
     "hydra_order_journal.json.backup-*",
+    "hydra_preferences.json",
     "hydra_params_*.json",
     "hydra_orders_*.json",
     "competition_results_*.json",
-    "hydra_trades_live.json",
-    "hydra_trades_live.json.migrated",
 )
 _MIGRATE_SKIP_SUFFIXES = (".tmp", ".harness_stash")
 
@@ -650,6 +969,15 @@ def main(argv: Optional[List[str]] = None) -> int:
     run_p.add_argument("agent_args", nargs=argparse.REMAINDER, help="-- then hydra_agent.py flags")
     st = sub.add_parser("setup", help="idempotent first-run steps, then doctor")
     st.add_argument("--no-npm", action="store_true", help="skip the dashboard npm install")
+    sc = sub.add_parser(
+        "shortcuts",
+        help="check the desktop program points at this install; --apply rewrites it",
+    )
+    sc.add_argument(
+        "--apply",
+        action="store_true",
+        help="remove old Hydra shortcuts and write this install over the desktop one",
+    )
     mig = sub.add_parser("migrate", help="move repo-layout state into a profile")
     mig.add_argument("--account", required=True, help="the profile account that owns this state")
     mig.add_argument("--home", default=None, help="HYDRA_HOME to move into")
@@ -659,6 +987,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         return migrate(args)
     if args.command == "setup":
         return setup(args)
+    if args.command == "shortcuts":
+        return shortcuts_command(args.apply)
     if args.command == "run":
         if args.agent_args and args.agent_args[0] == "--":
             args.agent_args = args.agent_args[1:]

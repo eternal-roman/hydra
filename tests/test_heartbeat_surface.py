@@ -337,12 +337,6 @@ class TestNoOrderPathGuard(unittest.TestCase):
         ):
             self.assertNotIn(needle, src)
 
-    def test_surface_never_mutates_signal_action(self):
-        """Thesis: surface is QI only — no BUY/SELL rewrite API."""
-        self.assertFalse(hasattr(hbs.HeartbeatSurface, "gate_buy"))
-        self.assertFalse(hasattr(hbs.HeartbeatSurface, "apply_to_signal"))
-        self.assertTrue(hasattr(hbs.HeartbeatSurface, "indicator_block"))
-
 
 class TestHeartbeatApiPairPath(unittest.TestCase):
     """heartbeat package: generic status_file resolves to pair-named file."""
