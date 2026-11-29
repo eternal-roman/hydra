@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  aiChipLabel,
   AGENT_SWITCH_MAX_FAILURES,
   DEFAULT_LAB_PAIRS,
   engineBelongsToOther,
@@ -126,4 +127,11 @@ test("another account's engine is recognised, not treated as an auth glitch", ()
   assert.equal(engineBelongsToOther({ success: false, code: "engine_not_yours" }), true);
   assert.equal(engineBelongsToOther({ success: false, error: "auth_required" }), false);
   assert.equal(engineBelongsToOther(null), false);
+});
+
+test("the AI chip says what is connected", () => {
+  assert.equal(aiChipLabel({ ai_brain: { provider: "anthropic" } }), "AI: Anthropic");
+  assert.equal(aiChipLabel({ ai_brain: null, ai_providers: ["xai"] }), "AI: companions");
+  assert.equal(aiChipLabel({ ai_providers: [] }), "AI: off");
+  assert.equal(aiChipLabel(null), "AI: off");
 });

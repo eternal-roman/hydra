@@ -2,6 +2,7 @@ import { useState, useEffect, useRef, useCallback } from "react";
 import "./App.css";
 import ResearchTab from "./components/ResearchTab";
 import {
+  aiChipLabel,
   currentDrawdownPct,
   deadManCell,
   finitePct,
@@ -2331,10 +2332,12 @@ export function HydraDashboard({ jwtToken, onLogout, keysStatus = "", role = "" 
               row of controls. QuantumIcon uses COLORS.text (near-white) when
               the brain is active so it pops cleanly against the blue-tinted
               pill background instead of blending with the blue border/text. */}
-          <div title={aiBrain
-                ? "Market Quant + Risk Manager + Grok Strategist are reasoning over engine signals."
-                : "Pure engine execution — no AI brain attached. Signals run straight from the engine to the order layer."}
-               style={{ padding: "0 14px", minHeight: 38, borderRadius: 4,
+          <button type="button" onClick={() => setActiveTab("SETTINGS")}
+               aria-label={`${aiChipLabel(state)}. Open AI settings.`}
+               title={aiBrain
+                ? "The AI brain reviews engine signals: it may veto or turn an entry into an exit, never open one. Click for AI settings."
+                : "No AI brain: the deterministic guardrails (R1-R11) still check every signal. Click to connect a provider or an agent."}
+               style={{ padding: "0 14px", minHeight: 38, borderRadius: 4, cursor: "pointer",
                         fontSize: 12, fontWeight: 700, fontFamily: mono,
                         display: "inline-flex", alignItems: "center", gap: 8,
                         background: aiBrain ? `${COLORS.blue}18` : "transparent",
@@ -2343,8 +2346,8 @@ export function HydraDashboard({ jwtToken, onLogout, keysStatus = "", role = "" 
                         textTransform: "uppercase", letterSpacing: "0.1em" }}>
             <QuantumIcon active={!!aiBrain} size={22}
                          color={aiBrain ? COLORS.text : COLORS.textDim} />
-            {aiBrain ? "AI Brain" : "Engine Only"}
-          </div>
+            {aiChipLabel(state)}
+          </button>
           <ConnectionStatus connected={connected} tick={tick} />
           {/* Paper/demo sessions were visually indistinguishable from live —
               and in paper mode the Total Balance card shows the REAL Kraken
@@ -3643,6 +3646,7 @@ function SettingsSurface({
   const [liveConfirm, setLiveConfirm] = useState("");
   const [launching, setLaunching] = useState(false);
   const launchModes = launchModesFor(isAdmin ? "admin" : role);
+  const [aiKeys, setAiKeys] = useState({});
   const followingChild = !!wsUrl && !!defaultWsUrl && wsUrl !== defaultWsUrl;
 
   // v2.27.6: pass objects to wsSend (sendMessage JSON.stringifies + auth).
@@ -3651,6 +3655,13 @@ function SettingsSurface({
   useEffect(() => {
     const onSave = (ev) => {
       const msg = ev.detail || {};
+      if (msg.exchange === "anthropic" || msg.exchange === "xai") {
+        const label = msg.exchange === "anthropic" ? "Anthropic" : "xAI";
+        setStatus(msg.success
+          ? { type: "success", msg: `${label} key saved (${msg.hint || "encrypted"}). Restart the agent to load it.` }
+          : { type: "error", msg: msg.error || `${label} key was not saved` });
+        return;
+      }
       const exchange = msg.exchange === "coinbase" ? "coinbase" : "kraken";
       if (exchange === "coinbase") setSavingCoinbase(false);
       else setSaving(false);
@@ -3775,6 +3786,23 @@ function SettingsSurface({
       if (coinbase) setSavingCoinbase(settle);
       else setSaving(settle);
     }, 8000);
+  };
+
+  const handleSaveAiKey = (provider) => {
+    const key = (aiKeys[provider] || "").trim();
+    if (!key) return;
+    setStatus(null);
+    const ok = wsSend({
+      type: "save_keys",
+      jwt: localStorage.getItem("hydra_jwt"),
+      exchange: provider,
+      api_secret: key,
+    });
+    if (!ok) {
+      setStatus({ type: "error", msg: "WebSocket not connected" });
+      return;
+    }
+    setAiKeys((k) => ({ ...k, [provider]: "" }));
   };
 
   const handleChangePassword = () => {
@@ -3996,9 +4024,33 @@ function SettingsSurface({
           )}
         </div>
 
+        <div style={{ backgroundColor: "#0f0f11", padding: "16px", borderRadius: "6px", border: `1px solid ${COLORS.panelBorder}` }}>
+          <h3 style={{ fontSize: "18px", color: COLORS.risk, fontWeight: "600", marginBottom: "8px" }}>5. AI (optional)</h3>
+          <p style={{ fontSize: "14px", color: COLORS.textDim, marginBottom: "12px", lineHeight: 1.5 }}>
+            Trading does not need AI. A provider key powers the brain (it may veto or exit, never open) and the companions. It is stored encrypted for this account and loaded when the agent starts; a key already in the environment wins.
+          </p>
+          <div style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
+            {[["anthropic", "Anthropic API key", "sk-ant-..."], ["xai", "xAI API key", "xai-..."]].map(([id, label, ph]) => (
+              <div key={id} style={{ display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap" }}>
+                <label htmlFor={`ai-${id}`} style={{ fontSize: "12px", color: COLORS.textDim, minWidth: 130 }}>{label}</label>
+                <input id={`ai-${id}`} type="password" value={aiKeys[id] || ""} autoComplete="off"
+                  onChange={e => setAiKeys(k => ({ ...k, [id]: e.target.value }))} placeholder={ph}
+                  style={{ flex: "1 1 200px", backgroundColor: COLORS.bg, border: `1px solid ${COLORS.panelBorder}`, borderRadius: "4px", padding: "8px 12px", color: COLORS.text, outline: "none" }} />
+                <button onClick={() => handleSaveAiKey(id)} disabled={!aiKeys[id]} style={{
+                  padding: "8px 14px", backgroundColor: `${COLORS.risk}33`, color: COLORS.risk, borderRadius: "4px",
+                  fontWeight: "500", border: "none", cursor: aiKeys[id] ? "pointer" : "not-allowed", opacity: aiKeys[id] ? 1 : 0.5,
+                }}>Save</button>
+              </div>
+            ))}
+          </div>
+          <p style={{ fontSize: "13px", color: COLORS.textDim, margin: "16px 0 0", lineHeight: 1.5 }}>
+            Or connect your own agent app (Claude Code or Claude Desktop) on your own plan, with no key stored here: run <code>python hydra_mcp.py --print-config</code> and add the line it prints. Its tools are read-only.
+          </p>
+        </div>
+
         {isAdmin && (
           <div style={{ backgroundColor: "#0f0f11", padding: "16px", borderRadius: "6px", border: `1px solid ${COLORS.panelBorder}` }}>
-            <h3 style={{ fontSize: "18px", color: COLORS.text, fontWeight: "600", marginBottom: "8px" }}>5. Add an account</h3>
+            <h3 style={{ fontSize: "18px", color: COLORS.text, fontWeight: "600", marginBottom: "8px" }}>6. Add an account</h3>
             <p style={{ fontSize: "14px", color: COLORS.textDim, marginBottom: "16px", lineHeight: 1.5 }}>
               Adds a person on this machine. They are a user, not an admin. They sign in with this name. You cannot set their Kraken keys or change their password from here.
             </p>

@@ -6644,6 +6644,13 @@ class HydraAgent:
             "paper": bool(getattr(self, "paper", False)),
             "demo": bool(getattr(self, "demo", False)),
             "platform": hydra_platform.platform_fact(),
+            # Which AI providers this process holds a key for (presence only;
+            # never the key). Drives the header AI chip.
+            "ai_providers": [
+                name
+                for name, env in (("anthropic", "ANTHROPIC_API_KEY"), ("xai", "XAI_API_KEY"))
+                if os.environ.get(env)
+            ],
             # L1 (v2.35.2): the dashboard footer shows what is installed, not a
             # hardcoded pin. None in demo or before a preflight ran.
             "kraken_cli": {
@@ -7322,6 +7329,8 @@ def main():
     if not args.paper and not args.demo:
         print("  Dead man's switch will be active.")
     if args.user and not args.demo:
+        # The account's own AI keys (Settings), unless the environment has them.
+        hydra_auth.apply_ai_keys_for_username(args.user)
         keys = hydra_auth.get_api_keys_by_username(args.user, "kraken")
         if keys:
             os.environ["KRAKEN_API_KEY"] = keys["api_key"]

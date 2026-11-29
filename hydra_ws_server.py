@@ -51,7 +51,9 @@ def peer_is_local(websocket) -> bool:
 # Kraken key material is one base64-ish token. A Coinbase secret is an
 # EC PEM stored on one quoted line. Neither form is logged.
 _KRAKEN_ENV_VALUE = re.compile(r"^[A-Za-z0-9+/=_-]+$")
-_PROFILE_EXCHANGES = frozenset({"kraken", "coinbase"})
+_PROFILE_EXCHANGES = frozenset({"kraken", "coinbase", "anthropic", "xai"})
+_AI_PROVIDERS = frozenset({"anthropic", "xai"})
+_AI_KEY_VALUE = re.compile(r"^[A-Za-z0-9_-]{20,300}$")
 
 
 # One username rule for setup, add-account and the CLI (M3, v2.35.1).
@@ -508,8 +510,10 @@ class DashboardBroadcaster:
         if exchange not in _PROFILE_EXCHANGES:
             return {
                 "success": False,
-                "error": "Hydra saves Kraken and Coinbase profiles only",
+                "error": "Hydra saves Kraken, Coinbase, Anthropic and xAI keys only",
             }
+        if exchange in _AI_PROVIDERS:
+            return self._save_ai_key(user_id, exchange, api_secret)
         if not api_key or not api_secret:
             return {
                 "success": False,
@@ -636,6 +640,33 @@ class DashboardBroadcaster:
                 probe.close()
             return port
         return None
+
+    def _save_ai_key(self, user_id: int, provider: str, key) -> dict:
+        """Store an AI provider key encrypted; api_key keeps a masked hint only."""
+        key = key.strip() if isinstance(key, str) else ""
+        if not _AI_KEY_VALUE.fullmatch(key):
+            return {
+                "success": False,
+                "error": "That does not look like an API key (letters, digits, - and _ only).",
+                "exchange": provider,
+            }
+        hint = f"{key[:7]}...{key[-4:]}"
+        if not hydra_auth.encryption_ready() or not hydra_auth.save_api_keys(
+            user_id, provider, hint, key
+        ):
+            return {
+                "success": False,
+                "error": "Encryption key is unusable. Sign-in works; the key was not saved.",
+                "exchange": provider,
+            }
+        return {
+            "success": True,
+            "exchange": provider,
+            "hint": hint,
+            "env_saved": False,
+            "account_saved": True,
+            "restart_required": True,
+        }
 
     def _handle_start_agent(self, payload: dict) -> dict:
         """Start an agent for the signed-in account (H1, v2.35.1).

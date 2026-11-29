@@ -124,3 +124,18 @@ export function labHasHistory(coverageData, pair) {
 export function labRunSettled(doneMsg, errorMsg, labResult) {
   return !!(doneMsg || errorMsg || (labResult && labResult.success === false));
 }
+
+// ─── AI chip (L7, v2.37 track) ─────────────────────────────────────────
+
+const AI_LABELS = { anthropic: "Anthropic", xai: "xAI" };
+
+/** Header chip text for the AI layer: brain, companions only, or off. */
+export function aiChipLabel(state) {
+  const brain = state && state.ai_brain;
+  if (brain && brain.provider) {
+    return `AI: ${AI_LABELS[brain.provider] || brain.provider}`;
+  }
+  const providers = (state && Array.isArray(state.ai_providers)) ? state.ai_providers : [];
+  if (providers.length) return "AI: companions";
+  return "AI: off";
+}

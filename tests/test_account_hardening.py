@@ -512,3 +512,52 @@ class TestEngineScope(unittest.TestCase):
         self.assertEqual(_home_user(agent(None)), DEFAULT_USER_ID)
         self.assertEqual(_home_user(agent("../etc")), DEFAULT_USER_ID)
         self.assertEqual(_home_user(SimpleNamespace()), DEFAULT_USER_ID)
+
+
+class TestAiProviderKeys(unittest.TestCase):
+    """v2.37 track: AI keys saved from Settings, encrypted, loaded at start."""
+
+    def test_save_encrypted_hint_only_and_env_wins(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            r = _run(
+                _env(Path(tmp)),
+                _SETUP + "import os, sqlite3\n"
+                "H = hydra_ws_server.DashboardBroadcaster\n"
+                "key = 'sk-ant-api03-' + 'A' * 40 + 'wxyz'\n"
+                "ack = H._handle_save_keys(b, {'jwt': adm, 'exchange': 'anthropic', 'api_secret': key})\n"
+                "assert ack['success'] and ack['hint'] == 'sk-ant-...wxyz', ack\n"
+                "assert key not in json.dumps(ack)\n"
+                "row = sqlite3.connect(hydra_auth.DB_PATH).execute(\n"
+                "    \"SELECT api_key, api_secret_encrypted FROM api_keys WHERE exchange='anthropic'\").fetchone()\n"
+                "assert row[0] == 'sk-ant-...wxyz' and key not in row[1], row\n"
+                "os.environ.pop('ANTHROPIC_API_KEY', None)\n"
+                "os.environ['XAI_API_KEY'] = 'already-set'\n"
+                "hydra_auth.apply_saved_profile_to_environ()\n"
+                "assert os.environ['ANTHROPIC_API_KEY'] == key\n"
+                "assert os.environ['XAI_API_KEY'] == 'already-set'\n"
+                "os.environ['ANTHROPIC_API_KEY'] = 'from-env'\n"
+                "assert hydra_auth.apply_ai_keys_for_username('auditor') == []\n"
+                "assert os.environ['ANTHROPIC_API_KEY'] == 'from-env'\n"
+                "bad = H._handle_save_keys(b, {'jwt': adm, 'exchange': 'xai', 'api_secret': 'short'})\n"
+                "assert bad['success'] is False, bad\n"
+                "bad = H._handle_save_keys(b, {'jwt': adm, 'exchange': 'xai', 'api_secret': 'x' * 30 + ';rm'})\n"
+                "assert bad['success'] is False, bad\n"
+                "print('OK')\n",
+            )
+            self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+            self.assertNotIn("AAAAAAAAAA", r.stdout)
+
+    def test_a_users_own_ai_key_loads_for_their_engine(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            r = _run(
+                _env(Path(tmp)),
+                _SETUP + "import os\n"
+                "assert hydra_auth.create_user('bob', 'bob-pass-01', 'user')\n"
+                "bob = hydra_auth.get_user('bob')\n"
+                "assert hydra_auth.save_api_keys(bob['id'], 'xai', 'xai-...abcd', 'xai-' + 'B' * 30)\n"
+                "os.environ.pop('XAI_API_KEY', None)\n"
+                "assert hydra_auth.apply_ai_keys_for_username('bob') == ['xai']\n"
+                "assert os.environ['XAI_API_KEY'].startswith('xai-B')\n"
+                "print('OK')\n",
+            )
+            self.assertEqual(r.returncode, 0, r.stderr + r.stdout)

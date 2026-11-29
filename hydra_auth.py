@@ -627,6 +627,31 @@ def apply_saved_profile_to_environ() -> None:
             os.environ[key_name] = saved["api_key"]
         if not os.environ.get(secret_name):
             os.environ[secret_name] = saved["api_secret"]
+    apply_ai_keys_to_environ(user_id)
+
+
+# AI provider keys saved from Settings (v2.37 track). Stored like exchange
+# keys: the key itself encrypted in api_secret_encrypted, a masked hint in
+# api_key. Loaded into the process at start; a variable already set wins.
+AI_PROVIDER_ENV = {"anthropic": "ANTHROPIC_API_KEY", "xai": "XAI_API_KEY"}
+
+
+def apply_ai_keys_to_environ(user_id: int) -> list:
+    """Load one account's saved AI keys; existing variables win. Returns providers loaded."""
+    loaded = []
+    for provider, env_name in AI_PROVIDER_ENV.items():
+        if os.environ.get(env_name):
+            continue
+        saved = get_api_keys(user_id, provider)
+        if saved and saved.get("api_secret"):
+            os.environ[env_name] = saved["api_secret"]
+            loaded.append(provider)
+    return loaded
+
+
+def apply_ai_keys_for_username(username: str) -> list:
+    user = get_user(username)
+    return apply_ai_keys_to_environ(user["id"]) if user else []
 
 
 def setup_pending() -> bool:
