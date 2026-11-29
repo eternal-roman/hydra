@@ -82,6 +82,54 @@ jobs:
       - name: Run live-execution harness (mock)
         run: python tests/live_harness/harness.py --mode mock
 
+  logic-tests:
+    name: Logic Tests (Python)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      matrix:
+        python-version: ["3.11", "3.12"]
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Install Python dependencies
+        run: pip install -r requirements.txt
+
+      - name: Import production modules
+        run: |
+          python -c "import hydra_engine"
+          python -c "import hydra_tuner"
+          python -c "import hydra_brain"
+          python -c "import hydra_derivatives_stream"
+          python -c "import hydra_quant_rules"
+          python -c "import hydra_agent"
+          python -c "import hydra_flywheel"
+          python -c "import hydra_history_store"
+          python -c "import hydra_backtest"
+
+      - name: Wilder RSI and ATR reference
+        run: python -m pytest tests/test_wilder_reference.py -q --tb=short
+
+      - name: Trading logic
+        run: python -m pytest tests/test_engine.py tests/test_exit_guarantees.py tests/test_position_caps.py tests/test_fill_trueup.py tests/test_kelly_edge.py tests/test_warmup_unified.py tests/test_pr_e_quant_crosspair.py tests/test_remediation_loose_ends.py tests/test_hold_through.py tests/test_money_safety_gates.py tests/test_quant_rules.py tests/test_go_live_invariants.py -q --tb=short
+
+      - name: SQLite history store and backtest source
+        run: python -m pytest tests/test_history_store.py tests/test_history_store_migrations.py tests/test_backtest_sqlite_source.py tests/test_bootstrap_history.py tests/test_refresh_history.py tests/test_walk_forward.py tests/test_walk_forward_folds.py -q --tb=short
+
+      - name: Go-live invariants
+        run: |
+          python scripts/go_live_gates.py --invariants-only
+          if [ -f hydra_history.sqlite ]; then
+            python scripts/go_live_gates.py
+          else
+            echo "No operator hydra_history.sqlite in this checkout. The 90d archive matrix was not run. The invariant check above did run."
+          fi
+
   dashboard-build:
     name: Dashboard Build (Node)
     runs-on: ubuntu-latest
