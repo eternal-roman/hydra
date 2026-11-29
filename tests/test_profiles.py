@@ -503,17 +503,18 @@ def test_reinstall_leaves_a_repo_profile_byte_for_byte(tmp_path, monkeypatch, ca
 
 
 def test_reinstall_keeps_a_runtime_only_profile(tmp_path, monkeypatch, capsys):
-    """A profile that lives only in the runtime directory is not shadowed by an empty repo DB."""
+    """A profile that lives only in the runtime directory is not shadowed by an empty repo DB.
+
+    The plant sits in this host's runtime directory. CI runs this file on
+    Linux, where that directory is ``$XDG_CONFIG_HOME/hydra``, and on
+    Windows, where it is ``%APPDATA%\\Hydra``.
+    """
     repo = tmp_path / "repo"
     repo.mkdir()
     (repo / "dashboard").mkdir()
     (repo / "start_hydra.bat").write_text("@echo off\r\n", encoding="utf-8")
     (repo / "start_hydra.sh").write_text("#!/bin/sh\n", encoding="utf-8")
-    runtime = tmp_path / "app" / "Hydra"
-    _plant_sqlite(runtime / "hydra_users.db", "runtime-keeper")
-    (runtime / "hydra_auth_state.json").write_bytes(b'{"jwt_secret":"rt","encryption_key":"rt"}\n')
-    (runtime / ".env").write_bytes(b"EXAMPLE=rt\n")
-    before = _tree_bytes(runtime)
+    host = hydra_platform.host_name()
     stale = {
         "APPDATA": str(tmp_path / "app"),
         "XDG_CONFIG_HOME": str(tmp_path / "xdg"),
@@ -521,11 +522,16 @@ def test_reinstall_keeps_a_runtime_only_profile(tmp_path, monkeypatch, capsys):
         "HYDRA_AUTH_STATE_PATH": str(repo / "hydra_auth_state.json"),
         "HYDRA_ENV_PATH": str(repo / ".env"),
     }
-    text = hydra_platform.export_lines("cmd", repo=repo, environ=stale, host="windows")
+    runtime = hydra_platform.runtime_dir(host=host, environ=stale)
+    _plant_sqlite(runtime / "hydra_users.db", "runtime-keeper")
+    (runtime / "hydra_auth_state.json").write_bytes(b'{"jwt_secret":"rt","encryption_key":"rt"}\n')
+    (runtime / ".env").write_bytes(b"EXAMPLE=rt\n")
+    before = _tree_bytes(runtime)
+    text = hydra_platform.export_lines("sh", repo=repo, environ=stale, host=host)
     assert str(runtime / "hydra_users.db") in text
     assert str(repo / "hydra_users.db") not in text
     fixed = dict(stale)
-    hydra_platform.apply_runtime_secret_env(environ=fixed, repo=repo, host="windows")
+    hydra_platform.apply_runtime_secret_env(environ=fixed, repo=repo, host=host)
     assert fixed["HYDRA_AUTH_DB_PATH"] == str(runtime / "hydra_users.db")
     assert fixed["HYDRA_AUTH_STATE_PATH"] == str(runtime / "hydra_auth_state.json")
     assert fixed["HYDRA_ENV_PATH"] == str(runtime / ".env")
@@ -604,12 +610,14 @@ def test_first_use_creates_the_runtime_profile_not_a_repo_shadow(tmp_path):
         "import hydra_platform\n"
         "from pathlib import Path\n"
         f"repo = Path({str(repo)!r})\n"
-        f"app = Path({str(app)!r})\n"
+        f"work = Path({str(work)!r})\n"
         "hydra_platform.repo_root = lambda: repo\n"
         "import hydra_auth\n"
         "db = Path(hydra_auth.DB_PATH)\n"
-        "assert app in db.parents, str(db)\n"
+        "runtime = hydra_platform.runtime_dir()\n"
+        "assert db.parent == runtime, str(db)\n"
         "assert repo not in db.parents, str(db)\n"
+        "assert work not in db.parents, str(db)\n"
         "hydra_auth.init_db()\n"
         "_ = hydra_auth.SECRET_KEY\n"
         "import sqlite3\n"
@@ -633,7 +641,7 @@ def test_first_use_creates_the_runtime_profile_not_a_repo_shadow(tmp_path):
         timeout=60,
     )
     assert r.returncode == 0, r.stderr + r.stdout
-    runtime = app / "Hydra"
+    runtime = hydra_platform.runtime_dir(environ=env)
     assert (runtime / "hydra_users.db").is_file()
     assert (runtime / "hydra_auth_state.json").is_file()
     assert not (repo / "hydra_users.db").exists()

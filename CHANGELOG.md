@@ -6,6 +6,15 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ---
 
+## [2.37.1] — 2026-11-29
+
+### Fixed
+
+- **Each mode control is its own beveled box (`ModeToggle`, `index.css`).** LIVE, PAPER, and DEMO no longer share a border, so selecting one does not leave an outline on the others.
+- **A missing secret path no longer hides the profile that exists (`active_secret_path`).** An override wins only when that file is already there. A path that names nothing falls through to the repo profile, or to this host's runtime directory when the repo has none. `hydra setup` and the launcher export follow that same path. A reinstall does not copy or delete the profile.
+- **This machine can list saved sign-in names (`local_profiles`).** The card fills the username and leaves the password empty for the browser password manager. Reset, first-run entry, and adding a non-admin user stay on loopback. A remote socket gets a fixed reply and never reaches those handlers.
+- **The dashboard handshake comment matches the wire.** On accept, the server replays the last tick before `auth_ack`. The client drops that replay, so a sign-in after a tick has been published waits for the next broadcast.
+
 ## [2.37.0] — 2026-11-29
 
 ### Added
