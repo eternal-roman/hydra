@@ -216,22 +216,34 @@ def test_terminal_event_finds_a_row_that_still_has_no_txid():
 
 
 def test_silence_through_the_grace_window_means_not_accepted():
+    """A quiet stream that was up for the whole grace window rejects.
+
+    The clock stays above zero. Subtracting the grace window from a live
+    monotonic() is non-positive on a freshly booted CI runner, and a
+    non-positive stream start is the unset-start sentinel, so the row
+    correctly stays PLACED.
+    """
     agent = _agent()
     stream = agent.execution_stream
-    stream._started_at = time.monotonic() - 10.0  # connected before the send
+    clock = {"t": UNCONFIRMED_PLACEMENT_GRACE_S + 1_000.0}
+
+    def monotonic():
+        return clock["t"]
+
     placed = []
     with (
         mock.patch("hydra_agent.time.sleep"),
+        mock.patch("hydra_agent.time.monotonic", side_effect=monotonic),
         mock.patch.object(KrakenCLI, "_run", side_effect=_timeout_run(placed)),
     ):
+        stream._started_at = monotonic() - 10.0
         _place_buy(agent)
-    uref = placed[0]
-    row = agent.order_journal[-1]
-    agent._resolve_unconfirmed_placements()
-    assert row["lifecycle"]["state"] == "PLACED"  # still inside the window
-    agent._unconfirmed_since[uref] -= UNCONFIRMED_PLACEMENT_GRACE_S + 1.0
-    stream._started_at = agent._unconfirmed_since[uref] - 1.0  # still before the send
-    agent._resolve_unconfirmed_placements()
+        uref = placed[0]
+        row = agent.order_journal[-1]
+        agent._resolve_unconfirmed_placements()
+        assert row["lifecycle"]["state"] == "PLACED"
+        clock["t"] += UNCONFIRMED_PLACEMENT_GRACE_S + 1.0
+        agent._resolve_unconfirmed_placements()
     assert row["lifecycle"]["state"] == "REJECTED"
     assert agent.engines[PAIR].position.size == 0.0
     assert agent._resting_entry(PAIR) is None

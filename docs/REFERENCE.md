@@ -31,6 +31,7 @@ Modules, env flags and state files, kept out of CLAUDE.md so they load on demand
 | flywheel | `hydra_flywheel.py` | paper capital allocator (CLI-only, NO live order path, not wired into agent capital): signal-driven daily trend ensemble + carry monitor + cash; **only** the legacy engine sleeve is evidence-gated (0% until `validation_results.json` clears). Research tools: `tools/flywheel_validation.py`, `tools/carry_backtest.py`, `tools/trend_backtest.py` (trend/carry JSONs are research-only) |
 | streams | `hydra_streams.py` | `BaseStream` + Candle/Ticker/Book/Balance/Execution WS streams (kraken CLI subprocesses) |
 | kraken_cli | `hydra_kraken_cli.py` | `KrakenCLI` wrapper: WSL on Windows, `kraken` on PATH on Linux and macOS (pin + flag notes in docstring; `forward_credentials`) |
+| coinbase_key | `hydra_coinbase_key.py` | Coinbase view-key name and PEM check. No auth import, no network, no file write |
 | ws_server | `hydra_ws_server.py` | dashboard WS: `DashboardBroadcaster`, auth handshake, `hydra_ws_token.json`; JWT when `HYDRA_PRODUCTION=1` |
 | auth | `hydra_auth.py` | users DB + JWT/session; secrets persist in `hydra_auth_state.json` (env overrides) |
 | history_store | `hydra_history_store.py` | canonical OHLC sqlite (`hydra_history.sqlite`) for backtest/research — not for trading decisions |

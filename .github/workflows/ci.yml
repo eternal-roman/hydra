@@ -173,7 +173,7 @@ jobs:
       - name: Install Python dependencies
         run: pip install -r requirements.txt
 
-      # Product layer: indicators, Wilder, trading rules, backtest, SQLite.
+      # Product layer: indicators, Wilder, and trading rules.
 
       - name: Run engine test suite
         run: python -m pytest tests/test_engine.py -q --tb=line

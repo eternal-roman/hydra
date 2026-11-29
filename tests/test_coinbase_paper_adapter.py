@@ -37,8 +37,25 @@ def test_kraken_key_is_not_a_coinbase_view_key():
     raise AssertionError("a Kraken-shaped key was accepted as Coinbase")
 
 
+def test_paper_status_does_not_load_auth(tmp_path, monkeypatch):
+    monkeypatch.setenv("HYDRA_AUTH_DB_PATH", str(tmp_path / "users.db"))
+    monkeypatch.setenv("HYDRA_AUTH_STATE_PATH", str(tmp_path / "state.json"))
+    already = "hydra_auth" in sys.modules
+    paper_status(_NAME, _PEM)
+    if not already:
+        assert "hydra_auth" not in sys.modules
+        assert "hydra_ws_server" not in sys.modules
+    assert not (tmp_path / "users.db").exists()
+    assert not (tmp_path / "state.json").exists()
+
+
 def test_adapter_source_has_no_network_client():
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    text = open(os.path.join(root, "hydra_coinbase_paper.py"), encoding="utf-8").read()
+    paper = open(os.path.join(root, "hydra_coinbase_paper.py"), encoding="utf-8").read()
+    key = open(os.path.join(root, "hydra_coinbase_key.py"), encoding="utf-8").read()
     for banned in ("api.coinbase.com", "urllib", "requests", "socket"):
-        assert banned not in text
+        assert banned not in paper
+        assert banned not in key
+    for banned in ("hydra_ws_server", "hydra_auth"):
+        assert banned not in paper
+        assert banned not in key
