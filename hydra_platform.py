@@ -281,6 +281,8 @@ def stranded_live_state(profile: Path, repo: Optional[Path] = None) -> list:
     """
     if (Path(profile) / "hydra_session_snapshot.json").exists():
         return []
+    if moved_state_target("live", repo=repo) is not None:
+        return []
     root = _root(repo)
     return [name for name in LEGACY_LIVE_FILES if (root / name).exists()]
 
@@ -298,14 +300,56 @@ def agent_state_dir(mode: str, repo: Optional[Path] = None) -> Optional[Path]:
     return legacy_state_dir(mode, repo=repo)
 
 
-def legacy_state_dir(mode: str, repo: Optional[Path] = None) -> Optional[Path]:
-    """The repo-layout state directory for ``mode``, ignoring any profile."""
+STATE_MOVED_NAME = "hydra_state_moved.json"
+
+
+def repo_state_dir(mode: str, repo: Optional[Path] = None) -> Optional[Path]:
+    """Where ``mode``'s state sat in the repo layout (live: root, paper: .hydra-paper)."""
     root = _root(repo)
     if mode == "live":
         return root
     if mode == "paper":
         return root / PAPER_STATE_DIR_NAME
     return None
+
+
+def moved_state_target(mode: str, repo: Optional[Path] = None) -> Optional[Path]:
+    """The profile `hydra migrate` moved ``mode``'s repo state to, or None.
+
+    `hydra migrate` leaves STATE_MOVED_NAME where the state used to be, so a
+    launcher still using the repo layout (start_hydra's watchdog) follows the
+    state instead of starting flat beside an empty directory. A marker whose
+    target is gone is ignored.
+    """
+    # Tests and the live harness build agents on the repo layout; following
+    # an operator's marker would point them at real live state.
+    if os.environ.get("HYDRA_IGNORE_STATE_MARKER") == "1":
+        return None
+    old = repo_state_dir(mode, repo=repo)
+    if old is None:
+        return None
+    try:
+        body = json.loads((old / STATE_MOVED_NAME).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(body, dict) or body.get("mode") != mode:
+        return None
+    target = body.get("to")
+    if not isinstance(target, str) or not target:
+        return None
+    path = Path(target)
+    return path if path.is_dir() else None
+
+
+def legacy_state_dir(mode: str, repo: Optional[Path] = None) -> Optional[Path]:
+    """The repo-layout state directory for ``mode``, ignoring HYDRA_STATE_DIR.
+
+    Follows a `hydra migrate` marker when one is present.
+    """
+    moved = moved_state_target(mode, repo=repo)
+    if moved is not None:
+        return moved
+    return repo_state_dir(mode, repo=repo)
 
 
 def agent_lock_path(

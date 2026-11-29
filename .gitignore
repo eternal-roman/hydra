@@ -20,6 +20,8 @@ dashboard/public/hydra_ws_token_*.json
 # v2.35.1: advisory "an agent is using this state directory" marker.
 hydra_agent.lock
 hydra_agent.lock.tmp
+# `hydra migrate` redirect marker (points at the operator's profile).
+hydra_state_moved.json
 hydra_auth_state.json
 hydra_auth_state.json.tmp
 

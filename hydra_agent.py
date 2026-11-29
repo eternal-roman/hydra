@@ -232,6 +232,11 @@ def state_dir_for_mode(paper: bool) -> str:
     if override is not None:
         os.makedirs(override, exist_ok=True)
         return str(override)
+    # `hydra migrate` left a marker where this mode's state used to be: follow
+    # it, so the repo-layout launchers never start flat after a migration.
+    moved = hydra_platform.moved_state_target("paper" if paper else "live")
+    if moved is not None:
+        return str(moved)
     root = os.path.dirname(os.path.abspath(__file__))
     if not paper:
         return root

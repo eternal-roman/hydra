@@ -261,3 +261,94 @@ def test_settings_refuses_an_empty_live_profile_beside_repo_live_state(tmp_path)
         [sys.executable, "-c", script], env=env, capture_output=True, text=True, timeout=120
     )
     assert r.returncode == 0, r.stderr + r.stdout
+
+
+class TestMigrate:
+    @pytest.fixture
+    def repo(self, clean_env, tmp_path, monkeypatch):
+        monkeypatch.delenv("HYDRA_IGNORE_STATE_MARKER", raising=False)
+        monkeypatch.setattr(hydra_cli, "_port_in_use", lambda port: False)
+        repo = tmp_path / "repo"
+        (repo / ".hydra-paper").mkdir(parents=True)
+        (repo / "hydra_session_snapshot.json").write_text(json.dumps({"paper": False, "v": 1}))
+        (repo / "hydra_order_journal.json").write_text("[]")
+        (repo / "hydra_params_BTC_USD.json").write_text("{}")
+        (repo / "hydra_history.sqlite").write_text("shared")
+        (repo / ".hydra-paper" / "hydra_session_snapshot.json").write_text(
+            json.dumps({"paper": True})
+        )
+        (repo / ".hydra-paper" / "hydra_order_journal.json").write_text("[]")
+        return repo
+
+    def test_dry_run_moves_nothing(self, repo, tmp_path):
+        plan = hydra_cli.plan_migrate("jon", home=str(tmp_path / "home"), repo=repo)
+        names = {p.name for p, _ in plan["live"]["files"]}
+        assert names == {
+            "hydra_session_snapshot.json",
+            "hydra_order_journal.json",
+            "hydra_params_BTC_USD.json",
+        }
+        assert len(plan["paper"]["files"]) == 2
+        assert (repo / "hydra_session_snapshot.json").exists()
+        assert not (tmp_path / "home").exists()
+
+    def test_apply_moves_verifies_and_leaves_a_marker(self, repo, tmp_path):
+        home = tmp_path / "home"
+        plan = hydra_cli.plan_migrate("jon", home=str(home), repo=repo)
+        hydra_cli.apply_migrate(plan, "jon", home, repo=repo)
+        live = home / "profiles" / "jon" / "live"
+        assert json.loads((live / "hydra_session_snapshot.json").read_text())["v"] == 1
+        assert not (repo / "hydra_session_snapshot.json").exists()
+        assert (repo / "hydra_history.sqlite").exists()  # shared store stays
+        assert list((home / "backup").glob("*/live/hydra_session_snapshot.json"))
+        assert hydra_platform.legacy_state_dir("live", repo=repo) == live.resolve()
+        assert (
+            hydra_platform.legacy_state_dir("paper", repo=repo)
+            == (home / "profiles" / "jon" / "paper").resolve()
+        )
+        assert hydra_platform.stranded_live_state(tmp_path / "other", repo=repo) == []
+        again = hydra_cli.plan_migrate("jon", home=str(home), repo=repo)
+        assert again["live"]["files"] == [] and "already moved" in again["live"]["note"]
+
+    def test_marker_is_ignored_under_tests(self, repo, tmp_path, monkeypatch):
+        home = tmp_path / "home"
+        hydra_cli.apply_migrate(
+            hydra_cli.plan_migrate("jon", home=str(home), repo=repo), "jon", home, repo=repo
+        )
+        monkeypatch.setenv("HYDRA_IGNORE_STATE_MARKER", "1")
+        assert hydra_platform.legacy_state_dir("live", repo=repo) == repo
+
+    def test_refuses_a_snapshot_in_the_wrong_mode(self, repo, tmp_path):
+        (repo / "hydra_session_snapshot.json").write_text(json.dumps({"paper": True}))
+        with pytest.raises(hydra_cli.RunError, match="paper=True"):
+            hydra_cli.plan_migrate("jon", home=str(tmp_path / "home"), repo=repo)
+
+    def test_refuses_while_an_agent_runs(self, repo, tmp_path, monkeypatch):
+        (repo / hydra_platform.AGENT_LOCK_NAME).write_text(
+            json.dumps({"pid": os.getppid(), "host": __import__("socket").gethostname()})
+        )
+        with pytest.raises(hydra_cli.RunError, match="Stop it first"):
+            hydra_cli.plan_migrate("jon", home=str(tmp_path / "home"), repo=repo)
+        (repo / hydra_platform.AGENT_LOCK_NAME).unlink()
+        monkeypatch.setattr(hydra_cli, "_port_in_use", lambda port: True)
+        with pytest.raises(hydra_cli.RunError, match="8765"):
+            hydra_cli.plan_migrate("jon", home=str(tmp_path / "home"), repo=repo)
+
+    def test_refuses_to_overwrite_a_profile_snapshot(self, repo, tmp_path):
+        target = tmp_path / "home" / "profiles" / "jon" / "live"
+        target.mkdir(parents=True)
+        (target / "hydra_session_snapshot.json").write_text("{}")
+        with pytest.raises(hydra_cli.RunError, match="overwrite"):
+            hydra_cli.plan_migrate("jon", home=str(tmp_path / "home"), repo=repo)
+
+    def test_agent_follows_the_marker(self, repo, tmp_path, monkeypatch):
+        import hydra_agent
+
+        home = tmp_path / "home"
+        hydra_cli.apply_migrate(
+            hydra_cli.plan_migrate("jon", home=str(home), repo=repo), "jon", home, repo=repo
+        )
+        monkeypatch.setattr(hydra_agent.hydra_platform, "repo_root", lambda: repo)
+        assert hydra_agent.state_dir_for_mode(False) == str(
+            (home / "profiles" / "jon" / "live").resolve()
+        )

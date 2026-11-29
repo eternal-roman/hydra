@@ -33,3 +33,6 @@ os.environ["HYDRA_AUTH_DB_PATH"] = os.path.join(_RUNTIME, "hydra_users.db")
 os.environ["HYDRA_AUTH_STATE_PATH"] = os.path.join(_RUNTIME, "hydra_auth_state.json")
 os.environ["HYDRA_WS_TOKEN_DIR"] = os.path.join(_RUNTIME, "ws_tokens")
 os.environ["HYDRA_BRAIN_JSONL"] = os.path.join(_RUNTIME, "hydra_brain.jsonl")
+# After `hydra migrate`, the repo root holds a marker that sends repo-layout
+# agents to the operator's live profile. Test agents must never follow it.
+os.environ["HYDRA_IGNORE_STATE_MARKER"] = "1"

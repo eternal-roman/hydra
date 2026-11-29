@@ -20,6 +20,19 @@ Subcommands:
         because starting flat on an account that holds coins loses track of
         them. Demo needs no home: it saves nothing.
 
+    hydra migrate --account <name> [--home DIR] [--apply]
+        Moves the repo layout's live state (repo root) and paper state
+        (.hydra-paper/) into HYDRA_HOME/profiles/<name>/{live,paper}/. Dry run
+        unless --apply. Refuses while any agent runs (Operating Rule 2: locks
+        and :8765), refuses a target profile that already has a snapshot,
+        and checks each snapshot's paper flag against its target. With
+        --apply it backs everything up to HYDRA_HOME/backup/<time>/, copies,
+        verifies, and only then deletes the originals, leaving a
+        hydra_state_moved.json marker so repo-layout launchers (start_hydra)
+        follow the state instead of starting flat. The users DB, auth state
+        and hydra_history.sqlite (shared public OHLC) stay where they are,
+        and nothing is re-encrypted.
+
 Run it as `python hydra_cli.py doctor`, or `hydra doctor` after
 `pip install -e .`. Stdlib only.
 """
@@ -387,6 +400,180 @@ def run(args) -> int:
     return subprocess.call(argv, env=env, cwd=str(Path(argv[1]).parent))
 
 
+MIGRATE_LIVE_PATTERNS = (
+    "hydra_session_snapshot.json",
+    "hydra_order_journal.json",
+    "hydra_order_journal_backfill.json",
+    "hydra_order_journal.json.backup-*",
+    "hydra_params_*.json",
+    "hydra_orders_*.json",
+    "competition_results_*.json",
+    "hydra_trades_live.json",
+    "hydra_trades_live.json.migrated",
+)
+_MIGRATE_SKIP_SUFFIXES = (".tmp", ".harness_stash")
+
+
+def _migrate_sources(mode: str, repo: Path) -> List[Path]:
+    old = hydra_platform.repo_state_dir(mode, repo=repo)
+    if old is None or not old.is_dir():
+        return []
+    if mode == "live":
+        found = set()
+        for pattern in MIGRATE_LIVE_PATTERNS:
+            found.update(p for p in old.glob(pattern) if p.is_file())
+    else:
+        found = {p for p in old.iterdir() if p.is_file()}
+    skip = {hydra_platform.AGENT_LOCK_NAME, hydra_platform.STATE_MOVED_NAME}
+    return sorted(
+        p for p in found if p.name not in skip and not p.name.endswith(_MIGRATE_SKIP_SUFFIXES)
+    )
+
+
+def _snapshot_problem(path: Path, mode: str) -> Optional[str]:
+    try:
+        body = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        return f"{path.name} does not parse ({type(e).__name__})"
+    if not isinstance(body, dict):
+        return f"{path.name} is not a snapshot object"
+    flag = body.get("paper")
+    if flag is not None and bool(flag) != (mode == "paper"):
+        return f"{path.name} says paper={flag} but is moving to the {mode} profile"
+    return None
+
+
+def plan_migrate(account: str, home: Optional[str] = None, repo: Optional[Path] = None) -> dict:
+    """{mode: {"target", "files": [(src, size)], "note"}} or RunError. Moves nothing."""
+    from hydra_auth import USERNAME_RULE, username_ok
+
+    repo = Path(repo) if repo is not None else hydra_platform.repo_root()
+    if not username_ok(account):
+        raise RunError(f"--account: {USERNAME_RULE}.")
+    home_path = Path(home) if home else hydra_platform.hydra_home()
+    if home_path is None:
+        raise RunError("Set HYDRA_HOME or pass --home: profiles live there.")
+    if _port_in_use(8765):
+        raise RunError("Something answers on :8765. Stop the agent first (Operating Rule 2).")
+    plan: dict = {}
+    for mode in ("live", "paper"):
+        target = hydra_platform.profile_dir(account, mode, home_path)
+        entry = {"target": target, "files": [], "note": ""}
+        plan[mode] = entry
+        moved = hydra_platform.moved_state_target(mode, repo=repo)
+        if moved is not None:
+            entry["note"] = f"already moved to {moved}"
+            continue
+        old = hydra_platform.repo_state_dir(mode, repo=repo)
+        holder = hydra_platform.agent_lock_holder(mode, state_dir=old)
+        if holder:
+            raise RunError(
+                f"A {mode} agent (PID {holder.get('pid')}) holds {old}. Stop it first "
+                "(Operating Rule 2)."
+            )
+        files = _migrate_sources(mode, repo)
+        if not files:
+            entry["note"] = "nothing to move"
+            continue
+        if (target / "hydra_session_snapshot.json").exists():
+            raise RunError(f"{target} already has a snapshot; refusing to overwrite it.")
+        snap = next((p for p in files if p.name == "hydra_session_snapshot.json"), None)
+        if snap is not None:
+            problem = _snapshot_problem(snap, mode)
+            if problem:
+                raise RunError(problem)
+        entry["files"] = [(p, p.stat().st_size) for p in files]
+    return plan
+
+
+def _verify_copy(src: Path, dst: Path) -> bool:
+    try:
+        if src.stat().st_size != dst.stat().st_size:
+            return False
+        if dst.suffix == ".json":
+            json.loads(dst.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return True
+
+
+def apply_migrate(plan: dict, account: str, home: Path, repo: Optional[Path] = None) -> List[str]:
+    """Back up, copy, verify, delete originals, leave markers. Returns log lines."""
+    import time as _time
+
+    repo = Path(repo) if repo is not None else hydra_platform.repo_root()
+    stamp = _time.strftime("%Y%m%dT%H%M%S")
+    log: List[str] = []
+    for mode, entry in plan.items():
+        files = entry["files"]
+        if not files:
+            continue
+        target: Path = entry["target"]
+        backup = Path(home) / "backup" / stamp / mode
+        backup.mkdir(parents=True, exist_ok=True)
+        target.mkdir(parents=True, exist_ok=True)
+        for src, _size in files:
+            shutil.copy2(src, backup / src.name)
+        copied = []
+        for src, _size in files:
+            dst = target / src.name
+            shutil.copy2(src, dst)
+            if not _verify_copy(src, dst):
+                raise RunError(
+                    f"copy of {src.name} did not verify; originals kept, backup in {backup}"
+                )
+            copied.append(src)
+        # Marker first, then delete: a crash in between leaves both copies and
+        # a marker pointing at the verified one.
+        old = hydra_platform.repo_state_dir(mode, repo=repo)
+        marker = {
+            "mode": mode,
+            "to": str(target.resolve()),
+            "account": account,
+            "moved_at": _time.time(),
+            "files": [p.name for p in copied],
+            "backup": str(backup.resolve()),
+        }
+        (old / hydra_platform.STATE_MOVED_NAME).write_text(json.dumps(marker), encoding="utf-8")
+        for src in copied:
+            src.unlink()
+        log.append(f"{mode}: moved {len(copied)} file(s) to {target} (backup {backup})")
+    return log
+
+
+def migrate(args) -> int:
+    try:
+        plan = plan_migrate(args.account, args.home)
+    except RunError as e:
+        print(f"hydra migrate: {e}", file=sys.stderr)
+        return 2
+    for mode, entry in plan.items():
+        if not entry["files"]:
+            print(f"{mode}: {entry['note']}")
+            continue
+        total = sum(size for _p, size in entry["files"])
+        print(f"{mode}: {len(entry['files'])} file(s), {total:,} bytes -> {entry['target']}")
+        for p, size in entry["files"]:
+            print(f"    {p.name}  ({size:,} bytes)")
+    if not any(entry["files"] for entry in plan.values()):
+        return 0
+    if not args.apply:
+        print("dry run: nothing moved. Re-run with --apply to move it.")
+        return 0
+    home = Path(args.home) if args.home else hydra_platform.hydra_home()
+    try:
+        for line in apply_migrate(plan, args.account, home):
+            print(line)
+    except (RunError, OSError) as e:
+        print(f"hydra migrate: {e}", file=sys.stderr)
+        return 1
+    print(
+        "done. start_hydra follows the marker; or run "
+        f"`hydra run --profile {args.account}/live --resume`."
+    )
+    return 0
+
+
 def _print(rep: Report, mode: str) -> None:
     marks = {OK: "  ok ", WARN: " warn", FAIL: " FAIL"}
     print(f"hydra doctor — readiness for {mode}")
@@ -407,7 +594,13 @@ def main(argv: Optional[List[str]] = None) -> int:
     run_p.add_argument("--resume", action="store_true", help="resume the profile's snapshot")
     run_p.add_argument("--yes", action="store_true", help="skip the live confirmation")
     run_p.add_argument("agent_args", nargs=argparse.REMAINDER, help="-- then hydra_agent.py flags")
+    mig = sub.add_parser("migrate", help="move repo-layout state into a profile")
+    mig.add_argument("--account", required=True, help="the profile account that owns this state")
+    mig.add_argument("--home", default=None, help="HYDRA_HOME to move into")
+    mig.add_argument("--apply", action="store_true", help="move it (default: dry run)")
     args = parser.parse_args(argv)
+    if args.command == "migrate":
+        return migrate(args)
     if args.command == "run":
         if args.agent_args and args.agent_args[0] == "--":
             args.agent_args = args.agent_args[1:]
