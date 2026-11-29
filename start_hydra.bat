@@ -26,13 +26,16 @@ REM leak fix, so it informs nothing a trade depends on until re-run.
 REM start_heartbeat.bat is idempotent if heartbeat.exe is already up.
 if "%HYDRA_START_HEARTBEAT%"=="1" call "%~dp0start_heartbeat.bat"
 :loop
-netstat -ano | findstr /R /C:":8765 .*LISTENING" >nul
-if not errorlevel 1 (
-  echo ERROR: port 8765 is already in use.
-  echo A leftover process is answering dashboard login on that port.
-  echo Stop it, then rerun this launcher. The dashboard at :3000 talks to :8765.
-  pause
-  exit /b 1
+REM M13 (v2.35.2): a busy :8765 at restart used to end this watchdog for
+REM good. Wait and name the PID instead; the agent starts once it is free.
+set "HYDRA_PORT_PID="
+for /f "tokens=5" %%P in ('netstat -ano ^| findstr /R /C:":8765 .*LISTENING"') do set "HYDRA_PORT_PID=%%P"
+if defined HYDRA_PORT_PID (
+  echo [%date% %time%] Port 8765 is in use by PID %HYDRA_PORT_PID%. Checking again in 30 seconds.
+  echo   If that is a leftover agent, stop it: taskkill /PID %HYDRA_PORT_PID%
+  echo   Press Ctrl+C to quit this launcher.
+  timeout /t 30 /nobreak >nul
+  goto loop
 )
 echo [%date% %time%] Starting HYDRA agent...
 python -u hydra_agent.py --pairs auto --mode competition --resume

@@ -79,6 +79,16 @@ const getForexSession = () => {
 const signalColor = (s) =>
   ({ BUY: COLORS.buy, SELL: COLORS.sell, HOLD: COLORS.hold }[s] || COLORS.textDim);
 
+// L1 (v2.35.2): what the agent found at boot, not a hardcoded pin.
+function krakenCliLabel(state) {
+  if (!state) return "kraken-cli —";
+  if (state.demo) return "kraken-cli not used (demo)";
+  const cli = state.kraken_cli || {};
+  if (!cli.version) return "kraken-cli —";
+  if (cli.pinned && cli.version !== cli.pinned) return `kraken-cli v${cli.version} (tested v${cli.pinned})`;
+  return `kraken-cli v${cli.version}`;
+}
+
 const mono = "'JetBrains Mono', monospace";
 const heading = "'Space Grotesk', 'JetBrains Mono', monospace";
 
@@ -1411,6 +1421,10 @@ export function HydraDashboard({ jwtToken, onLogout, keysStatus = "", role = "" 
   const [activeTab, setActiveTab] = useState(
     () => (keysStatus && keysStatus !== "ready" ? "SETTINGS" : "LIVE")
   );
+  // M6 (v2.35.2): a session restored from storage may still carry a key
+  // status from a live sign-in. The first demo frame moves the key nag's
+  // Settings default back to LIVE, once.
+  const nagTabRef = useRef(activeTab === "SETTINGS");
   // v2.20.0 Research tab state — populated by ws.onmessage cases below.
   const [researchCoverage, setResearchCoverage] = useState(null);
   const [researchLabResult, setResearchLabResult] = useState(null);
@@ -2207,6 +2221,15 @@ export function HydraDashboard({ jwtToken, onLogout, keysStatus = "", role = "" 
     };
   }, [connect]);
 
+  useEffect(() => {
+    if (state?.demo && nagTabRef.current) {
+      nagTabRef.current = false;
+      setActiveTab((tab) => (tab === "SETTINGS" ? "LIVE" : tab));
+    } else if (state && !state.demo) {
+      nagTabRef.current = false;
+    }
+  }, [state]);
+
   const pairs = state?.pairs || {};
   const pairNames = Object.keys(pairs);
   const isLoaded = state && pairNames.length > 0;
@@ -2335,7 +2358,7 @@ export function HydraDashboard({ jwtToken, onLogout, keysStatus = "", role = "" 
         </div>
       </div>
 
-      {keysStatus && keysStatus !== "ready" && (
+      {keysStatus && keysStatus !== "ready" && !state?.demo && (
         <div style={{
           margin: "12px 24px 0",
           padding: "10px 14px",
@@ -2418,6 +2441,7 @@ export function HydraDashboard({ jwtToken, onLogout, keysStatus = "", role = "" 
                 labProgress={researchLabProgress}
                 paramsSchema={researchParamsSchema}
                 clearLabRunState={clearLabRunState}
+                activePairs={pairNames}
               />
             )}
             {/* Floating observer on LIVE tab — dual-state view. Appears
@@ -3302,7 +3326,7 @@ export function HydraDashboard({ jwtToken, onLogout, keysStatus = "", role = "" 
       {/* Footer */}
       <div style={{ padding: "10px 24px", borderTop: `1px solid ${COLORS.panelBorder}`, display: "flex", justifyContent: "space-between", alignItems: "center" }}>
         <div style={{ fontSize: 8, color: COLORS.textMuted, fontFamily: mono }}>
-          HYDRA v2.35.0 | kraken-cli v0.4.1 | {DEFAULT_WS_URL}
+          HYDRA v2.35.0 | {krakenCliLabel(state)} | {wsUrl}
           {jwtToken && (
             <span style={{ marginLeft: 16, cursor: "pointer", color: COLORS.warn }} onClick={onLogout}>
               [Logout]
@@ -3415,7 +3439,9 @@ function AuthSurface({ onLogin }) {
         if (msg.type !== ackType) return;
         if (msg.success) {
           setPendingSetup(false);
-          finish(ws, "", msg.token, msg.keys_status || "ready", msg.user?.role || "");
+          // M6: demo never uses keys, so a missing key is not news there.
+          const keyStatus = msg.engine_mode === "demo" ? "ready" : (msg.keys_status || "ready");
+          finish(ws, "", msg.token, keyStatus, msg.user?.role || "");
         } else if (msg.code === "setup_pending" || setupIsPending(msg)) {
           setPendingSetup(true);
           finish(ws, msg.error || "Confirm setup on this machine before signing in.");

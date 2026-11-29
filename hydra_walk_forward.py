@@ -235,3 +235,17 @@ def run_walk_forward(
     for m in _HEADLINE_METRICS:
         wilcoxon[m] = wilcoxon_signed_rank([fr.deltas[m] for fr in fold_results])
     return WalkForwardResult(pair, fold_results, wilcoxon, skipped)
+
+
+if __name__ == "__main__":  # pragma: no cover
+    # L11 (v2.35.2): a library module, but `--help` must say so, not print nothing.
+    import argparse
+
+    argparse.ArgumentParser(
+        prog="python hydra_walk_forward.py",
+        description=(
+            "Walk-forward kernel (anchored quarterly folds + paired Wilcoxon). "
+            "Library only: run it from the dashboard's RESEARCH -> LAB tab or "
+            "call hydra_walk_forward from Python. This command does nothing."
+        ),
+    ).parse_args()

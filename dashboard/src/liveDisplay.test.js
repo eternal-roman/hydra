@@ -2,6 +2,10 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   AGENT_SWITCH_MAX_FAILURES,
+  DEFAULT_LAB_PAIRS,
+  labHasHistory,
+  labPairs,
+  labRunSettled,
   currentDrawdownPct,
   deadManCell,
   finitePct,
@@ -88,4 +92,31 @@ test("only an admin is offered live", () => {
   assert.deepEqual(launchModesFor("admin"), ["paper", "demo", "live"]);
   assert.deepEqual(launchModesFor("user"), ["paper", "demo"]);
   assert.deepEqual(launchModesFor(""), ["paper", "demo"]);
+});
+
+test("the Lab lists the running pairs, not a hardcoded SOL triangle", () => {
+  assert.deepEqual(labPairs(["BTC/USD", "ETH/USD", "BTC/USD"]), ["BTC/USD", "ETH/USD"]);
+  assert.deepEqual(labPairs([]), DEFAULT_LAB_PAIRS);
+  assert.deepEqual(labPairs(null), DEFAULT_LAB_PAIRS);
+  assert.ok(!labPairs(undefined).includes("SOL/BTC"));
+});
+
+test("Run is blocked only when coverage says there is no 1h history", () => {
+  assert.equal(labHasHistory(null, "BTC/USD"), null);
+  assert.equal(labHasHistory({ success: false }, "BTC/USD"), null);
+  assert.equal(labHasHistory({ success: true, data: [] }, "BTC/USD"), false);
+  const cov = { success: true, data: [
+    { pair: "BTC/USD", grain_sec: 3600, candle_count: 5000 },
+    { pair: "ETH/USD", grain_sec: 86400, candle_count: 700 },
+  ] };
+  assert.equal(labHasHistory(cov, "BTC/USD"), true);
+  assert.equal(labHasHistory(cov, "ETH/USD"), false);
+});
+
+test("a refused Lab request clears the in-flight state", () => {
+  assert.equal(labRunSettled(null, null, { success: false, error: "no history for BTC/USD" }), true);
+  assert.equal(labRunSettled(null, null, { success: true, job_id: "x" }), false);
+  assert.equal(labRunSettled({ phase: "done" }, null, null), true);
+  assert.equal(labRunSettled(null, { phase: "error" }, null), true);
+  assert.equal(labRunSettled(null, null, null), false);
 });

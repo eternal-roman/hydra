@@ -37,6 +37,11 @@ Binding text, including the failure behind each rule: [`CLAUDE.md`](CLAUDE.md).
 ```bash
 git clone https://github.com/eternal-roman/hydra.git && cd hydra
 pip install -r requirements.txt
+cd dashboard && npm install && cd ..
+
+# Start here: dashboard + offline demo agent. No keys, no WSL, no kraken-cli,
+# no orders, nothing saved. Open http://localhost:3000 and sign in.
+bash start_demo.sh                      # Windows: start_demo.bat
 
 # Offline, no keys, no WSL: synthetic candles, paper fills, WS :8765
 python hydra_agent.py --demo --duration 30 --balance 1000
@@ -45,7 +50,7 @@ python hydra_backtest.py            # backtest on a synthetic series
 python hydra_flywheel.py --report   # paper flywheel report
 ```
 
-`--demo` never calls kraken-cli or loads API keys.
+`--demo` never calls kraken-cli or loads API keys. Paper and live check for kraken-cli at start and exit with the fix when it is missing.
 
 **Paper and live** need [kraken-cli](https://github.com/krakenfx/kraken-cli) 0.4.1+. Windows calls it through WSL Ubuntu. Linux and macOS call `kraken` on PATH. Paper uses public OHLC and `kraken paper`, no keys. Live also needs Kraken API keys with spot trade and **no withdraw**. A Coinbase Advanced Trade view key can be saved on the same machine; Hydra does not place Coinbase orders. The dashboard needs Node.js 18+.
 
@@ -53,16 +58,15 @@ A new install keeps `hydra_users.db` and `hydra_auth_state.json` outside the rep
 
 ```bash
 cp .env.example .env                    # keys for live only; never commit .env
-cd dashboard && npm install && cd ..
 
 python hydra_agent.py --mode competition --paper              # paper
 python hydra_agent.py --balance 100                           # live: BTC/USD, ETH/USD, ZEC/USD
 python hydra_agent.py --pairs SOL/USD,SOL/BTC,BTC/USD         # live: legacy SOL triangle
 cd dashboard && npm run dev             # http://localhost:3000 → ws://127.0.0.1:8765
 
-start_all.bat                           # Windows: agent + dashboard
+start_all.bat                           # Windows: dashboard + the LIVE production agent (10 s to cancel)
 start_hydra.bat                         # Windows production: --pairs auto --mode competition --resume
-bash start_all.sh                       # Linux and macOS: agent + dashboard
+bash start_all.sh                       # Linux and macOS: dashboard + the LIVE production agent
 bash start_hydra.sh                     # Linux and macOS production, same flags
 ```
 
@@ -143,9 +147,9 @@ One map: [`docs/INDEX.md`](docs/INDEX.md). Agent rules are [`CLAUDE.md`](CLAUDE.
 | Wrong WSL distro | `wsl -l -v`, then set `HYDRA_WSL_DISTRO` |
 | Paper mode idle, 0 ticks | Needs working kraken-cli OHLC; use `--demo` without WSL |
 | Port 3000 taken | Vite uses `strictPort`: free the port |
-| Port 8765 taken | Launchers refuse to start. Free the port or pass `--ws-port` |
+| Port 8765 taken | The production watchdog waits and prints the PID holding it, then starts once it is free. Stop that process, or pass `--ws-port` |
 | Dashboard disconnected | The agent hosts `ws://127.0.0.1:8765` (not `localhost`/IPv6) |
-| Dashboard connects, then shows nothing | WS auth failed: the UI must be served by the agent process that wrote `hydra_ws_token.json`. Unauthenticated sockets get no state and close after `HYDRA_WS_AUTH_GRACE_S` (default 10s) |
+| Dashboard connects, then shows nothing | WS auth failed: the UI must be served from the checkout whose agent wrote `hydra_ws_token_<port>.json` for the port it follows. Settings → Launch Engine → Back to the main engine returns to :8765. Unauthenticated sockets get no state and close after `HYDRA_WS_AUTH_GRACE_S` (default 10s) |
 | Forgot dashboard password | `python hydra_auth.py reset-password <user>` |
 
 ## License

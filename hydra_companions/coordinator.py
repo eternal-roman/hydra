@@ -20,7 +20,7 @@ from collections import defaultdict
 from datetime import datetime, timezone
 from typing import Optional
 
-from hydra_companions.companion import Companion
+from hydra_companions.companion import Companion, visible_tail
 from hydra_companions.compiler import load_all_souls
 from hydra_companions.config import (
     COMPANION_IDS,
@@ -125,7 +125,7 @@ class CompanionCoordinator:
         comp = self.get(cid, uid)
         if comp is None:
             return {"success": False, "error": f"unknown companion: {cid}"}
-        tail = [t for t in comp.transcript[-20:] if t.get("role") in ("user", "assistant")]
+        tail = visible_tail(comp.transcript, 20)
         return {
             "success": True,
             "companion": comp.meta(),
@@ -524,7 +524,7 @@ class CompanionCoordinator:
         comp = self.get(to, uid)
         if comp is None:
             return {"success": False, "error": f"unknown companion: {to}"}
-        tail = [t for t in comp.transcript[-20:] if t.get("role") in ("user", "assistant")]
+        tail = visible_tail(comp.transcript, 20)
         return {"success": True, "companion": comp.meta(), "history_tail": tail}
 
     # ----- internals -----

@@ -86,7 +86,7 @@ except ImportError:
     HAS_BRAIN = False
 
 from hydra_config import TradingTriangle, add_config_args
-from hydra_kraken_cli import KrakenCLI, describe_error
+from hydra_kraken_cli import KRAKEN_CLI_PINNED, KrakenCLI, describe_error
 from hydra_pair_registry import STABLE_QUOTES
 from hydra_streams import (
     BalanceStream,
@@ -6627,6 +6627,12 @@ class HydraAgent:
             "paper": bool(getattr(self, "paper", False)),
             "demo": bool(getattr(self, "demo", False)),
             "platform": hydra_platform.platform_fact(),
+            # L1 (v2.35.2): the dashboard footer shows what is installed, not a
+            # hardcoded pin. None in demo or before a preflight ran.
+            "kraken_cli": {
+                "version": None if getattr(self, "demo", False) else KrakenCLI.detected_version,
+                "pinned": KRAKEN_CLI_PINNED,
+            },
             "ai_brain": self.brain.get_stats() if self.brain else None,
         }
 
@@ -6704,7 +6710,7 @@ class HydraAgent:
         if is_demo:
             print(f"  Trading: {trade_mode} | Sizing: {sizing_mode} | No Kraken / no API keys")
         else:
-            cli_version = KrakenCLI.version()
+            cli_version = KrakenCLI.detected_version or KrakenCLI.version()
             via = "WSL" if hydra_platform.uses_wsl() else "PATH"
             print(
                 f"  Trading: {trade_mode} | Sizing: {sizing_mode} | Kraken CLI v{cli_version} ({via})"
@@ -7231,6 +7237,16 @@ def main():
 
     args = parser.parse_args()
     run_mode = "demo" if args.demo else ("paper" if args.paper else "live")
+    if run_mode != "demo":
+        # M7 (v2.35.2): paper and live need kraken-cli for every price and
+        # order. Without it the agent used to grind through failing calls,
+        # then idle. Exit with the fix instead; the watchdog retries.
+        cli = KrakenCLI.preflight()
+        if not cli["ok"]:
+            print(f"\n  [KRAKEN] {cli['message']}\n")
+            sys.exit(2)
+        if not cli["matches_pin"]:
+            print(f"  [KRAKEN] WARNING: {cli['message']}")
     # Login, account create, and Settings live on this socket. Bind it
     # before any Kraken call so a bad API key cannot take the UI down.
     login_ws = DashboardBroadcaster(port=args.ws_port, host_mode=run_mode)

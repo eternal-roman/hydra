@@ -38,16 +38,35 @@ port_busy() {
   py -c "import socket,sys; s=socket.socket(); s.settimeout(0.5); r=s.connect_ex(('127.0.0.1',8765)); s.close(); sys.exit(0 if r==0 else 1)"
 }
 
+# PID listening on :8765, or nothing when no tool can tell.
+port_holder() {
+  if command -v lsof >/dev/null 2>&1; then
+    lsof -t -iTCP:8765 -sTCP:LISTEN 2>/dev/null | head -n 1
+  elif command -v ss >/dev/null 2>&1; then
+    ss -ltnpH 'sport = :8765' 2>/dev/null | sed -n 's/.*pid=\([0-9]*\).*/\1/p' | head -n 1
+  fi
+}
+
 STOP=0
 trap 'STOP=1' INT TERM
 
 while true; do
-  if port_busy; then
-    echo "ERROR: port 8765 is already in use."
-    echo "A leftover process is answering dashboard login on that port."
-    echo "Stop it, then rerun this launcher. The dashboard at :3000 talks to :8765."
-    exit 1
-  fi
+  # M13 (v2.35.2): a busy :8765 at restart (a lingering socket, or an agent
+  # started from Settings) used to end this watchdog for good, leaving the
+  # agent down. Wait with backoff instead, and name who holds the port.
+  wait_s=10
+  while port_busy; do
+    holder="$(port_holder)"
+    echo "[$(date)] Port 8765 is in use${holder:+ by PID $holder}. Checking again in ${wait_s}s."
+    echo "  If that is a leftover agent, stop it${holder:+ (kill $holder)}. Ctrl+C quits this launcher."
+    sleep "$wait_s"
+    if [ "$STOP" = "1" ]; then
+      echo "Stopped."
+      exit 130
+    fi
+    if [ "$wait_s" -lt 60 ]; then wait_s=$((wait_s * 2)); fi
+    if [ "$wait_s" -gt 60 ]; then wait_s=60; fi
+  done
   echo "[$(date)] Starting HYDRA agent..."
   py -u hydra_agent.py --pairs auto --mode competition --resume
   code=$?

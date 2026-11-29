@@ -17,8 +17,9 @@
 
 import React, { useState, useEffect } from "react";
 import { COLORS, mono, heading, wilcoxonColor } from "../../theme";
+import { labHasHistory, labPairs, labRunSettled } from "../../liveDisplay.js";
 
-const PAIRS = ["BTC/USD", "ETH/USD", "ZEC/USD", "SOL/USD", "SOL/BTC"];
+// L9 (v2.35.2): the list follows the pairs this agent runs.
 
 const LABELS = {
   volatile_atr_mult: "Volatile ATR multiplier",
@@ -228,8 +229,23 @@ export default function LabPane({
   paramsSchema,
   labProgress,
   clearLabRunState,
+  activePairs,
+  coverageData,
 }) {
-  const [pair, setPair] = useState("BTC/USD");
+  const pairs = labPairs(activePairs);
+  const [pair, setPair] = useState(() => pairs[0]);
+  const hasHistory = labHasHistory(coverageData, pair);
+  const pairsKey = pairs.join(",");
+  // Live state can arrive after the pane mounts (e.g. a USDC-quoted book).
+  useEffect(() => {
+    const list = pairsKey.split(",");
+    if (!list.includes(pair)) setPair(list[0]);
+  }, [pairsKey, pair]);
+
+  // M9 (v2.35.2): ask for coverage once so Run can refuse a pair with no 1h bars.
+  useEffect(() => {
+    if (coverageData == null) sendMessage({ type: "research_dataset_coverage" });
+  }, [coverageData, sendMessage]);
   const [baselineValues, setBaselineValues] = useState({});
   const [candidateValues, setCandidateValues] = useState({});
   const [running, setRunning] = useState(false);
@@ -268,9 +284,11 @@ export default function LabPane({
   const totalSteps = (startMsg?.n_folds || labResult?.n_folds || 1) * 2;
   const ackJobId = labResult?.success && labResult.job_id ? labResult.job_id : null;
 
+  // M9: a refused request (`success: false`, e.g. "no history") used to leave
+  // the pane stuck on RUNNING / IN FLIGHT.
   useEffect(() => {
-    if (doneMsg || errorMsg) setRunning(false);
-  }, [doneMsg, errorMsg]);
+    if (labRunSettled(doneMsg, errorMsg, labResult)) setRunning(false);
+  }, [doneMsg, errorMsg, labResult]);
 
   const run = () => {
     setRunning(true);
@@ -283,7 +301,7 @@ export default function LabPane({
     });
   };
 
-  const disabled = running || !schema;
+  const disabled = running || !schema || hasHistory === false;
 
   return (
     <div style={{ padding: 24, color: COLORS.text }}>
@@ -350,7 +368,7 @@ export default function LabPane({
             cursor: "pointer",
           }}
         >
-          {PAIRS.map((p) => (
+          {pairs.map((p) => (
             <option key={p}>{p}</option>
           ))}
         </select>
@@ -403,6 +421,11 @@ export default function LabPane({
       >
         {running ? "Running…" : "Run walk-forward"}
       </button>
+      {hasHistory === false && (
+        <Mono color={COLORS.textDim}>
+          {" "}No 1h history for {pair} in the store yet. Bootstrap it from the Dataset tab first.
+        </Mono>
+      )}
 
       {/* In-flight progress */}
       {running && !doneMsg && !errorMsg && (

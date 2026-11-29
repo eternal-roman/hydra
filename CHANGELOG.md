@@ -26,6 +26,29 @@ Fixes from the 2026-11-28 end-to-end audit, v2.35.1 scope (money and access). Ea
 ### Added
 
 - `hydra_agent.lock` (repo root for live, `.hydra-paper/` for paper): an advisory marker each agent writes at boot and removes at exit. Boot only warns on a held lock and never refuses, so a stale file cannot keep the production watchdog down.
+- **M10: `start_demo.sh` / `start_demo.bat`.** Dashboard plus an offline `--demo` agent: no keys, no kraken-cli, no orders, nothing saved. The README quick start leads with it. `start_all` (the LIVE production watchdog) now says so and waits 10 s, cancellable, before going live.
+- **CI runs the `heartbeat/tests` (128) and `s3bounce/tests` (53) package suites** at the end of `engine-tests`, after `pip install -e heartbeat` (L17). They never ran in CI.
+
+### Fixed (v2.35.2 scope: first run and Lab)
+
+Regression tests in `tests/test_first_run.py` and the dashboard's `liveDisplay.test.js`.
+
+- **M7: paper and live check kraken-cli at boot.** Without it they ground through about 50 s of failing calls and then idled past `--duration`. `KrakenCLI.preflight` runs `kraken --version` (retried once for a cold WSL start). A missing CLI exits 2 with the fix: install the pinned version, set `HYDRA_WSL_DISTRO`, or use `--demo`. Presence is the exit status, so a CLI that runs but prints an unfamiliar version only warns, and so does any version other than the 0.4.1 pin: refusing would stop exits after an upgrade.
+- **L1: the footer shows the kraken-cli the agent found** (`state.kraken_cli`), "not used (demo)" in demo, and the pin beside a different version. It was hardcoded to v0.4.1. The boot banner reuses the preflight result instead of printing `vunknown`.
+- **M6: demo opens on LIVE with no key banner.** The login ack carries `engine_mode`; a demo session also drops a key status left in storage by an earlier live sign-in.
+- **M4: nudge prompts stay out of the chat.** The scheduler's "system: volunteer a brief proactive market observation" was journaled as a user turn and replayed in the transcript. It is journaled under a hidden role, still replayed to the model as the user turn it answered, and transcripts written before the fix hide those lines by prefix.
+- **M8: Lab sliders reach every valid value.** The step is a power of ten near 1/100 of the range (`lab_slider_step`): the ATR and Bollinger multipliers step 0.01 instead of 1.0, so the live 1.8 is reachable again.
+- **M9: a refused Lab request clears RUNNING / IN FLIGHT**, and Run is disabled, with a hint, when the store has no 1h bars for the pair.
+- **L9: the Lab lists the pairs this agent runs**, not a hardcoded list with the retired SOL triangle.
+- **L10: the flywheel report names its own research universe** (BTC/USD, SOL/USD with SOL staking carry) as independent of the agent's pairs. The universe is unchanged: its saved ledger and evidence are built on it.
+- **L11: `hydra_walk_forward.py`, `hydra_tuner.py` and `hydra_backtest_tool.py` answer `--help`** and write nothing. The tool smoke test used to ignore the flag.
+- **L12: the quick-start backtest prints Sharpe only from 30 trades.** It printed `sharpe=5.25` from one trade. The metric itself is unchanged.
+- **M13: the production watchdogs wait while :8765 is busy**, with backoff and the holder's PID, instead of exiting for good and leaving the agent down.
+- **L15:** `.env.example` documents `HYDRA_ENCRYPTION_KEY` and how to generate one. (`HYDRA_RELEVANT_PAIRS` and `HYDRA_ROOT`, also flagged, are Python constants, not env flags.)
+
+### Not reproduced
+
+- **L14:** `heartbeat/tests/test_ws.py` is not in this checkout, and `ruff format --check .` is clean (291 files).
 
 ---
 

@@ -25,6 +25,7 @@ export default function ResearchTab({
   labProgress,
   paramsSchema,
   clearLabRunState,
+  activePairs,
 }) {
   const [pane, setPane] = useState("DATASET");
 
@@ -78,6 +79,8 @@ export default function ResearchTab({
           paramsSchema={paramsSchema}
           labProgress={labProgress}
           clearLabRunState={clearLabRunState}
+          activePairs={activePairs}
+          coverageData={coverageData}
         />
       )}
     </div>

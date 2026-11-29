@@ -389,3 +389,18 @@ class ParameterTracker:
             print(
                 f"  [WARN] tuner reset failed to remove {self.save_path}: {type(e).__name__}: {e}"
             )
+
+
+if __name__ == "__main__":  # pragma: no cover
+    # L11 (v2.35.2): a library module, but `--help` must say so, not print nothing.
+    import argparse
+
+    argparse.ArgumentParser(
+        prog="python hydra_tuner.py",
+        description=(
+            "Per-pair parameter tracker (exponential smoothing toward winning "
+            "values, bounded by PARAM_BOUNDS). Library only: the agent records "
+            "trades into it; reset with `hydra_agent.py --reset-params`. This "
+            "command does nothing and writes nothing."
+        ),
+    ).parse_args()

@@ -135,6 +135,43 @@ def _scrub_mode_labels(text: str, patterns: list[re.Pattern]) -> str:
     return out.strip()
 
 
+# M4 (v2.35.2): the nudge scheduler's instruction ("system: volunteer a brief
+# proactive market observation...") was journaled as a user turn, so the
+# dashboard replayed it in the chat as if the person had typed it. It is now
+# journaled under NUDGE_ROLE: replayed to the model as the user turn it was
+# (role alternation stays intact) and never shown. Transcripts written before
+# the fix are recognised by their prefix.
+NUDGE_ROLE = "nudge"
+_LEGACY_NUDGE_PREFIXES = (
+    "system: volunteer a brief proactive market observation",
+    "system: brief market observation in your voice",
+)
+
+
+def is_hidden_prompt(turn: dict) -> bool:
+    """True for a scheduler instruction that must not appear in the chat."""
+    if not isinstance(turn, dict):
+        return True
+    role = turn.get("role")
+    if role == NUDGE_ROLE:
+        return True
+    content = turn.get("content")
+    return (
+        role == "user" and isinstance(content, str) and content.startswith(_LEGACY_NUDGE_PREFIXES)
+    )
+
+
+def visible_tail(transcript: list, n: int = 20) -> list:
+    """The last `n` turns a person should see: user and assistant only."""
+    return [
+        t
+        for t in transcript[-n:]
+        if isinstance(t, dict)
+        and t.get("role") in ("user", "assistant")
+        and not is_hidden_prompt(t)
+    ]
+
+
 @dataclass
 class TurnResult:
     message: str
@@ -238,7 +275,8 @@ class Companion:
 
     # ----- turn execution -----
 
-    def respond(self, user_text: str) -> TurnResult:
+    def respond(self, user_text: str, *, prompt_role: str = "user") -> TurnResult:
+        """One turn. `prompt_role=NUDGE_ROLE` journals the prompt as hidden."""
         intent_result = self.classifier.classify(user_text)
         decision = self.router.pick(
             self.soul.id,
@@ -292,6 +330,8 @@ class Companion:
         for turn in self.transcript[-TRANSCRIPT_TAIL_TURNS * 2 :]:
             if turn["role"] in ("user", "assistant"):
                 messages.append({"role": turn["role"], "content": turn["content"]})
+            elif turn["role"] == NUDGE_ROLE:
+                messages.append({"role": "user", "content": turn["content"]})
         messages.append({"role": "user", "content": augmented})
 
         # Phase 5: append distilled memory to the system prompt (per-turn).
@@ -386,7 +426,7 @@ class Companion:
         clean_text = _scrub_mode_labels(resp.text, self._mode_scrub_patterns)
 
         # Journal the successful exchange (user message first, then assistant).
-        self._journal("user", user_text)
+        self._journal(NUDGE_ROLE if prompt_role == NUDGE_ROLE else "user", user_text)
         self._journal("assistant", clean_text)
 
         return TurnResult(

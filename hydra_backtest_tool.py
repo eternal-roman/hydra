@@ -816,7 +816,18 @@ class BacktestToolDispatcher:
 # ═══════════════════════════════════════════════════════════════
 
 if __name__ == "__main__":  # pragma: no cover
+    import argparse
     import tempfile
+
+    # L11 (v2.35.2): parse first, so `--help` prints usage and runs nothing.
+    argparse.ArgumentParser(
+        prog="python hydra_backtest_tool.py",
+        description=(
+            "Smoke test for the brain's backtest tools: list presets, run one "
+            "small synthetic backtest, list experiments, print the quota. Uses "
+            "a throwaway temp store."
+        ),
+    ).parse_args()
 
     tmp = Path(tempfile.mkdtemp(prefix="hydra-tool-smoke-"))
     print(f"[tool smoke] store: {tmp}")

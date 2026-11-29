@@ -89,3 +89,33 @@ export function shouldRevertAgentUrl(url, defaultUrl, failures) {
 export function launchModesFor(role) {
   return role === "admin" ? ["paper", "demo", "live"] : ["paper", "demo"];
 }
+
+// ─── Research Lab (M9, L9; v2.35.2) ────────────────────────────────────
+
+export const DEFAULT_LAB_PAIRS = ["BTC/USD", "ETH/USD", "ZEC/USD"];
+
+/** Pairs the Lab offers: the ones this agent runs, else the default cores. */
+export function labPairs(activePairs) {
+  const list = Array.isArray(activePairs)
+    ? activePairs.filter((p) => typeof p === "string" && p.includes("/"))
+    : [];
+  return list.length ? Array.from(new Set(list)) : DEFAULT_LAB_PAIRS.slice();
+}
+
+/**
+ * Whether the store holds 1h bars for `pair`: true, false, or null when the
+ * coverage reply has not arrived (do not block a run on an unknown).
+ */
+export function labHasHistory(coverageData, pair) {
+  if (!coverageData || coverageData.success !== true || !Array.isArray(coverageData.data)) {
+    return null;
+  }
+  return coverageData.data.some(
+    (r) => r && r.pair === pair && r.grain_sec === 3600 && Number(r.candle_count) > 0,
+  );
+}
+
+/** A Lab run is over: done, an error phase, or a refused request ack. */
+export function labRunSettled(doneMsg, errorMsg, labResult) {
+  return !!(doneMsg || errorMsg || (labResult && labResult.success === false));
+}

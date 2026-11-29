@@ -260,6 +260,9 @@ class DashboardBroadcaster:
             # Missing or unreadable keys do not fail sign-in.
             "keys_status": hydra_auth.kraken_key_status(user["username"]),
             "coinbase_status": hydra_auth.kraken_key_status(user["username"], "coinbase"),
+            # M6 (v2.35.2): a demo engine never uses keys, so the dashboard
+            # skips the missing-key banner and the Settings first screen.
+            "engine_mode": getattr(self, "host_mode", None),
         }
 
     def _account_required(self) -> dict:

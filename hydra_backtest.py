@@ -1712,6 +1712,10 @@ def make_quick_config(
     )
 
 
+# The CLI demo prints Sharpe only from this many trades up.
+CLI_MIN_TRADES_FOR_SHARPE = 30
+
+
 if __name__ == "__main__":  # simple CLI demo
     cfg = make_quick_config(name="cli-demo", n_candles=600)
     print(f"[backtest] running demo: {cfg.name}  git={cfg.git_sha[:7]}  hash={cfg.param_hash[:8]}")
@@ -1720,7 +1724,14 @@ if __name__ == "__main__":  # simple CLI demo
     print(
         f"[backtest] status={res.status}  ticks={res.candles_processed}  wall={res.wall_clock_seconds:.2f}s"
     )
+    # L12 (v2.35.2): a Sharpe from a handful of trades is noise (the demo
+    # printed 5.25 from one trade). The metric itself is unchanged.
+    sharpe_txt = (
+        f"{m.sharpe:.2f}"
+        if m.total_trades >= CLI_MIN_TRADES_FOR_SHARPE
+        else f"n/a ({m.total_trades} trades; shown from {CLI_MIN_TRADES_FOR_SHARPE})"
+    )
     print(
-        f"[backtest] return={m.total_return_pct:.2f}%  sharpe={m.sharpe:.2f}  "
+        f"[backtest] return={m.total_return_pct:.2f}%  sharpe={sharpe_txt}  "
         f"maxDD={m.max_drawdown_pct:.2f}%  trades={m.total_trades}  win%={m.win_rate_pct:.1f}"
     )
