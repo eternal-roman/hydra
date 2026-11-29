@@ -7196,6 +7196,12 @@ def main():
     login_ws = DashboardBroadcaster(port=args.ws_port)
     login_ws.start()
     print(f"  [WS] Login server starting on ws://{login_ws.host}:{login_ws.port}")
+    if not args.demo:
+        import hydra_auth
+
+        # Saved keys stay encrypted on disk. This process reads them
+        # into its own environment and does not write them out.
+        hydra_auth.apply_saved_profile_to_environ()
     if args.pairs.strip().lower() == "auto":
         if args.demo:
             print("  [AUTO-PAIRS] --demo has no exchange account; using the default core pairs")
@@ -7237,8 +7243,6 @@ def main():
     if not args.paper and not args.demo:
         print("  Dead man's switch will be active.")
     if args.user and not args.demo:
-        import hydra_auth
-
         keys = hydra_auth.get_api_keys_by_username(args.user, "kraken")
         if keys:
             os.environ["KRAKEN_API_KEY"] = keys["api_key"]

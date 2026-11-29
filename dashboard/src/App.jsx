@@ -2311,8 +2311,8 @@ export function HydraDashboard({ jwtToken, onLogout, keysStatus = "", role = "" 
         }}>
           <span>
             {keysStatus === "unreadable"
-              ? "Saved Kraken keys could not be read. Sign-in works. The launcher still uses KRAKEN_API_KEY and KRAKEN_API_SECRET from the environment it was started with. Settings can replace the saved copy."
-              : "No Kraken keys are saved for this account. Sign-in works. The launcher uses KRAKEN_API_KEY and KRAKEN_API_SECRET from the environment it was started with. Settings has the steps."}
+              ? "Saved Kraken keys could not be read. Sign-in works. Settings can replace the saved copy. Restart the agent after that."
+              : "No Kraken keys are saved for this account. Sign-in works. Settings stores the key encrypted. Restart the agent to load it."}
           </span>
           <button
             type="button"
@@ -3540,9 +3540,7 @@ function SettingsSurface({ wsSend, isAdmin = false }) {
       if (exchange === "coinbase") setSavingCoinbase(false);
       else setSaving(false);
       if (msg.success) {
-        const savedWhere = msg.env_saved
-          ? "Saved on this machine. Close the agent and start the launcher again so it reads the new file."
-          : "Saved for this account. The launcher still uses the environment it was started with.";
+        const savedWhere = "Saved in the encrypted account store. Restart the agent to load it. Nothing was written to a file.";
         setStatus({
           type: "success",
           msg: exchange === "coinbase"
@@ -3735,7 +3733,7 @@ function SettingsSurface({ wsSend, isAdmin = false }) {
             <li>In Kraken Pro, open Settings, then API, and create a spot key. Do not create a Futures key.</li>
             <li>Turn on Query Funds, Query Open Orders &amp; Trades, Query Closed Orders &amp; Trades, Create &amp; Modify Orders (the form may say Modify Orders), Cancel/Close Orders, and Access WebSocket API (the form may say WebSocket interface).</li>
             <li>Leave off Withdraw Funds, Deposit Funds, Add Withdrawal Addresses, Earn, Export Data, and key 2FA. Leave the IP allowlist empty if this computer uses a VPN.</li>
-            <li>The launcher reads KRAKEN_API_KEY and KRAKEN_API_SECRET from the environment it was started with. An admin save writes that file. Close the agent window and start it again. The running process keeps its old keys.</li>
+            <li>Save stores the key encrypted for this account. It is not written to a file. Close the agent and start it again to load the key into that process. A key already in the environment is left as it is.</li>
           </ol>
           
           <div style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
@@ -3765,7 +3763,7 @@ function SettingsSurface({ wsSend, isAdmin = false }) {
             <li>In Coinbase Developer Platform, create a secret API key and turn on View only.</li>
             <li>Paste the JSON name field. It looks like organizations/…/apiKeys/…. There is no passphrase on this key.</li>
             <li>Paste the private key. It starts with BEGIN EC PRIVATE KEY or BEGIN PRIVATE KEY.</li>
-            <li>An admin save writes COINBASE_API_KEY and COINBASE_API_SECRET into the same local environment file as Kraken. Close the agent and start the launcher again.</li>
+            <li>Save stores the key encrypted for this account. It is not written to a file. Close the agent and start it again to load the key. Hydra still does not place Coinbase orders.</li>
           </ol>
           <div style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
             <div>

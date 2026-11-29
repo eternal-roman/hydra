@@ -10,10 +10,9 @@ import subprocess
 import threading
 import time
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Dict
 
 import hydra_auth
-import hydra_platform
 
 # ═══════════════════════════════════════════════════════════════
 # WEBSOCKET BROADCAST SERVER (for React Dashboard)
@@ -101,74 +100,6 @@ def _env_line_ok(name: str, value: str) -> None:
         not value.startswith("-----BEGIN ") or "\\n" not in value
     ):
         raise ValueError("invalid env value")
-
-
-def write_profile_env(updates: dict, path: Optional[Path] = None) -> None:
-    """Replace named lines in the env file. Other lines stay. Does not log values."""
-    if not updates:
-        raise ValueError("invalid env value")
-    for name, value in updates.items():
-        _env_line_ok(name, value)
-    path = Path(path) if path is not None else hydra_platform.resolve_env_file()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    lines = path.read_text(encoding="utf-8").splitlines() if path.exists() else []
-    seen = set()
-    out = []
-    for line in lines:
-        stripped = line.strip()
-        replaced = False
-        for name, value in updates.items():
-            prefix = name + "="
-            if stripped.startswith(prefix) or stripped.startswith("export " + prefix):
-                stored = '"' + value + '"' if name == "COINBASE_API_SECRET" else value
-                out.append(f"{name}={stored}")
-                seen.add(name)
-                replaced = True
-                break
-        if not replaced:
-            out.append(line)
-    for name, value in updates.items():
-        if name not in seen:
-            stored = '"' + value + '"' if name == "COINBASE_API_SECRET" else value
-            out.append(f"{name}={stored}")
-    text = "\n".join(out)
-    if not text.endswith("\n"):
-        text += "\n"
-    tmp = path.with_name(path.name + ".tmp")
-    # Launcher profile. Mode 0600 and gitignored. The account copy is encrypted.
-    # codeql[py/clear-text-storage-sensitive-data]
-    tmp.write_text(text, encoding="utf-8")
-    os.replace(tmp, path)
-    try:
-        os.chmod(path, 0o600)
-    except (OSError, NotImplementedError):
-        pass
-
-
-def write_kraken_env(api_key: str, api_secret: str, path: Optional[Path] = None) -> None:
-    """Replace the two Kraken lines in the env file."""
-    write_profile_env(
-        {"KRAKEN_API_KEY": api_key, "KRAKEN_API_SECRET": api_secret},
-        path,
-    )
-
-
-def write_coinbase_env(api_key: str, api_secret: str, path: Optional[Path] = None) -> str:
-    """Store a Coinbase view key. Returns the PEM. Does not place an order.
-
-    The env line is one quoted value with escaped newlines. The caller
-    keeps the real PEM for the encrypted account row.
-    """
-    pem = normalize_coinbase_secret(api_secret)
-    key_name = api_key.strip() if isinstance(api_key, str) else api_key
-    write_profile_env(
-        {
-            "COINBASE_API_KEY": key_name,
-            "COINBASE_API_SECRET": pem.strip().replace("\n", "\\n"),
-        },
-        path,
-    )
-    return pem
 
 
 class DashboardBroadcaster:
@@ -275,8 +206,6 @@ class DashboardBroadcaster:
         # the dispatch channel against dashboard-XSS-chain attacks even
         # though the socket is bound to 127.0.0.1.
         self.auth_token = secrets.token_hex(32)
-        # Admin key save writes this file. Repo .env when that file exists.
-        self.env_path = hydra_platform.resolve_env_file()
         # Seconds a socket may sit unauthenticated before it is closed.
         self.auth_grace_s = float(os.environ.get("HYDRA_WS_AUTH_GRACE_S", "10"))
         self._write_token_files()
@@ -507,59 +436,23 @@ class DashboardBroadcaster:
                     "Paste the Coinbase key name and the EC private key from the downloaded JSON."
                 )
             else:
-                message = "That key uses a character the environment file cannot store."
+                message = "That key uses a character this profile cannot store."
             return {"success": False, "error": message, "exchange": exchange}
 
-        caller = hydra_auth.get_user(username or "")
-        env_saved = False
-        if caller and caller.get("role") == "admin":
-            try:
-                if exchange == "coinbase":
-                    stored_secret = write_coinbase_env(
-                        stored_key,
-                        stored_secret,
-                        getattr(self, "env_path", None),
-                    )
-                else:
-                    write_kraken_env(
-                        stored_key,
-                        stored_secret,
-                        getattr(self, "env_path", None),
-                    )
-                env_saved = True
-            except ValueError:
-                return {
-                    "success": False,
-                    "error": "That key uses a character the environment file cannot store.",
-                    "exchange": exchange,
-                }
-            except OSError:
-                return {
-                    "success": False,
-                    "error": "Could not write the environment file.",
-                    "exchange": exchange,
-                }
-        account_saved = False
-        if hydra_auth.fernet is not None:
-            account_saved = bool(
-                hydra_auth.save_api_keys(user_id, exchange, stored_key, stored_secret)
-            )
-        if not env_saved and not account_saved:
-            if hydra_auth.fernet is None:
-                message = "Encryption key is unusable. Sign-in works; the keys were not saved."
-            else:
-                message = "Could not save API keys"
+        if hydra_auth.fernet is None or not hydra_auth.save_api_keys(
+            user_id, exchange, stored_key, stored_secret
+        ):
             return {
                 "success": False,
-                "error": message,
+                "error": "Encryption key is unusable. Sign-in works; the keys were not saved.",
                 "exchange": exchange,
             }
         return {
             "success": True,
             "exchange": exchange,
-            "env_saved": env_saved,
-            "account_saved": account_saved,
-            "restart_required": env_saved,
+            "env_saved": False,
+            "account_saved": True,
+            "restart_required": True,
         }
 
     def _handle_start_agent(self, payload: dict) -> dict:

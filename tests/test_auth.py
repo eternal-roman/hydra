@@ -652,20 +652,15 @@ class TestEmptyDbAndBrokenKeys(unittest.TestCase):
                 "})\n"
                 "assert ack.get('success') is True, ack\n"
                 "assert ack.get('exchange') == 'coinbase'\n"
-                "assert ack.get('env_saved') is True and ack.get('account_saved') is True\n"
+                "assert ack.get('env_saved') is False and ack.get('account_saved') is True\n"
                 "blob = json.dumps(ack)\n"
                 "assert 'AAAA' not in blob and 'BEGIN' not in blob\n"
-                "text = b.env_path.read_text(encoding='utf-8')\n"
-                "assert 'COINBASE_API_KEY=organizations/org/apiKeys/key\\n' in text\n"
-                "assert 'COINBASE_API_SECRET=\"-----BEGIN EC PRIVATE KEY-----' in text\n"
-                "assert 'AAAA' in text\n"
+                "assert b.env_path.exists() is False\n"
                 "saved = hydra_auth.get_api_keys_by_username('op', 'coinbase')\n"
                 "assert saved['api_key'] == 'organizations/org/apiKeys/key'\n"
                 "assert saved['api_secret'].startswith('-----BEGIN EC PRIVATE KEY-----')\n"
                 "assert 'AAAA' in saved['api_secret']\n"
-                "assert '\\n' in saved['api_secret']\n"
-                "other = Path(os.environ['HYDRA_ENV_PATH'] + '.user')\n"
-                "b.env_path = other\n"
+                "assert chr(10) in saved['api_secret']\n"
                 "assert hydra_auth.create_user('bob', 'bob-pass-1', role='user')\n"
                 "tokb = hydra_auth.create_access_token({'sub': 'bob', 'role': 'user'})\n"
                 "ackb = hydra_ws_server.DashboardBroadcaster._handle_save_keys(b, {\n"
@@ -675,13 +670,11 @@ class TestEmptyDbAndBrokenKeys(unittest.TestCase):
                 "})\n"
                 "assert ackb.get('success') is True and ackb.get('env_saved') is False, ackb\n"
                 "assert ackb.get('account_saved') is True\n"
-                "assert other.exists() is False\n"
+                "assert b.env_path.exists() is False\n"
                 "bad = hydra_ws_server.DashboardBroadcaster._handle_save_keys(b, {\n"
                 "    'jwt': tok, 'exchange': 'binance', 'api_key': 'k', 'api_secret': 's',\n"
                 "})\n"
                 "assert bad.get('success') is False and 'Coinbase' in bad['error']\n"
-                "names = [line.split('=', 1)[0] for line in text.splitlines() if '=' in line]\n"
-                "assert names == ['COINBASE_API_KEY', 'COINBASE_API_SECRET']\n"
                 "print('OK')\n"
             )
             r = _run_in_subprocess(env, script)
@@ -689,6 +682,36 @@ class TestEmptyDbAndBrokenKeys(unittest.TestCase):
             self.assertIn("OK", r.stdout)
             self.assertNotIn("AAAA", r.stdout)
             self.assertNotIn("BEGIN", r.stdout)
+
+    def test_saved_profile_loads_into_the_process_and_not_a_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            env = _fresh_auth_env(Path(tmp))
+            env["HYDRA_ENV_PATH"] = str(Path(tmp) / "profile.env")
+            script = (
+                "import os\n"
+                "from pathlib import Path\n"
+                "import hydra_auth\n"
+                "assert hydra_auth.confirm_local_setup('op', 'pw', role='admin')\n"
+                "user = hydra_auth.get_user('op')\n"
+                "assert hydra_auth.save_api_keys(user['id'], 'kraken', 'abcKEY', 'defSEC')\n"
+                "os.environ.pop('KRAKEN_API_KEY', None)\n"
+                "os.environ.pop('KRAKEN_API_SECRET', None)\n"
+                "hydra_auth.apply_saved_profile_to_environ()\n"
+                "assert os.environ.get('KRAKEN_API_KEY') == 'abcKEY'\n"
+                "assert os.environ.get('KRAKEN_API_SECRET') == 'defSEC'\n"
+                "assert Path(os.environ['HYDRA_ENV_PATH']).exists() is False\n"
+                "os.environ['KRAKEN_API_KEY'] = 'keep-me'\n"
+                "os.environ['KRAKEN_API_SECRET'] = 'keep-sec'\n"
+                "hydra_auth.apply_saved_profile_to_environ()\n"
+                "assert os.environ['KRAKEN_API_KEY'] == 'keep-me'\n"
+                "assert os.environ['KRAKEN_API_SECRET'] == 'keep-sec'\n"
+                "print('OK')\n"
+            )
+            r = _run_in_subprocess(env, script)
+            self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+            self.assertIn("OK", r.stdout)
+            self.assertNotIn("abcKEY", r.stdout)
+            self.assertNotIn("defSEC", r.stdout)
 
     def test_bad_encryption_key_still_allows_login(self):
         with tempfile.TemporaryDirectory() as tmp:

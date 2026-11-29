@@ -86,7 +86,7 @@ Modules, env flags and state files, kept out of CLAUDE.md so they load on demand
 | `HYDRA_BRAIN_JSONL` | brain | Path override for the per-call brain decision log (default `hydra_brain.jsonl` beside `hydra_brain.py`; the parent dir is created if missing). The `tools/grok_paper_*` emulators point it at their own output dir. |
 | `HYDRA_DEMO_EXPORT` | agent | `=1` keeps demo-mode export dumps (default: cleaned up). |
 | `HYDRA_NO_DOTENV` | companion | `=1` skips the companion subsystem's `.env` loading. |
-| `HYDRA_ENV_PATH` | auth | Env file the agent loads and Settings writes. Unset: the repo `.env` when that file exists, otherwise `<runtime>/.env`. Never commit. |
+| `HYDRA_ENV_PATH` | auth | Env file the agent may load for non-secret settings. Settings does not write API keys into it. Unset: the repo `.env` when that file exists, otherwise `<runtime>/.env`. Never commit. |
 | `HYDRA_AUTH_DB_PATH` / `HYDRA_AUTH_STATE_PATH` | auth | Override `hydra_users.db` / `hydra_auth_state.json`. Unset: the repo file when it exists, otherwise the same name under the runtime directory. |
 | `HYDRA_JWT_SECRET` / `HYDRA_ENCRYPTION_KEY` / `HYDRA_ADMIN_PASSWORD` / `HYDRA_NEW_USER_PASSWORD` | auth | Secrets: JWT/encryption keys (env overrides the persisted state file); admin seed + new-user passwords. See `hydra_auth.py` docstring. Never commit. |
 
