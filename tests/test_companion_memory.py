@@ -1,12 +1,13 @@
 """Distilled memory tests \u2014 Phase 5."""
-import sys
+
 import pathlib
+import sys
 import tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from hydra_companions.memory import DistilledMemory, MEMORY_BUDGET_BYTES
+from hydra_companions.memory import MEMORY_BUDGET_BYTES, DistilledMemory
 
 
 def _fresh(tmp: pathlib.Path):

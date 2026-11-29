@@ -1,5 +1,6 @@
 """Machinery tests for tools/trend_sleeve_gate.py (synthetic data only;
 the gate's verdict is decided on real data by the operator)."""
+
 import json
 import math
 import os
@@ -14,6 +15,7 @@ sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.join(ROOT, "tools"))
 
 import trend_sleeve_gate as gate  # noqa: E402
+
 from hydra_engine import HydraEngine  # noqa: E402
 
 DAY = 86400
@@ -38,11 +40,19 @@ def test_sleeve_path_matches_a_seeded_engine():
     path = gate.sleeve_path(days, closes)
     for k in (215, 300, 399):
         eng = HydraEngine(initial_balance=1000.0, asset="BTC/USD", trend_sleeve=True)
-        eng.seed_daily_closes([{"timestamp": d * DAY, "close": c}
-                               for d, c in zip(days[:k], closes[:k])])
-        eng.ingest_candle({"open": closes[k - 1], "high": closes[k - 1],
-                           "low": closes[k - 1], "close": closes[k - 1],
-                           "volume": 0.0, "timestamp": days[k] * DAY})
+        eng.seed_daily_closes(
+            [{"timestamp": d * DAY, "close": c} for d, c in zip(days[:k], closes[:k])]
+        )
+        eng.ingest_candle(
+            {
+                "open": closes[k - 1],
+                "high": closes[k - 1],
+                "low": closes[k - 1],
+                "close": closes[k - 1],
+                "volume": 0.0,
+                "timestamp": days[k] * DAY,
+            }
+        )
         assert path[k] == (eng.sleeve_trend_score(), eng._sleeve_vol_multiplier())
 
 
@@ -81,7 +91,7 @@ def test_inverse_arm_is_the_complement():
 
 
 def test_buy_and_hold_cap_tracks_the_price_at_cap_exposure():
-    closes = [100.0 * (1.001 ** i) for i in range(40)]
+    closes = [100.0 * (1.001**i) for i in range(40)]
     path = [(1.0, 1.0)] * 40
     run = gate.simulate(closes, path, 1, "bh_cap", cost=0.0, cap=0.4)
     assert run["avg_exposure"] == pytest.approx(0.4, abs=0.01)
@@ -107,6 +117,7 @@ def test_bootstrap_separates_a_real_difference():
 def test_criteria_table():
     def s(sharpe, dd=10.0):
         return {"sharpe": sharpe, "max_dd_pct": dd}
+
     base = {"sleeve": s(1.2, 20.0), "bh_voltarget": s(1.0, 40.0), "inverse": s(0.1)}
     th = {"sleeve": [s(1.0), s(0.5), s(2.0)], "bh_voltarget": [s(0.8), s(0.9), s(1.0)]}
     stress = {"sleeve": s(1.1), "bh_voltarget": s(1.0)}
@@ -127,16 +138,18 @@ def test_short_history_is_insufficient_not_pass():
 
 def test_overall_verdict_rules():
     def asset(v, p05=0.1, g=True, fid=True, done=True):
-        return {"verdict": v,
-                "bootstrap_sharpe_diff_sleeve_minus_voltarget_bh": {"p05": p05},
-                "engine_check": {"complete": done, "G_beats_F": g, "fidelity": fid}}
+        return {
+            "verdict": v,
+            "bootstrap_sharpe_diff_sleeve_minus_voltarget_bh": {"p05": p05},
+            "engine_check": {"complete": done, "G_beats_F": g, "fidelity": fid},
+        }
+
     two = {"A": asset("PASS"), "B": asset("PASS"), "C": asset("FAIL")}
     assert gate.overall_verdict(two, engine_ran=False) == ("PASS_DAILY_ONLY", True)
     assert gate.overall_verdict(two, engine_ran=True) == ("PASS", True)
     one = {"A": asset("PASS"), "B": asset("INSUFFICIENT_DATA"), "C": asset("FAIL")}
     assert gate.overall_verdict(one, engine_ran=True)[0] == "FAIL"
-    thin = {"A": asset("PASS"), "B": asset("INSUFFICIENT_DATA"),
-            "C": asset("INSUFFICIENT_DATA")}
+    thin = {"A": asset("PASS"), "B": asset("INSUFFICIENT_DATA"), "C": asset("INSUFFICIENT_DATA")}
     assert gate.overall_verdict(thin, engine_ran=True)[0] == "INSUFFICIENT_DATA"
     fid = {"A": asset("PASS", fid=False), "B": asset("PASS")}
     assert gate.overall_verdict(fid, engine_ran=True)[0] == "FIDELITY_FAIL"
@@ -147,15 +160,21 @@ def test_overall_verdict_rules():
 
 
 def test_engine_check_fidelity_band():
-    arms = {"engine_off": {"status": "complete", "total_return_pct": 5.0},
-            "engine_sleeve": {"status": "complete", "total_return_pct": 60.0}}
+    arms = {
+        "engine_off": {"status": "complete", "total_return_pct": 5.0},
+        "engine_sleeve": {"status": "complete", "total_return_pct": 60.0},
+    }
     ok = gate.engine_check(70.0, arms)
     assert ok == {"complete": True, "G_beats_F": True, "fidelity": True}
     far = gate.engine_check(300.0, arms)
     assert far["fidelity"] is False
-    near_zero = gate.engine_check(1.0, {"engine_off": arms["engine_off"],
-                                        "engine_sleeve": {"status": "complete",
-                                                          "total_return_pct": 4.0}})
+    near_zero = gate.engine_check(
+        1.0,
+        {
+            "engine_off": arms["engine_off"],
+            "engine_sleeve": {"status": "complete", "total_return_pct": 4.0},
+        },
+    )
     assert near_zero["fidelity"] is True  # inside the 0.05 log-growth floor
 
 
@@ -168,8 +187,10 @@ def _write_hourly(db, pair, closes_daily, start_day=START_DAY):
     for d, c in enumerate(closes_daily):
         for h in (0, 12, 23):
             ts = (start_day + d) * DAY + h * 3600
-            con.execute("INSERT OR REPLACE INTO ohlc VALUES (?,?,?,?,?,?,?,?,?,?)",
-                        (pair, 3600, ts, c, c, c, c, 1.0, "kraken_archive", 0))
+            con.execute(
+                "INSERT OR REPLACE INTO ohlc VALUES (?,?,?,?,?,?,?,?,?,?)",
+                (pair, 3600, ts, c, c, c, c, 1.0, "kraken_archive", 0),
+            )
     con.commit()
     con.close()
 
@@ -182,7 +203,10 @@ def test_sqlite_resample_takes_the_last_close_of_each_day(tmp_path):
     con.commit()
     con.close()
     assert gate.load_daily_sqlite(db, "BTC/USD") == [
-        (START_DAY, 10.0), (START_DAY + 1, 11.0), (START_DAY + 2, 12.0)]
+        (START_DAY, 10.0),
+        (START_DAY + 1, 11.0),
+        (START_DAY + 2, 12.0),
+    ]
 
 
 def test_csv_loader_accepts_dates_and_epochs(tmp_path):
@@ -200,8 +224,9 @@ def test_main_writes_a_complete_report(tmp_path):
     for pair, seed in (("BTC/USD", 1), ("ETH/USD", 2)):
         _write_hourly(db, pair, _trend_cycles(2400, seed=seed))
     out = tmp_path / "gate.json"
-    report = gate.main(["--db", db, "--pairs", "BTC/USD,ETH/USD,ZEC/USD",
-                        "--out", str(out), "--boot", "50"])
+    report = gate.main(
+        ["--db", db, "--pairs", "BTC/USD,ETH/USD,ZEC/USD", "--out", str(out), "--boot", "50"]
+    )
     saved = json.loads(out.read_text(encoding="utf-8"))
     assert saved["verdict"] == report["verdict"]
     assert saved["verdict"] in ("PASS_DAILY_ONLY", "FAIL", "INSUFFICIENT_DATA")
@@ -217,14 +242,26 @@ def test_engine_arms_run_on_the_hourly_tape(tmp_path, monkeypatch):
     db = str(tmp_path / "h.sqlite")
     closes = _trend_cycles(260)
     from hydra_history_store import CandleRow, HistoryStore
+
     store = HistoryStore(db)
     rows = []
     rng = random.Random(9)
     for d, c in enumerate(closes):
         for h in range(24):
             px = c * math.exp(rng.gauss(0.0, 0.004))
-            rows.append(CandleRow("BTC/USD", 3600, (START_DAY + d) * DAY + h * 3600,
-                                  px, px * 1.003, px * 0.997, px, 5.0, "kraken_archive"))
+            rows.append(
+                CandleRow(
+                    "BTC/USD",
+                    3600,
+                    (START_DAY + d) * DAY + h * 3600,
+                    px,
+                    px * 1.003,
+                    px * 0.997,
+                    px,
+                    5.0,
+                    "kraken_archive",
+                )
+            )
     store.upsert_candles(rows)
     start_ts = (START_DAY + 240) * DAY
     end_ts = (START_DAY + 259) * DAY + 23 * 3600
@@ -259,9 +296,11 @@ def test_report_carries_the_breaker_diagnostic():
 
 def test_calibration_reports_each_family():
     cal = gate.calibrate(seeds=2, n_days=500)
-    assert set(cal["families"]) == {"null_random_walk_bull_drift",
-                                     "null_random_walk_zero_drift",
-                                     "alt_180d_trend_regimes"}
+    assert set(cal["families"]) == {
+        "null_random_walk_bull_drift",
+        "null_random_walk_zero_drift",
+        "alt_180d_trend_regimes",
+    }
     for row in cal["families"].values():
         assert row["runs"] == 2
 
@@ -289,7 +328,7 @@ def test_a_foreign_sqlite_is_refused_clearly(tmp_path):
 
 def _rally_then_flat(n_up=60, n_flat=40):
     """Daily closes: +1%/day for n_up days, then flat."""
-    closes = [100.0 * (1.01 ** i) for i in range(n_up)]
+    closes = [100.0 * (1.01**i) for i in range(n_up)]
     closes += [closes[-1]] * n_flat
     return closes
 
@@ -300,7 +339,7 @@ def test_resized_sleeve_trims_a_rally_back_to_target():
     resized = gate.simulate(closes, path, 1, "sleeve", cost=0.0, cap=0.4)
     entry_only = gate.simulate(closes, path, 1, "sleeve_entry_only", cost=0.0, cap=0.4)
     assert resized["resizes"] >= 1 and entry_only["resizes"] == 0
-    assert entry_only["max_exposure"] > 0.3          # 0.2 at entry, drifted up
+    assert entry_only["max_exposure"] > 0.3  # 0.2 at entry, drifted up
     assert resized["max_exposure"] < entry_only["max_exposure"]
 
 

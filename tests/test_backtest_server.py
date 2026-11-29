@@ -15,6 +15,7 @@ Also lightly exercises the DashboardBroadcaster's new
 replacement (we don't spin up real websockets — tests never hit the
 network).
 """
+
 from __future__ import annotations
 
 import json
@@ -29,23 +30,22 @@ import unittest
 from dataclasses import replace
 from pathlib import Path
 from typing import Any, Callable, Dict, List
-from unittest.mock import MagicMock
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
 from hydra_backtest import make_quick_config  # noqa: E402
 from hydra_backtest_server import (  # noqa: E402
-    BacktestWorkerPool,
     ERROR_LOG_NAME,
+    BacktestWorkerPool,
     _compact,
     mount_backtest_routes,
 )
 from hydra_experiments import ExperimentStore, new_experiment  # noqa: E402
 
-
 # ═══════════════════════════════════════════════════════════════
 # Mock broadcaster
 # ═══════════════════════════════════════════════════════════════
+
 
 class _MockBroadcaster:
     """Captures broadcast_message calls + stores inbound-handler registrations.
@@ -53,6 +53,7 @@ class _MockBroadcaster:
     This matches the Phase 6 DashboardBroadcaster contract without
     starting a real WS server.
     """
+
     def __init__(self):
         self.msgs: List[Dict[str, Any]] = []
         self.handlers: Dict[str, Callable] = {}
@@ -72,16 +73,17 @@ class _MockBroadcaster:
 
 class _PoolFixture(unittest.TestCase):
     """Shared setUp/tearDown: tmp store, mock broadcaster, pool with 1 worker."""
+
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp(prefix="hydra-server-test-"))
         self.store = ExperimentStore(root=self.tmp)
         self.bc = _MockBroadcaster()
         self.pool = BacktestWorkerPool(
-            max_workers=1,                 # deterministic for assertions
+            max_workers=1,  # deterministic for assertions
             store=self.store,
             broadcaster=self.bc,
             error_log_dir=self.tmp,
-            progress_every_n_ticks=1,      # emit every tick in tests
+            progress_every_n_ticks=1,  # emit every tick in tests
         )
 
     def tearDown(self):
@@ -104,12 +106,12 @@ class _PoolFixture(unittest.TestCase):
 # Worker pool lifecycle
 # ═══════════════════════════════════════════════════════════════
 
+
 class TestWorkerPoolLifecycle(_PoolFixture):
     def test_submit_runs_to_complete(self):
         cfg = make_quick_config(name="wl1", n_candles=80, seed=3)
         cfg = replace(cfg, coordinator_enabled=False)
-        eid = self.pool.submit_config(cfg, triggered_by="cli",
-                                      hypothesis="smoke hypothesis")
+        eid = self.pool.submit_config(cfg, triggered_by="cli", hypothesis="smoke hypothesis")
         status = self._wait_status(eid, "complete", "failed")
         self.assertEqual(status, "complete")
         exp = self.store.load(eid)
@@ -119,8 +121,7 @@ class TestWorkerPoolLifecycle(_PoolFixture):
     def test_progress_and_result_broadcast(self):
         cfg = make_quick_config(name="wl2", n_candles=60, seed=7)
         cfg = replace(cfg, coordinator_enabled=False)
-        eid = self.pool.submit_config(cfg, triggered_by="cli",
-                                      hypothesis="progress-broadcast test")
+        eid = self.pool.submit_config(cfg, triggered_by="cli", hypothesis="progress-broadcast test")
         self._wait_status(eid, "complete", "failed")
         # At least one progress message + exactly one result message
         progress = self.bc.of_type("backtest_progress")
@@ -133,8 +134,7 @@ class TestWorkerPoolLifecycle(_PoolFixture):
     def test_cancel_signals_token_and_marks_status(self):
         cfg = make_quick_config(name="wl3", n_candles=5000, seed=1)
         cfg = replace(cfg, coordinator_enabled=False)
-        eid = self.pool.submit_config(cfg, triggered_by="cli",
-                                      hypothesis="cancel mid-run test")
+        eid = self.pool.submit_config(cfg, triggered_by="cli", hypothesis="cancel mid-run test")
         # Let it start, then cancel
         time.sleep(0.1)
         self.assertTrue(self.pool.cancel(eid))
@@ -154,10 +154,14 @@ class TestWorkerPoolLifecycle(_PoolFixture):
         # queue is never full — flaky in CI prior to the v2.13.5 audit).
         import threading
         from unittest.mock import patch
+
         self.pool.shutdown(timeout=1.0)
         pool = BacktestWorkerPool(
-            max_workers=1, store=self.store, broadcaster=self.bc,
-            queue_depth=1, error_log_dir=self.tmp,
+            max_workers=1,
+            store=self.store,
+            broadcaster=self.bc,
+            queue_depth=1,
+            error_log_dir=self.tmp,
         )
         hold = threading.Event()
         original_run = __import__("hydra_backtest", fromlist=["BacktestRunner"]).BacktestRunner.run
@@ -191,15 +195,15 @@ class TestWorkerPoolLifecycle(_PoolFixture):
         self.pool.shutdown(timeout=3.0)
         # Workers should have exited within the timeout
         for t in self.pool._workers:
-            self.assertFalse(t.is_alive(),
-                             f"worker {t.name} still alive after shutdown")
+            self.assertFalse(t.is_alive(), f"worker {t.name} still alive after shutdown")
 
     def test_shutdown_refuses_new_submissions(self):
         self.pool.shutdown(timeout=2.0)
         cfg = make_quick_config(name="closed", n_candles=40)
         with self.assertRaises(RuntimeError):
-            self.pool.submit_config(cfg, triggered_by="cli",
-                                    hypothesis="after shutdown should fail")
+            self.pool.submit_config(
+                cfg, triggered_by="cli", hypothesis="after shutdown should fail"
+            )
 
     def test_snapshot_shape(self):
         snap = self.pool.snapshot()
@@ -213,6 +217,7 @@ class TestWorkerPoolLifecycle(_PoolFixture):
 # Error isolation + logging
 # ═══════════════════════════════════════════════════════════════
 
+
 class TestErrorIsolation(_PoolFixture):
     def test_runner_internal_failure_captured_on_experiment(self):
         # Bad data_source: BacktestRunner.run() catches internally and sets
@@ -220,8 +225,9 @@ class TestErrorIsolation(_PoolFixture):
         # broadcasts a result (not error) because no exception propagated to it.
         cfg = make_quick_config(name="err", n_candles=50)
         bad_cfg = replace(cfg, data_source="bogus")
-        eid = self.pool.submit_config(bad_cfg, triggered_by="cli",
-                                      hypothesis="invalid source path test")
+        eid = self.pool.submit_config(
+            bad_cfg, triggered_by="cli", hypothesis="invalid source path test"
+        )
         self._wait_status(eid, "failed", "complete")
         exp = self.store.load(eid)
         self.assertEqual(exp.status, "failed")
@@ -237,16 +243,20 @@ class TestErrorIsolation(_PoolFixture):
         # during construction — this simulates a bug in the runner layer
         # that bypasses BacktestRunner.run()'s internal try/except.
         import hydra_backtest_server as srv
+
         orig_runner = srv.BacktestRunner
+
         class _BoomRunner:
             def __init__(self, *a, **kw):
                 raise RuntimeError("runner boom")
+
         srv.BacktestRunner = _BoomRunner
         try:
             cfg = make_quick_config(name="boom", n_candles=40)
             cfg = replace(cfg, coordinator_enabled=False)
-            eid = self.pool.submit_config(cfg, triggered_by="cli",
-                                          hypothesis="runner explodes on init")
+            eid = self.pool.submit_config(
+                cfg, triggered_by="cli", hypothesis="runner explodes on init"
+            )
             self._wait_status(eid, "failed")
         finally:
             srv.BacktestRunner = orig_runner
@@ -263,14 +273,14 @@ class TestErrorIsolation(_PoolFixture):
     def test_pool_survives_after_exception(self):
         cfg = make_quick_config(name="surv1", n_candles=40)
         bad_cfg = replace(cfg, data_source="bogus")
-        eid1 = self.pool.submit_config(bad_cfg, triggered_by="cli",
-                                       hypothesis="bad run 1")
+        eid1 = self.pool.submit_config(bad_cfg, triggered_by="cli", hypothesis="bad run 1")
         self._wait_status(eid1, "failed")
 
         # Subsequent submissions still work
         good_cfg = replace(cfg, coordinator_enabled=False)
-        eid2 = self.pool.submit_config(good_cfg, triggered_by="cli",
-                                       hypothesis="follow up good run")
+        eid2 = self.pool.submit_config(
+            good_cfg, triggered_by="cli", hypothesis="follow up good run"
+        )
         status = self._wait_status(eid2, "complete", "failed")
         self.assertEqual(status, "complete")
 
@@ -279,6 +289,7 @@ class TestErrorIsolation(_PoolFixture):
 # Handler wiring (mount_backtest_routes)
 # ═══════════════════════════════════════════════════════════════
 
+
 class TestMountRoutes(_PoolFixture):
     def setUp(self):
         super().setUp()
@@ -286,21 +297,26 @@ class TestMountRoutes(_PoolFixture):
 
     def test_all_expected_handlers_registered(self):
         expected = {
-            "backtest_start", "backtest_cancel",
-            "experiment_list_request", "experiment_get_request",
+            "backtest_start",
+            "backtest_cancel",
+            "experiment_list_request",
+            "experiment_get_request",
             "experiment_compare_request",
-            "experiment_delete", "review_request",
+            "experiment_delete",
+            "review_request",
         }
         self.assertTrue(expected.issubset(self.bc.handlers.keys()))
 
     def test_start_handler_submits(self):
         cfg = make_quick_config(name="mh1", n_candles=60)
         cfg = replace(cfg, coordinator_enabled=False)
-        reply = self.bc.handlers["backtest_start"]({
-            "config": {**cfg.__dict__},
-            "triggered_by": "dashboard",
-            "hypothesis": "UI submitted run",
-        })
+        reply = self.bc.handlers["backtest_start"](
+            {
+                "config": {**cfg.__dict__},
+                "triggered_by": "dashboard",
+                "hypothesis": "UI submitted run",
+            }
+        )
         self.assertTrue(reply["success"])
         self.assertIn("experiment_id", reply)
         self._wait_status(reply["experiment_id"], "complete", "failed")
@@ -337,9 +353,11 @@ class TestMountRoutes(_PoolFixture):
         self._wait_status(first["experiment_id"], "complete", "failed")
 
     def test_start_handler_invalid_config(self):
-        reply = self.bc.handlers["backtest_start"]({
-            "config": {"not": "a valid config"},
-        })
+        reply = self.bc.handlers["backtest_start"](
+            {
+                "config": {"not": "a valid config"},
+            }
+        )
         self.assertFalse(reply["success"])
 
     def test_cancel_handler_requires_id(self):
@@ -384,16 +402,20 @@ class TestMountRoutes(_PoolFixture):
         self.assertFalse(reply["success"])
 
     def test_compare_handler_rejects_too_many(self):
-        reply = self.bc.handlers["experiment_compare_request"]({
-            "experiment_ids": [f"fake-{i}" for i in range(9)],
-        })
+        reply = self.bc.handlers["experiment_compare_request"](
+            {
+                "experiment_ids": [f"fake-{i}" for i in range(9)],
+            }
+        )
         self.assertFalse(reply["success"])
         self.assertIn("max 8", reply["error"])
 
     def test_compare_handler_missing_ids(self):
-        reply = self.bc.handlers["experiment_compare_request"]({
-            "experiment_ids": ["fake-a", "fake-b"],
-        })
+        reply = self.bc.handlers["experiment_compare_request"](
+            {
+                "experiment_ids": ["fake-a", "fake-b"],
+            }
+        )
         self.assertFalse(reply["success"])
         self.assertIn("missing", reply["error"].lower())
 
@@ -404,9 +426,11 @@ class TestMountRoutes(_PoolFixture):
         eid2 = self.pool.submit_config(cfg, hypothesis="compare two", triggered_by="cli")
         self._wait_status(eid1, "complete", "failed")
         self._wait_status(eid2, "complete", "failed")
-        reply = self.bc.handlers["experiment_compare_request"]({
-            "experiment_ids": [eid1, eid2],
-        })
+        reply = self.bc.handlers["experiment_compare_request"](
+            {
+                "experiment_ids": [eid1, eid2],
+            }
+        )
         self.assertTrue(reply["success"], reply)
         self.assertIn("winner_per_metric", reply)
         self.assertIn("rows", reply)
@@ -430,6 +454,7 @@ class TestMountRoutes(_PoolFixture):
 # DashboardBroadcaster refactor (Phase 6 additions)
 # ═══════════════════════════════════════════════════════════════
 
+
 class TestBroadcasterRefactor(unittest.TestCase):
     """Exercises the new type-dispatch bits of DashboardBroadcaster without
     spinning up an actual websocket server — we only verify the handler
@@ -437,6 +462,7 @@ class TestBroadcasterRefactor(unittest.TestCase):
 
     def setUp(self):
         from hydra_ws_server import DashboardBroadcaster
+
         self.DashboardBroadcaster = DashboardBroadcaster
         self.bc = DashboardBroadcaster(host="127.0.0.1", port=0)
         # No start() — we never accept real connections.
@@ -449,19 +475,27 @@ class TestBroadcasterRefactor(unittest.TestCase):
         class _FakeWS:
             def __init__(self):
                 self.sent = []
+
             async def send(self, msg):
                 self.sent.append(msg)
 
         import asyncio
+
         ws = _FakeWS()
         loop = asyncio.new_event_loop()
         try:
-            loop.run_until_complete(self.bc._dispatch_inbound(
-                json.dumps({
-                    "type": "ping", "payload": "hello",
-                    "auth": self.bc.auth_token,
-                }), ws,
-            ))
+            loop.run_until_complete(
+                self.bc._dispatch_inbound(
+                    json.dumps(
+                        {
+                            "type": "ping",
+                            "payload": "hello",
+                            "auth": self.bc.auth_token,
+                        }
+                    ),
+                    ws,
+                )
+            )
         finally:
             loop.close()
 
@@ -473,47 +507,74 @@ class TestBroadcasterRefactor(unittest.TestCase):
 
     def test_unknown_type_silently_dropped(self):
         class _FakeWS:
-            def __init__(self): self.sent = []
-            async def send(self, msg): self.sent.append(msg)
+            def __init__(self):
+                self.sent = []
+
+            async def send(self, msg):
+                self.sent.append(msg)
+
         import asyncio
+
         ws = _FakeWS()
         loop = asyncio.new_event_loop()
         try:
-            loop.run_until_complete(self.bc._dispatch_inbound(
-                json.dumps({"type": "no_handler", "x": 1}), ws,
-            ))
+            loop.run_until_complete(
+                self.bc._dispatch_inbound(
+                    json.dumps({"type": "no_handler", "x": 1}),
+                    ws,
+                )
+            )
         finally:
             loop.close()
         self.assertEqual(ws.sent, [])
 
     def test_malformed_json_does_not_raise(self):
         class _FakeWS:
-            def __init__(self): self.sent = []
-            async def send(self, msg): self.sent.append(msg)
+            def __init__(self):
+                self.sent = []
+
+            async def send(self, msg):
+                self.sent.append(msg)
+
         import asyncio
+
         ws = _FakeWS()
         loop = asyncio.new_event_loop()
         try:
-            loop.run_until_complete(self.bc._dispatch_inbound(
-                "not json {[", ws,
-            ))
+            loop.run_until_complete(
+                self.bc._dispatch_inbound(
+                    "not json {[",
+                    ws,
+                )
+            )
         finally:
             loop.close()
         self.assertEqual(ws.sent, [])
 
     def test_handler_exception_becomes_error_reply(self):
-        def boom(_p): raise RuntimeError("oops")
+        def boom(_p):
+            raise RuntimeError("oops")
+
         self.bc.register_handler("do", boom)
+
         class _FakeWS:
-            def __init__(self): self.sent = []
-            async def send(self, msg): self.sent.append(msg)
+            def __init__(self):
+                self.sent = []
+
+            async def send(self, msg):
+                self.sent.append(msg)
+
         import asyncio
+
         ws = _FakeWS()
         loop = asyncio.new_event_loop()
         try:
-            loop.run_until_complete(self.bc._dispatch_inbound(
-                json.dumps({"type": "do", "auth": self.bc.auth_token}), ws,
-            ))
+            loop.run_until_complete(
+                self.bc._dispatch_inbound(
+                    json.dumps({"type": "do", "auth": self.bc.auth_token}),
+                    ws,
+                )
+            )
         finally:
             loop.close()
         reply = json.loads(ws.sent[0])
@@ -522,16 +583,25 @@ class TestBroadcasterRefactor(unittest.TestCase):
 
     def test_missing_auth_rejected(self):
         self.bc.register_handler("ping", lambda _p: {"pong": True})
+
         class _FakeWS:
-            def __init__(self): self.sent = []
-            async def send(self, msg): self.sent.append(msg)
+            def __init__(self):
+                self.sent = []
+
+            async def send(self, msg):
+                self.sent.append(msg)
+
         import asyncio
+
         ws = _FakeWS()
         loop = asyncio.new_event_loop()
         try:
-            loop.run_until_complete(self.bc._dispatch_inbound(
-                json.dumps({"type": "ping"}), ws,  # no auth
-            ))
+            loop.run_until_complete(
+                self.bc._dispatch_inbound(
+                    json.dumps({"type": "ping"}),
+                    ws,  # no auth
+                )
+            )
         finally:
             loop.close()
         self.assertEqual(len(ws.sent), 1)
@@ -541,16 +611,25 @@ class TestBroadcasterRefactor(unittest.TestCase):
 
     def test_wrong_auth_rejected(self):
         self.bc.register_handler("ping", lambda _p: {"pong": True})
+
         class _FakeWS:
-            def __init__(self): self.sent = []
-            async def send(self, msg): self.sent.append(msg)
+            def __init__(self):
+                self.sent = []
+
+            async def send(self, msg):
+                self.sent.append(msg)
+
         import asyncio
+
         ws = _FakeWS()
         loop = asyncio.new_event_loop()
         try:
-            loop.run_until_complete(self.bc._dispatch_inbound(
-                json.dumps({"type": "ping", "auth": "wrong"}), ws,
-            ))
+            loop.run_until_complete(
+                self.bc._dispatch_inbound(
+                    json.dumps({"type": "ping", "auth": "wrong"}),
+                    ws,
+                )
+            )
         finally:
             loop.close()
         reply = json.loads(ws.sent[0])
@@ -578,6 +657,7 @@ class TestBroadcasterRefactor(unittest.TestCase):
 # _compact helper
 # ═══════════════════════════════════════════════════════════════
 
+
 class TestCompact(unittest.TestCase):
     def test_compact_no_result(self):
         cfg = make_quick_config(name="c1", n_candles=30)
@@ -587,7 +667,8 @@ class TestCompact(unittest.TestCase):
         self.assertEqual(out["id"], exp.id)
 
     def test_compact_includes_metrics(self):
-        from hydra_backtest import BacktestResult, BacktestMetrics
+        from hydra_backtest import BacktestMetrics, BacktestResult
+
         cfg = make_quick_config(name="c2", n_candles=30)
         exp = new_experiment(name="c2", config=cfg)
         m = BacktestMetrics(total_trades=5, sharpe=1.234, total_return_pct=2.5)
@@ -616,8 +697,7 @@ class TestWorkerPoolPrune(_PoolFixture):
         # Force-expire by backdating _completed_at, then submit+complete
         # another experiment to trigger a prune cycle
         with self.pool._lock:
-            self.assertIn(eid, self.pool._completed_at,
-                          "_completed_at should be set on completion")
+            self.assertIn(eid, self.pool._completed_at, "_completed_at should be set on completion")
             self.pool._completed_at[eid] = time.time() - 120  # 2 min ago
 
         cfg2 = make_quick_config(pairs=("BTC/USD",))

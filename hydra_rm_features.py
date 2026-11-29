@@ -38,7 +38,7 @@ history to flag on this axis."
 """
 
 import math
-from typing import Deque, Dict, Iterable, List, Optional, Sequence, Tuple
+from typing import Dict, Iterable, List, Optional, Sequence, Tuple
 
 # Minimum samples for a meaningful Pearson correlation. Below this, the
 # confidence interval on r is so wide that the signal misleads more than
@@ -152,9 +152,14 @@ def drawdown_velocity_pct_per_hr(
 
 # Terminal lifecycle states considered for the rate denominator.
 # Exclude PLACED and any non-terminal states — those are still in flight.
-_TERMINAL_STATES = frozenset({
-    "FILLED", "PARTIALLY_FILLED", "CANCELLED_UNFILLED", "PLACEMENT_FAILED",
-})
+_TERMINAL_STATES = frozenset(
+    {
+        "FILLED",
+        "PARTIALLY_FILLED",
+        "CANCELLED_UNFILLED",
+        "PLACEMENT_FAILED",
+    }
+)
 _FILLED_STATES = frozenset({"FILLED", "PARTIALLY_FILLED"})
 
 
@@ -165,6 +170,7 @@ def _iso_to_ts(iso: str) -> Optional[float]:
         return None
     try:
         import datetime as _dt
+
         if iso.endswith("Z"):
             iso = iso[:-1] + "+00:00"
         return _dt.datetime.fromisoformat(iso).timestamp()
@@ -173,7 +179,9 @@ def _iso_to_ts(iso: str) -> Optional[float]:
 
 
 def _entries_in_window(
-    journal: Iterable[Dict], now: float, hours: float,
+    journal: Iterable[Dict],
+    now: float,
+    hours: float,
 ) -> List[Dict]:
     """Filter journal to entries whose placed_at falls within the trailing
     window. Entries with unparseable timestamps are dropped (robust against
@@ -218,7 +226,8 @@ def avg_slippage_bps_24h(journal: Iterable[Dict], now: float) -> Optional[float]
     """
     window = _entries_in_window(journal, now, hours=24.0)
     fills = [
-        e for e in window
+        e
+        for e in window
         if e.get("lifecycle", {}).get("state") in _FILLED_STATES
         and e["lifecycle"].get("avg_fill_price") is not None
         and e.get("intent", {}).get("limit_price") is not None
@@ -274,7 +283,8 @@ def cross_pair_corr(
 
 
 def minutes_since_last_trade(
-    journal: Iterable[Dict], now: float,
+    journal: Iterable[Dict],
+    now: float,
 ) -> Optional[float]:
     """Time since the most recent FILLED/PARTIALLY_FILLED entry's final_at.
 
@@ -283,10 +293,7 @@ def minutes_since_last_trade(
     is waiting for setup, but paired with other flags (fill_rate crash,
     DD velocity negative) suggests a stuck state worth flagging.
     """
-    fills = [
-        e for e in journal
-        if e.get("lifecycle", {}).get("state") in _FILLED_STATES
-    ]
+    fills = [e for e in journal if e.get("lifecycle", {}).get("state") in _FILLED_STATES]
     if not fills:
         return None
     timestamps = []

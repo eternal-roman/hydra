@@ -1,6 +1,7 @@
 """Intent classifier tests \u2014 heuristic rules."""
-import sys
+
 import pathlib
+import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))

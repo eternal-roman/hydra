@@ -20,12 +20,13 @@ v1.1 adds:
   reading capabilities.tool_access from the soul JSON. Enforced in code
   so future per-companion permission changes take effect without edits.
 """
+
 from __future__ import annotations
+
 import json
 import os
 import statistics
 from typing import Any, Optional
-
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 JOURNAL_PATH = os.path.join(REPO_ROOT, "hydra_order_journal.json")
@@ -34,6 +35,7 @@ JOURNAL_PATH = os.path.join(REPO_ROOT, "hydra_order_journal.json")
 # ───────────────────────────────────────────────────────────────
 # PER-SOUL TOOL ACCESS ALLOWLIST
 # ───────────────────────────────────────────────────────────────
+
 
 class ToolAccessDenied(PermissionError):
     """Raised when a soul attempts a tool not on its capabilities.tool_access list."""
@@ -61,14 +63,14 @@ def enforce_tool_access(soul: dict, tool_name: str) -> None:
     if not check_tool_access(soul, tool_name):
         soul_id = (soul or {}).get("id", "<unknown>")
         raise ToolAccessDenied(
-            f"soul '{soul_id}' has no access to tool '{tool_name}' "
-            f"(check capabilities.tool_access)"
+            f"soul '{soul_id}' has no access to tool '{tool_name}' (check capabilities.tool_access)"
         )
 
 
 # ───────────────────────────────────────────────────────────────
 # LIVE STATE TOOLS (unchanged — v1.0 behaviour preserved)
 # ───────────────────────────────────────────────────────────────
+
 
 def _safe_snapshot(agent) -> dict:
     """Return a small dict of current live state. Never raises."""
@@ -107,7 +109,10 @@ def get_pair_metrics(agent, pair: str) -> dict:
     snap = _safe_snapshot(agent)
     pdata = (snap.get("pairs") or {}).get(pair, {})
     if not pdata:
-        return {"error": f"pair {pair} not found", "available": list((snap.get("pairs") or {}).keys())}
+        return {
+            "error": f"pair {pair} not found",
+            "available": list((snap.get("pairs") or {}).keys()),
+        }
     return {
         "pair": pair,
         "price": pdata.get("price"),
@@ -159,7 +164,9 @@ def get_brain_outputs(agent, pair: str) -> dict:
 # ───────────────────────────────────────────────────────────────
 
 _JOURNAL_TRIM_FIELDS = (
-    "placed_at", "pair", "side",
+    "placed_at",
+    "pair",
+    "side",
 )
 
 _MAX_JOURNAL_LIMIT = 200
@@ -200,13 +207,16 @@ def _load_journal_from_disk() -> list:
         return []
 
 
-def get_order_journal(agent, *,
-                      pair: Optional[str] = None,
-                      side: Optional[str] = None,
-                      strategy: Optional[str] = None,
-                      state: Optional[str] = None,
-                      since_iso: Optional[str] = None,
-                      limit: int = 50) -> dict:
+def get_order_journal(
+    agent,
+    *,
+    pair: Optional[str] = None,
+    side: Optional[str] = None,
+    strategy: Optional[str] = None,
+    state: Optional[str] = None,
+    since_iso: Optional[str] = None,
+    limit: int = 50,
+) -> dict:
     """Query the order journal with filters.
 
     Strategy: memory-first (broadcast snapshot's order_journal tail),
@@ -266,8 +276,12 @@ def get_order_journal(agent, *,
         "truncated": truncated,
         "source": "disk" if use_disk else "memory",
         "filters": {
-            "pair": pair, "side": side, "strategy": strategy,
-            "state": state, "since_iso": since_iso, "limit": limit,
+            "pair": pair,
+            "side": side,
+            "strategy": strategy,
+            "state": state,
+            "since_iso": since_iso,
+            "limit": limit,
         },
     }
 
@@ -316,6 +330,7 @@ def get_chart_snapshot(agent, pair: str) -> dict:
             series = getattr(engine, "_atr_pct_series_cache", None)
             if not series:
                 from hydra_engine import Indicators
+
                 series = Indicators.atr_pct_series(engine.candles)
             if series and atr_pct_current:
                 non_zero = [x for x in series if x > 0]
@@ -324,7 +339,9 @@ def get_chart_snapshot(agent, pair: str) -> dict:
                     if median > 0:
                         atr_expansion_ratio = round(atr_pct_current / median, 2)
         except Exception as e:
-            import logging; logging.warning(f"Ignored exception: {e}")
+            import logging
+
+            logging.warning(f"Ignored exception: {e}")
         try:
             candles = list(engine.candles)[-100:]
             for i, c in enumerate(reversed(candles)):
@@ -335,7 +352,9 @@ def get_chart_snapshot(agent, pair: str) -> dict:
                 if last_bb_lower_touch_ago is not None and last_bb_upper_touch_ago is not None:
                     break
         except Exception as e:
-            import logging; logging.warning(f"Ignored exception: {e}")
+            import logging
+
+            logging.warning(f"Ignored exception: {e}")
 
     return {
         "pair": pair,
@@ -387,17 +406,23 @@ def get_chart_summary(agent, pair: str, lookback_n: int = 50) -> dict:
     highs = [c.high for c in candles]
     lows = [c.low for c in candles]
     closes = [c.close for c in candles]
-    opens = [c.open for c in candles]
+    # Opens are not part of the chart payload. Using them would change it.
+    _opens = [c.open for c in candles]
     volumes = [c.volume for c in candles]
 
     swing_high = max(highs)
     swing_low = min(lows)
     close_now = closes[-1]
-    realized_range_pct = round((swing_high - swing_low) / swing_low * 100, 3) if swing_low > 0 else None
+    realized_range_pct = (
+        round((swing_high - swing_low) / swing_low * 100, 3) if swing_low > 0 else None
+    )
 
     try:
         from hydra_engine import Indicators
-        rsi_series = [Indicators.rsi(closes[: i + 1]) for i in range(max(0, len(closes) - 20), len(closes))]
+
+        rsi_series = [
+            Indicators.rsi(closes[: i + 1]) for i in range(max(0, len(closes) - 20), len(closes))
+        ]
         rsi_series = [r for r in rsi_series if r is not None]
         rsi_current = rsi_series[-1] if rsi_series else None
         rsi_min = min(rsi_series) if rsi_series else None
@@ -433,7 +458,9 @@ def get_chart_summary(agent, pair: str, lookback_n: int = 50) -> dict:
             bias_pct_per_candle = round(slope / mean_y * 100, 4) if mean_y > 0 else None
             bias = {
                 "slope_pct_per_candle": bias_pct_per_candle,
-                "direction": "up" if bias_pct_per_candle and bias_pct_per_candle > 0.01 else ("down" if bias_pct_per_candle and bias_pct_per_candle < -0.01 else "flat"),
+                "direction": "up"
+                if bias_pct_per_candle and bias_pct_per_candle > 0.01
+                else ("down" if bias_pct_per_candle and bias_pct_per_candle < -0.01 else "flat"),
             }
 
     return {
@@ -444,7 +471,9 @@ def get_chart_summary(agent, pair: str, lookback_n: int = 50) -> dict:
             "swing_low": swing_low,
             "realized_range_pct": realized_range_pct,
             "close_now": close_now,
-            "position_in_range_0_to_1": round((close_now - swing_low) / (swing_high - swing_low), 3) if swing_high > swing_low else None,
+            "position_in_range_0_to_1": round((close_now - swing_low) / (swing_high - swing_low), 3)
+            if swing_high > swing_low
+            else None,
         },
         "rsi": {"current": rsi_current, "min": rsi_min, "max": rsi_max},
         "atr_pct": {"current": atr_pct_current, "median_over_full_history": atr_pct_median},
@@ -461,11 +490,16 @@ def get_chart_summary(agent, pair: str, lookback_n: int = 50) -> dict:
 # CONTEXT BLOB COMPOSER (Phase-1 injection path)
 # ───────────────────────────────────────────────────────────────
 
-def compose_context_blob(agent, *, pair: Optional[str] = None,
-                         max_bytes: int = 2048,
-                         soul: Optional[dict] = None,
-                         include_chart: bool = False,
-                         include_journal_tail: bool = False) -> str:
+
+def compose_context_blob(
+    agent,
+    *,
+    pair: Optional[str] = None,
+    max_bytes: int = 2048,
+    soul: Optional[dict] = None,
+    include_chart: bool = False,
+    include_journal_tail: bool = False,
+) -> str:
     """Compose a compact context blob for injection into the user message.
 
     Used in Phase 1 as a cheap alternative to the full tool-use loop.
@@ -516,9 +550,13 @@ def compose_context_blob(agent, *, pair: Optional[str] = None,
                     f"bb_upper_touch_ago={st.get('last_bb_upper_touch_candles_ago')}"
                 )
         except ToolAccessDenied as e:
-            import logging; logging.warning(f"Ignored exception: {e}")
+            import logging
+
+            logging.warning(f"Ignored exception: {e}")
         except Exception as e:
-            import logging; logging.warning(f"Ignored exception: {e}")
+            import logging
+
+            logging.warning(f"Ignored exception: {e}")
 
     # Journal tail — gated on allowlist via enforce_tool_access. When
     # access is granted but the journal is empty, emit an explicit
@@ -541,9 +579,13 @@ def compose_context_blob(agent, *, pair: Optional[str] = None,
             else:
                 parts.append(f"[journal: 0 entries (source={src})]")
         except ToolAccessDenied as e:
-            import logging; logging.warning(f"Ignored exception: {e}")
+            import logging
+
+            logging.warning(f"Ignored exception: {e}")
         except Exception as e:
-            import logging; logging.warning(f"Ignored exception: {e}")
+            import logging
+
+            logging.warning(f"Ignored exception: {e}")
 
     blob = "\n".join(parts)
     suffix = "\n...[trunc]"

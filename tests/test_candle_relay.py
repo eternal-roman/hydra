@@ -1,9 +1,10 @@
 """Real-time chart feed: CandleStream pushes relay to the dashboard as
 `candle_update` messages so charts move at WS speed, not tick cadence."""
+
 from __future__ import annotations
 
-import sys
 import pathlib
+import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
@@ -27,11 +28,18 @@ def _agent():
 
 def test_relay_converts_ws_entry_to_chart_candle():
     a = _agent()
-    a._relay_candle_update("SOL/USD", {
-        "symbol": "SOL/USD", "open": "150.1", "high": 151.0, "low": 149.5,
-        "close": 150.7, "volume": 12.5,
-        "interval_begin": "2026-07-13T18:00:00.000000Z",
-    })
+    a._relay_candle_update(
+        "SOL/USD",
+        {
+            "symbol": "SOL/USD",
+            "open": "150.1",
+            "high": 151.0,
+            "low": 149.5,
+            "close": 150.7,
+            "volume": 12.5,
+            "interval_begin": "2026-07-13T18:00:00.000000Z",
+        },
+    )
     assert len(a.broadcaster.sent) == 1
     msg_type, payload = a.broadcaster.sent[0]
     assert msg_type == "candle_update"
@@ -45,10 +53,16 @@ def test_relay_converts_ws_entry_to_chart_candle():
 
 def test_relay_numeric_timestamp_passthrough():
     a = _agent()
-    a._relay_candle_update("BTC/USD", {
-        "open": 80000, "high": 80100, "low": 79900, "close": 80050,
-        "timestamp": 1783965600,
-    })
+    a._relay_candle_update(
+        "BTC/USD",
+        {
+            "open": 80000,
+            "high": 80100,
+            "low": 79900,
+            "close": 80050,
+            "timestamp": 1783965600,
+        },
+    )
     assert a.broadcaster.sent[0][1]["candle"]["t"] == 1783965600.0
 
 
@@ -61,6 +75,5 @@ def test_relay_never_raises_on_junk_or_missing_broadcaster():
     a.broadcaster = None
     a._relay_candle_update("X/Y", {"open": None, "interval_begin": object()})
     a2 = _agent()
-    a2._relay_candle_update("X/Y", {"open": None, "high": "", "low": None,
-                                    "close": None})
+    a2._relay_candle_update("X/Y", {"open": None, "high": "", "low": None, "close": None})
     assert a2.broadcaster.sent[0][1]["candle"]["o"] == 0.0

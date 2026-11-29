@@ -1,6 +1,7 @@
 """Router tests \u2014 per-intent per-companion model selection."""
-import sys
+
 import pathlib
+import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
@@ -10,8 +11,14 @@ from hydra_companions.router import Router
 
 def test_every_companion_intent_resolves():
     r = Router()
-    intents = ["greeting", "small_talk", "market_state_query",
-               "trade_proposal", "teaching_explanation", "banter_humor"]
+    intents = [
+        "greeting",
+        "small_talk",
+        "market_state_query",
+        "trade_proposal",
+        "teaching_explanation",
+        "banter_humor",
+    ]
     for cid in ("athena", "apex", "broski"):
         for intent in intents:
             d = r.pick(cid, intent)
@@ -54,8 +61,7 @@ def test_fallback_cascade_walks_past_tried_candidates():
     primary = r.pick("athena", "teaching_explanation")  # anthropic:claude-opus-5-5
     fb1 = r.fallback(primary)
     # Simulate fb1 also failed; ask for the next one.
-    tried = [f"{primary.provider}:{primary.model_id}",
-             f"{fb1.provider}:{fb1.model_id}"]
+    tried = [f"{primary.provider}:{primary.model_id}", f"{fb1.provider}:{fb1.model_id}"]
     fb2 = r.fallback(fb1, already_tried=tried)
     # For anthropic's chain (xai fast-reasoning, xai reasoning), fb2 should differ from fb1.
     if fb2 is not None:
@@ -89,6 +95,7 @@ def test_daily_budget_nonzero():
 # ───────────────────────────────────────────────────────────────
 # v1.1 — chart_analysis intent + Apex Grok migration
 # ───────────────────────────────────────────────────────────────
+
 
 def test_v11_chart_analysis_intent_resolves_for_all_souls():
     r = Router()
@@ -140,10 +147,15 @@ def test_v11_apex_chart_analysis_primary_is_grok_reasoning():
 def test_v11_intent_classifier_has_chart_analysis_heuristic():
     """Classifier heuristics include a chart_analysis rule in v1.1."""
     from hydra_companions.intent_classifier import IntentClassifier
-    ic = IntentClassifier()
+
+    _ic = IntentClassifier()
     # Loosely validate the heuristic rules list has a chart_analysis entry.
-    import json, pathlib
-    cfg_path = pathlib.Path(__file__).resolve().parent.parent / "hydra_companions" / "model_routing.json"
+    import json
+    import pathlib
+
+    cfg_path = (
+        pathlib.Path(__file__).resolve().parent.parent / "hydra_companions" / "model_routing.json"
+    )
     cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
     rules = cfg["intent_classifier"]["heuristic_rules"]
     intents = {r["intent"] for r in rules}
@@ -154,11 +166,13 @@ def test_v11_intent_classifier_has_chart_analysis_heuristic():
 # v2.12.5 — journal-visibility patch (classifier coverage)
 # ───────────────────────────────────────────────────────────────
 
+
 def test_v125_journal_queries_route_to_market_state_query():
     """Journal/history-style prompts must classify as market_state_query
     (previously fell to small_talk or the question fallback, which
     excluded the journal from the context blob)."""
     from hydra_companions.intent_classifier import IntentClassifier
+
     ic = IntentClassifier()
     phrases = [
         "can you see my order journal?",
@@ -170,10 +184,10 @@ def test_v125_journal_queries_route_to_market_state_query():
     ]
     for p in phrases:
         r = ic.classify(p)
-        assert r.intent == "market_state_query", \
+        assert r.intent == "market_state_query", (
             f"{p!r} classified as {r.intent} (expected market_state_query)"
-        assert r.method == "heuristic", \
-            f"{p!r} fell to {r.method} instead of a heuristic match"
+        )
+        assert r.method == "heuristic", f"{p!r} fell to {r.method} instead of a heuristic match"
 
 
 if __name__ == "__main__":

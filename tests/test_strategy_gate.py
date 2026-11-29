@@ -4,6 +4,7 @@ A pair trades the daily trend sleeve under HYDRA_TREND_SLEEVE=auto only
 when the pre-registered gate passed, significantly, on the operator's own
 data for that base asset, for the rules the engine runs now, recently.
 """
+
 import calendar
 import json
 import os
@@ -13,16 +14,18 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import hydra_strategy_gate  # noqa: E402
-from hydra_engine import HydraEngine, SIZING_COMPETITION  # noqa: E402
+from hydra_engine import SIZING_COMPETITION, HydraEngine  # noqa: E402
 from hydra_strategy_gate import resolve_trend_sleeve, sleeve_mode  # noqa: E402
 
 NOW = calendar.timegm((2026, 10, 2, 0, 0, 0, 0, 0, 0))
 
 
 def _pass_asset(end_ts=NOW - 86400):
-    return {"verdict": "PASS",
-            "window": {"start_ts": end_ts - 6 * 365 * 86400, "end_ts": end_ts},
-            "engine_check": {"complete": True, "G_beats_F": True, "fidelity": True}}
+    return {
+        "verdict": "PASS",
+        "window": {"start_ts": end_ts - 6 * 365 * 86400, "end_ts": end_ts},
+        "engine_check": {"complete": True, "G_beats_F": True, "fidelity": True},
+    }
 
 
 PASS_ASSET = _pass_asset()
@@ -33,13 +36,18 @@ def _report(**overrides):
         "generated_at": "2026-09-20T00:00:00Z",
         "verdict": "PASS",
         "significant": True,
-        "params": {"resize_days": HydraEngine.SLEEVE_RESIZE_DAYS,
-                   "resize_tol": HydraEngine.SLEEVE_RESIZE_TOL,
-                   "long_at": HydraEngine.TREND_SCORE_LONG,
-                   "cap": SIZING_COMPETITION["max_position_pct"],
-                   "target_vol": 30.0},
-        "assets": {"BTC/USD": dict(PASS_ASSET), "ETH/USD": dict(PASS_ASSET),
-                   "ZEC/USD": {"verdict": "FAIL"}},
+        "params": {
+            "resize_days": HydraEngine.SLEEVE_RESIZE_DAYS,
+            "resize_tol": HydraEngine.SLEEVE_RESIZE_TOL,
+            "long_at": HydraEngine.TREND_SCORE_LONG,
+            "cap": SIZING_COMPETITION["max_position_pct"],
+            "target_vol": 30.0,
+        },
+        "assets": {
+            "BTC/USD": dict(PASS_ASSET),
+            "ETH/USD": dict(PASS_ASSET),
+            "ZEC/USD": {"verdict": "FAIL"},
+        },
     }
     report.update(overrides)
     return report
@@ -66,21 +74,23 @@ def test_an_unrecognised_mode_keeps_the_sleeve_off():
 def test_explicit_switches_override_the_evidence():
     on = resolve_trend_sleeve(["ZEC/USD"], env={"HYDRA_TREND_SLEEVE": "1"}, report=None)
     assert on["ZEC/USD"].enabled
-    off = resolve_trend_sleeve(["BTC/USD"], env={"HYDRA_TREND_SLEEVE": "0"},
-                               report=_report(), now=NOW)
+    off = resolve_trend_sleeve(
+        ["BTC/USD"], env={"HYDRA_TREND_SLEEVE": "0"}, report=_report(), now=NOW
+    )
     assert not off["BTC/USD"].enabled
 
 
 def test_no_gate_result_keeps_the_current_engine(tmp_path):
-    out = resolve_trend_sleeve(["BTC/USD"], env={},
-                               gate_path=str(tmp_path / "missing.json"), now=NOW)
+    out = resolve_trend_sleeve(
+        ["BTC/USD"], env={}, gate_path=str(tmp_path / "missing.json"), now=NOW
+    )
     assert not out["BTC/USD"].enabled and "no gate result" in out["BTC/USD"].reason
 
 
 def test_a_significant_pass_enables_only_the_assets_that_passed():
     out = _resolve(["BTC/USD", "ETH/USDC", "ZEC/USD", "SOL/USD"], _report())
     assert out["BTC/USD"].enabled
-    assert out["ETH/USDC"].enabled           # same base asset, other stable quote
+    assert out["ETH/USDC"].enabled  # same base asset, other stable quote
     assert not out["ZEC/USD"].enabled and "FAIL" in out["ZEC/USD"].reason
     assert not out["SOL/USD"].enabled and "not in the gate" in out["SOL/USD"].reason
 
@@ -97,10 +107,14 @@ def test_every_refusal_condition_keeps_the_pair_off():
     }
     for name, report in cases.items():
         assert not _resolve(["BTC/USD"], report)["BTC/USD"].enabled, name
-    bad_check = _report(assets={"BTC/USD": {"verdict": "PASS",
-                                            "engine_check": {"complete": True,
-                                                             "G_beats_F": False,
-                                                             "fidelity": True}}})
+    bad_check = _report(
+        assets={
+            "BTC/USD": {
+                "verdict": "PASS",
+                "engine_check": {"complete": True, "G_beats_F": False, "fidelity": True},
+            }
+        }
+    )
     decision = _resolve(["BTC/USD"], bad_check)["BTC/USD"]
     assert not decision.enabled and "G_beats_F" in decision.reason
 
@@ -130,7 +144,7 @@ def test_only_stable_quoted_pairs_use_a_result():
     out = _resolve(["ETH/BTC", "BTC/EUR", "XBT/USDC"], _report())
     assert not out["ETH/BTC"].enabled and "stable" in out["ETH/BTC"].reason
     assert not out["BTC/EUR"].enabled
-    assert out["XBT/USDC"].enabled           # Kraken alias of BTC, stable quote
+    assert out["XBT/USDC"].enabled  # Kraken alias of BTC, stable quote
     # A result measured against BTC is not evidence for ETH in dollars.
     report = _report(assets={"ETH/BTC": dict(PASS_ASSET)})
     assert not _resolve(["ETH/USD"], report)["ETH/USD"].enabled
@@ -144,8 +158,13 @@ def test_every_entry_for_an_asset_must_pass():
 
 def test_the_report_must_match_the_cap_and_vol_target():
     params = dict(_report()["params"])
-    for key, value in (("cap", 0.8), ("target_vol", 60.0), ("target_vol", None),
-                       ("resize_days", float("nan")), ("long_at", True)):
+    for key, value in (
+        ("cap", 0.8),
+        ("target_vol", 60.0),
+        ("target_vol", None),
+        ("resize_days", float("nan")),
+        ("long_at", True),
+    ):
         changed = dict(params)
         changed[key] = value
         decision = _resolve(["BTC/USD"], _report(params=changed))["BTC/USD"]
@@ -156,11 +175,14 @@ def test_the_report_must_match_the_cap_and_vol_target():
 
 
 def test_wrong_shapes_refuse_instead_of_raising():
-    cases = [_report(params=[1, 2]), _report(assets=["BTC/USD"]),
-             _report(assets={"BTC/USD": "PASS"}),
-             _report(assets={"BTC/USD": dict(PASS_ASSET, engine_check=[True])}),
-             _report(assets={"BTC/USD": dict(PASS_ASSET, window="2026")}),
-             _report(generated_at=20260920)]
+    cases = [
+        _report(params=[1, 2]),
+        _report(assets=["BTC/USD"]),
+        _report(assets={"BTC/USD": "PASS"}),
+        _report(assets={"BTC/USD": dict(PASS_ASSET, engine_check=[True])}),
+        _report(assets={"BTC/USD": dict(PASS_ASSET, window="2026")}),
+        _report(generated_at=20260920),
+    ]
     for report in cases:
         assert not _resolve(["BTC/USD"], report)["BTC/USD"].enabled
 
@@ -190,15 +212,24 @@ def test_a_malformed_file_is_ignored(tmp_path):
 def test_the_agent_builds_engines_from_the_decisions(tmp_path, monkeypatch):
     path = tmp_path / "gate.json"
     fresh = _pass_asset(end_ts=time.time() - 86400)
-    report = _report(generated_at=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-                     assets={"BTC/USD": fresh, "ZEC/USD": {"verdict": "FAIL"}})
+    report = _report(
+        generated_at=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        assets={"BTC/USD": fresh, "ZEC/USD": {"verdict": "FAIL"}},
+    )
     path.write_text(json.dumps(report), encoding="utf-8")
     monkeypatch.delenv("HYDRA_TREND_SLEEVE", raising=False)
     monkeypatch.setenv("HYDRA_TREND_SLEEVE_GATE", str(path))
     monkeypatch.chdir(tmp_path)
     from hydra_agent import HydraAgent
-    agent = HydraAgent(pairs=["BTC/USD", "ZEC/USD"], initial_balance=1000.0,
-                       interval_seconds=1, duration_seconds=1, ws_port=0, demo=True)
+
+    agent = HydraAgent(
+        pairs=["BTC/USD", "ZEC/USD"],
+        initial_balance=1000.0,
+        interval_seconds=1,
+        duration_seconds=1,
+        ws_port=0,
+        demo=True,
+    )
     assert agent.engines["BTC/USD"].trend_sleeve is True
     assert agent.engines["ZEC/USD"].trend_sleeve is False
     assert agent.sleeve_decisions["ZEC/USD"].reason.startswith("ZEC gate")
@@ -207,13 +238,23 @@ def test_the_agent_builds_engines_from_the_decisions(tmp_path, monkeypatch):
 def _demo_agent(monkeypatch, pairs, sleeve_env):
     monkeypatch.setenv("HYDRA_TREND_SLEEVE", sleeve_env)
     from hydra_agent import HydraAgent
-    return HydraAgent(pairs=pairs, initial_balance=1000.0, interval_seconds=1,
-                      duration_seconds=1, ws_port=0, demo=True)
+
+    return HydraAgent(
+        pairs=pairs,
+        initial_balance=1000.0,
+        interval_seconds=1,
+        duration_seconds=1,
+        ws_port=0,
+        demo=True,
+    )
 
 
 def _buy_state(reason):
-    return {"signal": {"action": "BUY", "confidence": 1.0, "reason": reason},
-            "position": {"size": 0.0, "avg_entry": 0.0}, "price": 100.0}
+    return {
+        "signal": {"action": "BUY", "confidence": 1.0, "reason": reason},
+        "position": {"size": 0.0, "avg_entry": 0.0},
+        "price": 100.0,
+    }
 
 
 def test_sleeve_pairs_bypass_the_brain_and_the_rules(tmp_path, monkeypatch):
@@ -229,7 +270,8 @@ def test_sleeve_pairs_bypass_the_brain_and_the_rules(tmp_path, monkeypatch):
     assert all_states["BTC/USD"]["decision_layer"] == "trend_sleeve"
     agent.brain = None
     all_states, brain_pairs = agent._route_phase2(
-        {"BTC/USD": _buy_state("TREND_SLEEVE:enter|score=1.0")})
+        {"BTC/USD": _buy_state("TREND_SLEEVE:enter|score=1.0")}
+    )
     assert guardrail_calls == [] and "BTC/USD" in all_states
 
 

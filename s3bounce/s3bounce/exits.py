@@ -29,24 +29,23 @@ from typing import Optional
 from .candles import DailyBar
 from .setups import HORIZON, TARGET_ATR
 
-POLICIES = ("x0_registered", "x1_close_stop", "hold_k60_stop",
-            "x4a_trail_ma9", "x5_vigor_routed")
+POLICIES = ("x0_registered", "x1_close_stop", "hold_k60_stop", "x4a_trail_ma9", "x5_vigor_routed")
 HOLD_K = 60
 
 
 @dataclass
 class OpenPosition:
     asset: str
-    arm: str                  # one of POLICIES
-    entry_ts: float           # open_ts of the entry (b1) bar
-    entry_px: float           # b1 close
-    low_px: float             # L0
+    arm: str  # one of POLICIES
+    entry_ts: float  # open_ts of the entry (b1) bar
+    entry_px: float  # b1 close
+    low_px: float  # L0
     atr: float
-    low_idx: int              # indices in the bar series at entry time
+    low_idx: int  # indices in the bar series at entry time
     entry_idx: int
-    armed: bool = False       # x4a trail: past the arming line (mutated
+    armed: bool = False  # x4a trail: past the arming line (mutated
     #                           by evaluate; caller persists it)
-    premium_cut: Optional[float] = None   # x5 routing threshold (artifact)
+    premium_cut: Optional[float] = None  # x5 routing threshold (artifact)
 
     @property
     def premium_atr(self) -> float:
@@ -56,11 +55,12 @@ class OpenPosition:
 @dataclass(frozen=True)
 class ExitDecision:
     price: float
-    reason: str               # stop | stop_close | target | trail | time
+    reason: str  # stop | stop_close | target | trail | time
 
 
-def evaluate(policy: str, pos: OpenPosition, bar: DailyBar,
-             bar_idx: int, ma9: Optional[float] = None) -> Optional[ExitDecision]:
+def evaluate(
+    policy: str, pos: OpenPosition, bar: DailyBar, bar_idx: int, ma9: Optional[float] = None
+) -> Optional[ExitDecision]:
     """Evaluate one completed bar (bar_idx = its index in the same series
     pos indices refer to). Returns None while the position stays open.
     `ma9` = 9-bar simple MA of daily closes INCLUDING `bar` (the trail
@@ -71,10 +71,8 @@ def evaluate(policy: str, pos: OpenPosition, bar: DailyBar,
     if policy == "x5_vigor_routed":
         # Routed once at entry from immutable fields — deterministic per
         # position. No cut configured -> conservative x1 behaviour.
-        strong = (pos.premium_cut is not None
-                  and pos.premium_atr > pos.premium_cut)
-        return evaluate("x4a_trail_ma9" if strong else "x1_close_stop",
-                        pos, bar, bar_idx, ma9)
+        strong = pos.premium_cut is not None and pos.premium_atr > pos.premium_cut
+        return evaluate("x4a_trail_ma9" if strong else "x1_close_stop", pos, bar, bar_idx, ma9)
     tgt = pos.low_px + TARGET_ATR * pos.atr
     if policy == "x4a_trail_ma9":
         # Priority mirrors tools/bakeoff_s3_trail_exit.py trail_exit():

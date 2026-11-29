@@ -1,4 +1,5 @@
 """T30A — research_params_current handler returns the tunable param schema."""
+
 import os
 import sys
 import unittest
@@ -10,14 +11,17 @@ from tests.test_research_ws import _MockBroadcaster  # reuse existing fake
 
 class ResearchParamsCurrentHandler(unittest.TestCase):
     def setUp(self):
-        from hydra_backtest_server import mount_backtest_routes, BacktestWorkerPool
-        from hydra_experiments import ExperimentStore
         import tempfile
+
+        from hydra_backtest_server import BacktestWorkerPool, mount_backtest_routes
+        from hydra_experiments import ExperimentStore
+
         self._tmp = tempfile.TemporaryDirectory()
         self.bcaster = _MockBroadcaster()
         self.pool = BacktestWorkerPool(
             store=ExperimentStore(self._tmp.name),
-            max_workers=1, queue_depth=2,
+            max_workers=1,
+            queue_depth=2,
         )
         mount_backtest_routes(self.bcaster, self.pool)
 

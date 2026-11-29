@@ -56,7 +56,6 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from typing import Iterable, Optional
 
-
 # ═══════════════════════════════════════════════════════════════════
 # Module-level constants
 # ═══════════════════════════════════════════════════════════════════
@@ -71,7 +70,7 @@ STABLE_QUOTES = frozenset({"USD", "USDC", "USDT"})
 ASSET_ALIASES = {
     "XXBT": "BTC",
     "XBTC": "BTC",
-    "XBT":  "BTC",
+    "XBT": "BTC",
     "XETH": "ETH",
     "XZEC": "ZEC",
     "XSOL": "SOL",
@@ -138,6 +137,7 @@ def normalize_asset(name: str) -> str:
 # Pair value object
 # ═══════════════════════════════════════════════════════════════════
 
+
 @dataclass(frozen=True)
 class Pair:
     """Immutable description of a tradable pair.
@@ -154,6 +154,7 @@ class Pair:
       lot_decimals   — significant decimals for volume
       tick_size      — Kraken's per-pair tick size (string or None)
     """
+
     cli_format: str
     api_format: str
     ws_format: str
@@ -187,6 +188,7 @@ class Pair:
 # ═══════════════════════════════════════════════════════════════════
 # Registry
 # ═══════════════════════════════════════════════════════════════════
+
 
 class PairRegistry:
     """Resolves any input string form to a canonical Pair.
@@ -350,76 +352,148 @@ class PairRegistry:
 
 _FALLBACK_PAIRS: tuple[Pair, ...] = (
     Pair(
-        cli_format="SOL/USD",  api_format="SOLUSD",  ws_format="SOL/USD",
-        base="SOL", quote="USD",
-        price_decimals=2, ordermin=0.02, costmin=0.5,
-        lot_decimals=8, tick_size=None,
+        cli_format="SOL/USD",
+        api_format="SOLUSD",
+        ws_format="SOL/USD",
+        base="SOL",
+        quote="USD",
+        price_decimals=2,
+        ordermin=0.02,
+        costmin=0.5,
+        lot_decimals=8,
+        tick_size=None,
     ),
     Pair(
-        cli_format="SOL/USDC", api_format="SOLUSDC", ws_format="SOL/USDC",
-        base="SOL", quote="USDC",
-        price_decimals=2, ordermin=0.02, costmin=0.5,
-        lot_decimals=8, tick_size=None,
+        cli_format="SOL/USDC",
+        api_format="SOLUSDC",
+        ws_format="SOL/USDC",
+        base="SOL",
+        quote="USDC",
+        price_decimals=2,
+        ordermin=0.02,
+        costmin=0.5,
+        lot_decimals=8,
+        tick_size=None,
     ),
     Pair(
-        cli_format="BTC/USD",  api_format="BTCUSD",  ws_format="BTC/USD",
-        base="BTC", quote="USD",
-        price_decimals=1, ordermin=0.0001, costmin=0.5,
-        lot_decimals=8, tick_size=None,
+        cli_format="BTC/USD",
+        api_format="BTCUSD",
+        ws_format="BTC/USD",
+        base="BTC",
+        quote="USD",
+        price_decimals=1,
+        ordermin=0.0001,
+        costmin=0.5,
+        lot_decimals=8,
+        tick_size=None,
     ),
     Pair(
-        cli_format="BTC/USDC", api_format="BTCUSDC", ws_format="BTC/USDC",
-        base="BTC", quote="USDC",
-        price_decimals=1, ordermin=0.0001, costmin=0.5,
-        lot_decimals=8, tick_size=None,
+        cli_format="BTC/USDC",
+        api_format="BTCUSDC",
+        ws_format="BTC/USDC",
+        base="BTC",
+        quote="USDC",
+        price_decimals=1,
+        ordermin=0.0001,
+        costmin=0.5,
+        lot_decimals=8,
+        tick_size=None,
     ),
     Pair(
-        cli_format="SOL/BTC",  api_format="SOLBTC",  ws_format="SOL/BTC",
-        base="SOL", quote="BTC",
-        price_decimals=7, ordermin=0.02, costmin=0.00002,
-        lot_decimals=8, tick_size=None,
+        cli_format="SOL/BTC",
+        api_format="SOLBTC",
+        ws_format="SOL/BTC",
+        base="SOL",
+        quote="BTC",
+        price_decimals=7,
+        ordermin=0.02,
+        costmin=0.00002,
+        lot_decimals=8,
+        tick_size=None,
     ),
     Pair(
-        cli_format="ETH/USD",  api_format="ETHUSD",  ws_format="ETH/USD",
-        base="ETH", quote="USD",
-        price_decimals=2, ordermin=0.001, costmin=0.5,
-        lot_decimals=8, tick_size=None,
+        cli_format="ETH/USD",
+        api_format="ETHUSD",
+        ws_format="ETH/USD",
+        base="ETH",
+        quote="USD",
+        price_decimals=2,
+        ordermin=0.001,
+        costmin=0.5,
+        lot_decimals=8,
+        tick_size=None,
     ),
     Pair(
-        cli_format="ZEC/USD",  api_format="ZECUSD",  ws_format="ZEC/USD",
-        base="ZEC", quote="USD",
-        price_decimals=2, ordermin=0.01, costmin=0.5,
-        lot_decimals=8, tick_size=None,
+        cli_format="ZEC/USD",
+        api_format="ZECUSD",
+        ws_format="ZEC/USD",
+        base="ZEC",
+        quote="USD",
+        price_decimals=2,
+        ordermin=0.01,
+        costmin=0.5,
+        lot_decimals=8,
+        tick_size=None,
     ),
     Pair(
-        cli_format="ETH/USDC", api_format="ETHUSDC", ws_format="ETH/USDC",
-        base="ETH", quote="USDC",
-        price_decimals=2, ordermin=0.001, costmin=0.5,
-        lot_decimals=8, tick_size=None,
+        cli_format="ETH/USDC",
+        api_format="ETHUSDC",
+        ws_format="ETH/USDC",
+        base="ETH",
+        quote="USDC",
+        price_decimals=2,
+        ordermin=0.001,
+        costmin=0.5,
+        lot_decimals=8,
+        tick_size=None,
     ),
     Pair(
-        cli_format="ZEC/USDC", api_format="ZECUSDC", ws_format="ZEC/USDC",
-        base="ZEC", quote="USDC",
-        price_decimals=2, ordermin=0.01, costmin=0.5,
-        lot_decimals=8, tick_size=None,
+        cli_format="ZEC/USDC",
+        api_format="ZECUSDC",
+        ws_format="ZEC/USDC",
+        base="ZEC",
+        quote="USDC",
+        price_decimals=2,
+        ordermin=0.01,
+        costmin=0.5,
+        lot_decimals=8,
+        tick_size=None,
     ),
     Pair(
-        cli_format="SOL/USDT", api_format="SOLUSDT", ws_format="SOL/USDT",
-        base="SOL", quote="USDT",
-        price_decimals=2, ordermin=0.02, costmin=0.5,
-        lot_decimals=8, tick_size=None,
+        cli_format="SOL/USDT",
+        api_format="SOLUSDT",
+        ws_format="SOL/USDT",
+        base="SOL",
+        quote="USDT",
+        price_decimals=2,
+        ordermin=0.02,
+        costmin=0.5,
+        lot_decimals=8,
+        tick_size=None,
     ),
     Pair(
-        cli_format="BTC/USDT", api_format="BTCUSDT", ws_format="BTC/USDT",
-        base="BTC", quote="USDT",
-        price_decimals=1, ordermin=0.0001, costmin=0.5,
-        lot_decimals=8, tick_size=None,
+        cli_format="BTC/USDT",
+        api_format="BTCUSDT",
+        ws_format="BTC/USDT",
+        base="BTC",
+        quote="USDT",
+        price_decimals=1,
+        ordermin=0.0001,
+        costmin=0.5,
+        lot_decimals=8,
+        tick_size=None,
     ),
     Pair(
-        cli_format="ETH/USDT", api_format="ETHUSDT", ws_format="ETH/USDT",
-        base="ETH", quote="USDT",
-        price_decimals=2, ordermin=0.001, costmin=0.5,
-        lot_decimals=8, tick_size=None,
+        cli_format="ETH/USDT",
+        api_format="ETHUSDT",
+        ws_format="ETH/USDT",
+        base="ETH",
+        quote="USDT",
+        price_decimals=2,
+        ordermin=0.001,
+        costmin=0.5,
+        lot_decimals=8,
+        tick_size=None,
     ),
 )
 

@@ -1,28 +1,35 @@
 """No blanket 50-bar hold. Indicators publish as soon as a price exists,
 and a strategy can fire once its own lookback is real."""
-from hydra_engine import (
-    Candle, HydraEngine, SignalAction, SignalGenerator, Strategy,
-)
 
+from hydra_engine import (
+    Candle,
+    HydraEngine,
+    SignalAction,
+    SignalGenerator,
+    Strategy,
+)
 
 _T0 = 1_700_000_000.0
 
 
 def _flat(n, price=100.0):
     prices = [price] * n
-    candles = [
-        Candle(price, price, price, price, 1.0, _T0 + float(i) * 3600.0)
-        for i in range(n)
-    ]
+    candles = [Candle(price, price, price, price, 1.0, _T0 + float(i) * 3600.0) for i in range(n)]
     return prices, candles
 
 
 def test_first_bar_publishes_rsi_instead_of_a_warmup_hold():
     eng = HydraEngine(initial_balance=1000.0, asset="BTC/USD", hold_through=False)
-    eng.ingest_candle({
-        "open": 100.0, "high": 101.0, "low": 99.0, "close": 100.0,
-        "volume": 10.0, "timestamp": 1_700_000_000.0,
-    })
+    eng.ingest_candle(
+        {
+            "open": 100.0,
+            "high": 101.0,
+            "low": 99.0,
+            "close": 100.0,
+            "volume": 10.0,
+            "timestamp": 1_700_000_000.0,
+        }
+    )
     state = eng.tick(generate_only=True)
     assert "warming" not in state["signal"]["reason"].lower()
     assert state["indicators"]["rsi"] == 50.0
@@ -58,10 +65,16 @@ def test_mean_reversion_can_fire_before_50_bars():
 
     eng = HydraEngine(initial_balance=10_000.0, asset="BTC/USD", hold_through=False)
     for c in candles:
-        eng.ingest_candle({
-            "open": c.open, "high": c.high, "low": c.low, "close": c.close,
-            "volume": c.volume, "timestamp": c.timestamp,
-        })
+        eng.ingest_candle(
+            {
+                "open": c.open,
+                "high": c.high,
+                "low": c.low,
+                "close": c.close,
+                "volume": c.volume,
+                "timestamp": c.timestamp,
+            }
+        )
     state = eng.tick(generate_only=True)
     assert state["signal"]["action"] == "BUY"
     assert len(eng.prices) < 50

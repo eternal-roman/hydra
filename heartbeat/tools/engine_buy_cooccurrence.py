@@ -48,25 +48,35 @@ def _sqlite_bounds(db: Path, pair: str) -> tuple[int, int] | None:
 def _seed_s3_universe(db: Path):
     """Seed full S3 universe — breadth fails open-gate if members missing."""
     from bounce_geometry_study import candles_from_sqlite
+
     sys.path.insert(0, str(HYDRA_ROOT / "s3bounce"))
     from s3bounce import S3Strategy, load_artifact
+
     strat = S3Strategy(load_artifact())
     daily_by = {}
     for asset in strat.universe:
         daily = candles_from_sqlite(str(db), asset, 24)
         if not daily:
             continue
-        rows = [{
-            "ts": c.open_ts, "open": c.open, "high": c.high,
-            "low": c.low, "close": c.close, "volume": getattr(c, "volume", 0.0),
-        } for c in daily]
+        rows = [
+            {
+                "ts": c.open_ts,
+                "open": c.open,
+                "high": c.high,
+                "low": c.low,
+                "close": c.close,
+                "volume": getattr(c, "volume", 0.0),
+            }
+            for c in daily
+        ]
         strat.seed(asset, rows)
         daily_by[asset] = daily
     return strat, daily_by
 
 
-def _count_s3_gated_days(db: Path, pair: str, start_ts: int, end_ts: int,
-                         strat=None, daily_by=None) -> set[int]:
+def _count_s3_gated_days(
+    db: Path, pair: str, start_ts: int, end_ts: int, strat=None, daily_by=None
+) -> set[int]:
     """Days (UTC day index) with S3 gated entryable_b1 using frozen artifact."""
     try:
         if strat is None or daily_by is None:
@@ -93,20 +103,21 @@ def _count_s3_gated_days(db: Path, pair: str, start_ts: int, end_ts: int,
     return gated_days
 
 
-def _run_engine(pair: str, db: Path, start_ts: int, end_ts: int,
-                max_ticks: int) -> dict:
+def _run_engine(pair: str, db: Path, start_ts: int, end_ts: int, max_ticks: int) -> dict:
     cfg = BacktestConfig(
         name=f"cooc_{pair.replace('/', '_')}",
         pairs=(pair,),
         candle_interval=60,
         mode="competition",
         data_source="sqlite",
-        data_source_params_json=json.dumps({
-            "db_path": str(db),
-            "start_ts": start_ts,
-            "end_ts": end_ts,
-            "grain_sec": GRAIN,
-        }),
+        data_source_params_json=json.dumps(
+            {
+                "db_path": str(db),
+                "start_ts": start_ts,
+                "end_ts": end_ts,
+                "grain_sec": GRAIN,
+            }
+        ),
         max_ticks=max_ticks,
         coordinator_enabled=False,
         random_seed=42,
@@ -115,7 +126,7 @@ def _run_engine(pair: str, db: Path, start_ts: int, end_ts: int,
     buy_fills = 0
     buy_signals = 0
     buy_days: set[int] = set()
-    for t in (result.trade_log or []):
+    for t in result.trade_log or []:
         action = (t.get("action") or t.get("side") or "").upper()
         if action in ("BUY", "buy"):
             buy_fills += 1
@@ -178,7 +189,8 @@ def main() -> int:
         end_ts = min(now, bounds[1])
         eng = _run_engine(pair, db, start_ts, end_ts, args.max_ticks)
         s3_days = _count_s3_gated_days(
-            db, pair, start_ts, end_ts, strat=s3_strat, daily_by=s3_daily)
+            db, pair, start_ts, end_ts, strat=s3_strat, daily_by=s3_daily
+        )
         buy_days = set(eng.get("buy_days") or [])
         cooc = sorted(buy_days & s3_days)
         eng_out = {
@@ -193,8 +205,9 @@ def main() -> int:
         total_fills += int(eng.get("buy_fills") or 0)
         total_cooc += len(cooc)
         total_s3 += len(s3_days)
-        print(f"{pair}: buy_fills={eng.get('buy_fills')} "
-              f"s3_days={len(s3_days)} cooc_days={len(cooc)}")
+        print(
+            f"{pair}: buy_fills={eng.get('buy_fills')} s3_days={len(s3_days)} cooc_days={len(cooc)}"
+        )
 
     forbid = total_fills < 20
     report["pooled"] = {
@@ -203,14 +216,14 @@ def main() -> int:
         "cooccurrence_days": total_cooc,
         "verdict": (
             "FORBID_ENGINE_HB_CLAIMS"
-            if forbid else
-            ("ORTHOGONAL_BOOKS" if total_cooc == 0 else "COOCCURRENCE_PRESENT")
+            if forbid
+            else ("ORTHOGONAL_BOOKS" if total_cooc == 0 else "COOCCURRENCE_PRESENT")
         ),
         "n_buy_threshold": 20,
         "thesis": (
             "n_BUY < 20 → cannot claim heartbeat/S3 improves engine entries"
-            if forbid else
-            "engine path has enough fills for a future engine confirmer bakeoff"
+            if forbid
+            else "engine path has enough fills for a future engine confirmer bakeoff"
         ),
     }
     print("pooled", report["pooled"]["verdict"], "fills", total_fills)

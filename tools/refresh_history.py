@@ -8,6 +8,7 @@ prevents overwrites of kraken_archive rows.
 Usage:
     python -m tools.refresh_history [--db hydra_history.sqlite]
 """
+
 from __future__ import annotations
 
 import argparse
@@ -18,11 +19,11 @@ from typing import Any, List, Optional
 from hydra_history_store import CandleRow, HistoryStore
 
 
-def refresh_pair(store: HistoryStore, pair: str, grain_sec: int,
-                 cli: Optional[Any] = None) -> int:
+def refresh_pair(store: HistoryStore, pair: str, grain_sec: int, cli: Optional[Any] = None) -> int:
     """Refresh one (pair, grain_sec) combination. cli is injectable for tests."""
     if cli is None:
         from hydra_kraken_cli import KrakenCLI
+
         cli = KrakenCLI
     rows = cli.ohlc(pair, interval=grain_sec // 60) or []
     now = int(_time.time())
@@ -37,19 +38,30 @@ def refresh_pair(store: HistoryStore, pair: str, grain_sec: int,
             # and never revisited (trade-tape audit found frozen rows with
             # volume ~10x low). Skip; the completed candle lands next run.
             continue
-        out.append(CandleRow(
-            pair=pair, grain_sec=grain_sec, ts=ts,
-            open=float(r.get("open", 0)), high=float(r.get("high", 0)),
-            low=float(r.get("low", 0)), close=float(r.get("close", 0)),
-            volume=float(r.get("volume", 0)),
-            source="kraken_rest",
-        ))
+        out.append(
+            CandleRow(
+                pair=pair,
+                grain_sec=grain_sec,
+                ts=ts,
+                open=float(r.get("open", 0)),
+                high=float(r.get("high", 0)),
+                low=float(r.get("low", 0)),
+                close=float(r.get("close", 0)),
+                volume=float(r.get("volume", 0)),
+                source="kraken_rest",
+            )
+        )
     return store.upsert_candles(out)
 
 
-def fill_gaps_for_pair(store: HistoryStore, pair: str, grain_sec: int,
-                       cli: Optional[Any] = None, max_pages: int = 200,
-                       sleep_sec: float = 2.5) -> int:
+def fill_gaps_for_pair(
+    store: HistoryStore,
+    pair: str,
+    grain_sec: int,
+    cli: Optional[Any] = None,
+    max_pages: int = 200,
+    sleep_sec: float = 2.5,
+) -> int:
     """Walk Kraken REST `since` cursor forward until coverage reaches now.
 
     Idempotent across reruns: tier-policy in HistoryStore prevents archive
@@ -60,6 +72,7 @@ def fill_gaps_for_pair(store: HistoryStore, pair: str, grain_sec: int,
     """
     if cli is None:
         from hydra_kraken_cli import KrakenCLI
+
         cli = KrakenCLI
     cov = store.coverage(pair, grain_sec)
     if cov.last_ts is None:
@@ -80,12 +93,14 @@ def fill_gaps_for_pair(store: HistoryStore, pair: str, grain_sec: int,
         # didn't honor the cursor — it just gave us the trailing 720 candles.
         # Deep gaps (older than ~30 days at 1h) cannot be filled via REST OHLC.
         first_ts = int(float(candles[0].get("timestamp", 0)))
-        if (not unfillable_warned and first_ts > cursor + grain_sec * 2):
-            print(f"  [REFRESH] {pair} {grain_sec}s: unfillable gap from "
-                  f"{cursor} to {first_ts} ({(first_ts - cursor) // 3600}h). "
-                  f"Kraken REST OHLC doesn't paginate deep history; "
-                  f"gap will persist until next Kraken trade-archive "
-                  f"bootstrap or live tape capture covers it.")
+        if not unfillable_warned and first_ts > cursor + grain_sec * 2:
+            print(
+                f"  [REFRESH] {pair} {grain_sec}s: unfillable gap from "
+                f"{cursor} to {first_ts} ({(first_ts - cursor) // 3600}h). "
+                f"Kraken REST OHLC doesn't paginate deep history; "
+                f"gap will persist until next Kraken trade-archive "
+                f"bootstrap or live tape capture covers it."
+            )
             unfillable_warned = True
         rows: List[CandleRow] = []
         for r in candles:
@@ -94,13 +109,19 @@ def fill_gaps_for_pair(store: HistoryStore, pair: str, grain_sec: int,
                 continue
             if ts + grain_sec > now:
                 continue  # forming candle — same poisoning as refresh_pair
-            rows.append(CandleRow(
-                pair=pair, grain_sec=grain_sec, ts=ts,
-                open=float(r.get("open", 0)), high=float(r.get("high", 0)),
-                low=float(r.get("low", 0)), close=float(r.get("close", 0)),
-                volume=float(r.get("volume", 0)),
-                source="kraken_rest",
-            ))
+            rows.append(
+                CandleRow(
+                    pair=pair,
+                    grain_sec=grain_sec,
+                    ts=ts,
+                    open=float(r.get("open", 0)),
+                    high=float(r.get("high", 0)),
+                    low=float(r.get("low", 0)),
+                    close=float(r.get("close", 0)),
+                    volume=float(r.get("volume", 0)),
+                    source="kraken_rest",
+                )
+            )
         if rows:
             total_written += store.upsert_candles(rows)
         if last_cursor <= cursor:
@@ -129,8 +150,11 @@ def refresh_all(db_path: str = "hydra_history.sqlite") -> int:
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--db", default=os.environ.get("HYDRA_HISTORY_DB", "hydra_history.sqlite"),
-                    help="SQLite path (env: HYDRA_HISTORY_DB)")
+    ap.add_argument(
+        "--db",
+        default=os.environ.get("HYDRA_HISTORY_DB", "hydra_history.sqlite"),
+        help="SQLite path (env: HYDRA_HISTORY_DB)",
+    )
     args = ap.parse_args()
     refresh_all(args.db)
 

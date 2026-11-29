@@ -1,5 +1,6 @@
 """S3Strategy stage machine, degradation, ZEC exclusion — driven off the
 real parity fixtures (real market bars, real setups)."""
+
 import json
 import sys
 from pathlib import Path
@@ -57,8 +58,9 @@ def test_stage_b0_then_b1_on_real_setup():
     with a score; one day later entryable_b1 (if unresolved)."""
     fix = fixture("BTC_USD")
     setups = fix["setups"]
-    s = next(x for x in setups if x["bounce_idx"] > MIN_BARS + 5
-             and x["bounce_idx"] - x["low_idx"] >= 2)
+    s = next(
+        x for x in setups if x["bounce_idx"] > MIN_BARS + 5 and x["bounce_idx"] - x["low_idx"] >= 2
+    )
     b0 = s["bounce_idx"]
     strat, _, now = make_strategy(cut_bars=b0)
     sig = strat.evaluate("BTC/USD", now)
@@ -80,13 +82,16 @@ def test_adjacent_bounce_first_detectable_at_b1():
     (swing unconfirmed — SW=2 lag), detectable at b1 cut when the tape
     keeps the low intact."""
     fix = fixture("BTC_USD")
-    s = next(x for x in fix["setups"] if x["bounce_idx"] > MIN_BARS + 5
-             and x["bounce_idx"] - x["low_idx"] == 1)
+    s = next(
+        x
+        for x in fix["setups"]
+        if x["bounce_idx"] > MIN_BARS + 5 and x["bounce_idx"] - x["low_idx"] == 1
+    )
     strat, _, now = make_strategy(cut_bars=s["bounce_idx"])
     assert strat.evaluate("BTC/USD", now).stage == "none"
     strat2, _, now2 = make_strategy(cut_bars=s["bounce_idx"] + 1)
     sig = strat2.evaluate("BTC/USD", now2)
-    assert sig.stage in ("entryable_b1", "none")   # none iff resolved on tape
+    assert sig.stage in ("entryable_b1", "none")  # none iff resolved on tape
     if sig.stage == "entryable_b1":
         assert abs(sig.setup.low_px - s["low_px"]) < 1e-12
 
@@ -94,8 +99,11 @@ def test_adjacent_bounce_first_detectable_at_b1():
 def test_breadth_member_missing_degrades():
     strat = S3Strategy(load_artifact())
     fix = fixture("BTC_USD")
-    s = next(x for x in fix["setups"] if x["bounce_idx"] > MIN_BARS + 5
-             and x["bounce_idx"] - x["low_idx"] >= 2)
+    s = next(
+        x
+        for x in fix["setups"]
+        if x["bounce_idx"] > MIN_BARS + 5 and x["bounce_idx"] - x["low_idx"] >= 2
+    )
     cut_day = fix["bars"][s["bounce_idx"]]["ts"] // 86400
     strat.seed("BTC/USD", [r for r in fix["bars"] if r["ts"] // 86400 <= cut_day])
     # ETH/ZEC never seeded -> breadth members missing

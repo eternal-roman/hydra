@@ -4,10 +4,11 @@ A second execute_signal while a PLACED row is still open books a fill
 the exchange has not made. The first order's true-up then restores an
 older snapshot and the second order is left live against the wrong book.
 """
+
 from __future__ import annotations
 
-import sys
 import pathlib
+import sys
 from unittest import mock
 
 import pytest
@@ -96,8 +97,10 @@ def test_live_cancel_is_sent_once_and_does_not_roll_back_early():
     entry = _placed(agent, "BUY", oid="OID-LIVE")
     agent.order_journal.append(entry)
     eng.position.size = 0.25
-    with mock.patch("hydra_agent.time.sleep"), \
-            mock.patch("hydra_agent.KrakenCLI.cancel_order", return_value={"count": 1}) as cancel:
+    with (
+        mock.patch("hydra_agent.time.sleep"),
+        mock.patch("hydra_agent.KrakenCLI.cancel_order", return_value={"count": 1}) as cancel,
+    ):
         assert agent._hold_for_resting_order("BTC/USD", "SELL") is True
         assert agent._hold_for_resting_order("BTC/USD", "SELL") is True
     assert cancel.call_count == 1
@@ -125,12 +128,14 @@ def test_dashboard_journal_keeps_a_working_order_behind_failures():
     agent = _agent(18795)
     agent.order_journal.append(_placed(agent, "BUY", oid="WORKING"))
     for i in range(25):
-        agent.order_journal.append({
-            "pair": "BTC/USD",
-            "side": "BUY",
-            "lifecycle": {"state": "PLACEMENT_FAILED"},
-            "order_ref": {"order_id": f"F{i}"},
-        })
+        agent.order_journal.append(
+            {
+                "pair": "BTC/USD",
+                "side": "BUY",
+                "lifecycle": {"state": "PLACEMENT_FAILED"},
+                "order_ref": {"order_id": f"F{i}"},
+            }
+        )
     rows = agent._journal_for_dashboard(20)
     ids = [(e.get("order_ref") or {}).get("order_id") for e in rows]
     assert "WORKING" in ids
@@ -156,21 +161,23 @@ def test_fill_event_dirties_the_book():
     entry = _placed(agent, "BUY", oid="OID-FILL")
     agent.order_journal.append(entry)
     agent._books_dirty = False
-    agent._apply_execution_event({
-        "journal_index": 0,
-        "order_id": "OID-FILL",
-        "state": "CANCELLED_UNFILLED",
-        "vol_exec": 0.0,
-        "avg_fill_price": None,
-        "fee_quote": 0.0,
-        "engine_ref": eng,
-        "pre_trade_snapshot": entry["pre_trade_snapshot"],
-        "pair": "BTC/USD",
-        "side": "BUY",
-        "placed_amount": 0.01,
-        "terminal_reason": "test",
-        "exec_ids": [],
-    })
+    agent._apply_execution_event(
+        {
+            "journal_index": 0,
+            "order_id": "OID-FILL",
+            "state": "CANCELLED_UNFILLED",
+            "vol_exec": 0.0,
+            "avg_fill_price": None,
+            "fee_quote": 0.0,
+            "engine_ref": eng,
+            "pre_trade_snapshot": entry["pre_trade_snapshot"],
+            "pair": "BTC/USD",
+            "side": "BUY",
+            "placed_amount": 0.01,
+            "terminal_reason": "test",
+            "exec_ids": [],
+        }
+    )
     assert agent._books_dirty is True
     assert entry["lifecycle"]["state"] == "CANCELLED_UNFILLED"
 

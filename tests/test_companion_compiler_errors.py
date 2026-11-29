@@ -3,6 +3,7 @@
 Covers the fail-soft / typed-error guarantees added during the 2026-04-18
 audit so future regressions are caught early.
 """
+
 import json
 import pathlib
 import shutil
@@ -81,4 +82,5 @@ def test_load_soul_accepts_str_path():
 
 if __name__ == "__main__":
     import subprocess
+
     sys.exit(subprocess.call([sys.executable, "-m", "pytest", __file__, "-v"]))

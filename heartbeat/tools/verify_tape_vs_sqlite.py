@@ -24,15 +24,15 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from heartbeat.config import load_config          # noqa: E402
+from heartbeat.config import load_config  # noqa: E402
 from heartbeat.engine.candle import candles_from_trades, tf_seconds  # noqa: E402
-from heartbeat.store import Store                  # noqa: E402
+from heartbeat.store import Store  # noqa: E402
 
 # Tolerances: price ends of the hour can differ by one trade when Kraken's
 # own bucketing tie-breaks a boundary trade differently; volume likewise.
-PRICE_REL_TOL = 0.002       # 0.2% on O/H/L/C
-VOL_REL_TOL = 0.02          # 2% on volume
-MAX_BAD_FRACTION = 0.01     # >1% of overlapping candles bad => fail
+PRICE_REL_TOL = 0.002  # 0.2% on O/H/L/C
+VOL_REL_TOL = 0.02  # 2% on volume
+MAX_BAD_FRACTION = 0.01  # >1% of overlapping candles bad => fail
 
 
 def main() -> int:
@@ -58,7 +58,9 @@ def main() -> int:
     con = sqlite3.connect(args.db)
     rows = con.execute(
         "SELECT ts, open, high, low, close, volume, source FROM ohlc "
-        "WHERE pair=? AND grain_sec=? ORDER BY ts", (args.pair, grain)).fetchall()
+        "WHERE pair=? AND grain_sec=? ORDER BY ts",
+        (args.pair, grain),
+    ).fetchall()
     # kraken_rest wins over kraken_archive/tape when the same hour exists twice
     pref = {"kraken_rest": 2, "kraken_archive": 1, "tape": 0}
     db_by_open: dict[int, tuple] = {}
@@ -91,28 +93,35 @@ def main() -> int:
         max_price_rel = max(max_price_rel, worst)
         max_vol_rel = max(max_vol_rel, vol_rel)
         if not prices_ok or vol_rel > VOL_REL_TOL:
-            bad.append({"open_ts": ts, "source": src,
-                        "tape": [tc.open, tc.high, tc.low, tc.close, tc.volume],
-                        "db": [o, h, l, c, v],
-                        "worst_price_rel": round(worst, 6),
-                        "vol_rel": round(vol_rel, 6)})
+            bad.append(
+                {
+                    "open_ts": ts,
+                    "source": src,
+                    "tape": [tc.open, tc.high, tc.low, tc.close, tc.volume],
+                    "db": [o, h, l, c, v],
+                    "worst_price_rel": round(worst, 6),
+                    "vol_rel": round(vol_rel, 6),
+                }
+            )
 
     vol_rels.sort()
     med_vol = vol_rels[len(vol_rels) // 2]
     frac_bad = len(bad) / len(overlap)
     report = {
-        "pair": args.pair, "tf": args.tf,
-        "tape_candles": len(candles), "db_hours": len(db_by_open),
+        "pair": args.pair,
+        "tf": args.tf,
+        "tape_candles": len(candles),
+        "db_hours": len(db_by_open),
         "overlap_hours": len(overlap),
-        "bad_hours": len(bad), "bad_fraction": round(frac_bad, 5),
+        "bad_hours": len(bad),
+        "bad_fraction": round(frac_bad, 5),
         "max_price_rel": round(max_price_rel, 6),
         "median_vol_rel": round(med_vol, 6),
         "max_vol_rel": round(max_vol_rel, 6),
         "verdict": "PASS" if frac_bad <= MAX_BAD_FRACTION else "FAIL",
         "worst_examples": sorted(bad, key=lambda b: -b["vol_rel"])[:10],
     }
-    print(json.dumps({k: v for k, v in report.items() if k != "worst_examples"},
-                     indent=2))
+    print(json.dumps({k: v for k, v in report.items() if k != "worst_examples"}, indent=2))
     for b in report["worst_examples"][:5]:
         print("  BAD", b)
     if args.json:

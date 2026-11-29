@@ -1,16 +1,16 @@
-from heartbeat.feed.tape import (AlertKind, TaintRegistry, TapeMonitor,
-                                 normalize_trades)
 from helpers import mk_trade
+
+from heartbeat.feed.tape import AlertKind, TaintRegistry, TapeMonitor, normalize_trades
 
 
 def test_taint_merge_and_overlap():
     r = TaintRegistry()
     r.add(10, 20)
-    r.add(15, 30)   # merges
+    r.add(15, 30)  # merges
     r.add(50, 60)
     assert r.ranges() == [(10, 30), (50, 60)]
     assert r.overlaps(25, 26)
-    assert r.overlaps(0, 10)      # touching counts
+    assert r.overlaps(0, 10)  # touching counts
     assert r.overlaps(60, 70)
     assert not r.overlaps(31, 49)
     assert not r.overlaps(61, 100)
@@ -32,9 +32,9 @@ def test_monitor_sequence_violation_taints():
 
 def test_monitor_clock_skew():
     m = TapeMonitor(clock_skew_alert_s=2.0)
-    m.observe(mk_trade(100.0, 50000), local_ts=101.0)   # 1s ok
+    m.observe(mk_trade(100.0, 50000), local_ts=101.0)  # 1s ok
     assert not m.alerts
-    m.observe(mk_trade(200.0, 50000), local_ts=203.5)   # 3.5s skew
+    m.observe(mk_trade(200.0, 50000), local_ts=203.5)  # 3.5s skew
     assert any(a.kind is AlertKind.CLOCK_SKEW for a in m.alerts)
     assert m.taint.overlaps(200.0, 200.0)
     assert m.max_skew_s == 3.5

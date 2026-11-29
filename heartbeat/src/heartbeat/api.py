@@ -63,11 +63,10 @@ def status_payload(pair: str, tf: str, pipe, monitor) -> dict:
         raw = getattr(out, "raw", None) or {}
         if z or raw:
             keys = set(z) | set(raw)
-            features = {
-                k: {"z": z.get(k), "raw": raw.get(k)} for k in sorted(keys)
-            }
+            features = {k: {"z": z.get(k), "raw": raw.get(k)} for k in sorted(keys)}
     return {
-        "pair": pair, "tf": tf,
+        "pair": pair,
+        "tf": tf,
         "p_up": out.p_up if out else None,
         "L": out.L if out else None,
         "ts": out.ts if out else None,
@@ -115,8 +114,7 @@ class TcpStatusServer:
             self._server.close()
             await self._server.wait_closed()
 
-    async def _handle(self, reader: asyncio.StreamReader,
-                      writer: asyncio.StreamWriter) -> None:
+    async def _handle(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         try:
             while await reader.readline():
                 writer.write((json.dumps(self.payload_fn()) + "\n").encode())

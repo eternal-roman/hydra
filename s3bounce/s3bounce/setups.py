@@ -38,8 +38,8 @@ class Setup:
     low_px: float
     atr: float
     bounce_idx: int
-    label: Optional[str]          # "reversal" | "fake" | None — RESEARCH ONLY
-    x: Optional[dict] = None      # features, attached by compute_features
+    label: Optional[str]  # "reversal" | "fake" | None — RESEARCH ONLY
+    x: Optional[dict] = None  # features, attached by compute_features
     resolve_ts: Optional[float] = None
 
     @property
@@ -50,7 +50,7 @@ class Setup:
 def ma(vals: Sequence[float], period: int, idx: int) -> Optional[float]:
     if idx + 1 < period:
         return None
-    window = vals[idx + 1 - period: idx + 1]
+    window = vals[idx + 1 - period : idx + 1]
     return sum(window) / period
 
 
@@ -58,24 +58,24 @@ def swing_lows(bars: Sequence[DailyBar], w: int) -> list[int]:
     out = []
     for i in range(w, len(bars) - w):
         lo = bars[i].low
-        if all(lo <= bars[j].low for j in range(i - w, i + w + 1)) and \
-           any(lo < bars[j].low for j in range(i - w, i + w + 1) if j != i):
+        if all(lo <= bars[j].low for j in range(i - w, i + w + 1)) and any(
+            lo < bars[j].low for j in range(i - w, i + w + 1) if j != i
+        ):
             out.append(i)
     return out
 
 
-def robust_atr(bars: Sequence[DailyBar], period: int = 14,
-               outlier_mult: float = 3.0) -> Optional[float]:
+def robust_atr(
+    bars: Sequence[DailyBar], period: int = 14, outlier_mult: float = 3.0
+) -> Optional[float]:
     """Median-based ATR over the last `period` closed bars; true ranges
     above outlier_mult x the window median are dropped first."""
     if len(bars) < period + 1:
         return None
-    window = bars[-(period + 1):]
+    window = bars[-(period + 1) :]
     trs = []
     for prev, cur in zip(window[:-1], window[1:]):
-        trs.append(max(cur.high - cur.low,
-                       abs(cur.high - prev.close),
-                       abs(cur.low - prev.close)))
+        trs.append(max(cur.high - cur.low, abs(cur.high - prev.close), abs(cur.low - prev.close)))
     med = statistics.median(trs)
     if med <= 0:
         nonzero = [t for t in trs if t > 0]
@@ -108,7 +108,7 @@ def causal_setups(bars: Sequence[DailyBar]) -> list[Setup]:
         ma_i = ma(closes, MA_P, i)
         if lower < 2 or ma_i is None or bars[i].close >= ma_i:
             continue
-        if any(c.range > CRASH_ATR * atr for c in bars[max(0, i - 3): i + 1]):
+        if any(c.range > CRASH_ATR * atr for c in bars[max(0, i - 3) : i + 1]):
             continue
         low_px = bars[i].low
         bounce_idx = None
@@ -129,13 +129,11 @@ def causal_setups(bars: Sequence[DailyBar]) -> list[Setup]:
             if bars[j].high >= tgt:
                 label = "reversal"
                 break
-        out.append(Setup(low_idx=i, low_px=low_px, atr=atr,
-                         bounce_idx=bounce_idx, label=label))
+        out.append(Setup(low_idx=i, low_px=low_px, atr=atr, bounce_idx=bounce_idx, label=label))
     return out
 
 
-def entry_index(bars: Sequence[DailyBar], s: Setup,
-                offset: int = 1) -> Optional[int]:
+def entry_index(bars: Sequence[DailyBar], s: Setup, offset: int = 1) -> Optional[int]:
     """Entry checkpoint bounce+offset, or None if the setup is already
     RESOLVED by then (low undercut, or target reached)."""
     e = s.bounce_idx + offset

@@ -1,4 +1,5 @@
 """watermark_gate.py: trailer fails, clean text passes."""
+
 from __future__ import annotations
 
 import json
@@ -22,7 +23,9 @@ def _run(path: Path) -> subprocess.CompletedProcess[str]:
 def test_trailer_fails() -> None:
     p = Path(tempfile.gettempdir()) / "hydra_wm_gate_trailer.txt"
     # Split so this test file itself is not a trailer hit under MULTILINE ^.
-    p.write_text("fix\n" + "Co-Authored-By: " + "Claude <noreply@anthropic.com>\n", encoding="utf-8")
+    p.write_text(
+        "fix\n" + "Co-Authored-By: " + "Claude <noreply@anthropic.com>\n", encoding="utf-8"
+    )
     proc = _run(p)
     assert proc.returncode == 1, proc.stdout + proc.stderr
     data = json.loads(proc.stdout)

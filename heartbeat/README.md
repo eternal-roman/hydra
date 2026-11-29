@@ -422,15 +422,16 @@ python -m pytest tests/
 | 4 calibration | walk-forward AUC tables, printed non-overlapping train/test ranges (`evidence/gate4_walkforward.txt`) | re-run on real tape |
 | 5 live mode | API contract tests (`tests/test_api.py`) | 24 h soak on BTC |
 
-Real-tape gates were run 2026-07-19 on 90d of SOL/BTC/ETH trades
-(verified against `hydra_history.sqlite`): the promote gate **passed on
-BTC and ETH** and failed on SOL — results, bake-off verdict, and
-recommendation in HONEST_FINDINGS. Still outstanding: the 24h live WS
-soak + socket-kill drill:
+Real-tape gates were run on 90 days of Kraken trades. The July 2026
+walk-forward called BTC and ETH a pass. That score included candles
+that had already resolved. The 2026-10-02 rescore stops at `resolve_idx`
+and misses the 0.70 bar on BTC, ETH, SOL, and ZEC. Current numbers are
+in `research/ORDER_FLOW_S3_RESULTS.md`. Still outstanding: the 24h live
+WS soak and the socket-kill drill:
 
 ```bash
 heartbeat run --pair BTC/USD --tf 1h        # 24h soak; then `heartbeat status`
 ```
 
 Findings, caveats, and the promote/kill recommendation live in
-[HONEST_FINDINGS.md](HONEST_FINDINGS.md).
+[ORDER_FLOW_S3_RESULTS.md](../research/ORDER_FLOW_S3_RESULTS.md).

@@ -12,20 +12,20 @@ Coverage:
   - pairs property returns exactly the three triangle pairs
   - HydraConfig is hashable / immutable
 """
-import os
+
 import argparse
+
 import pytest
 
-from hydra_pair_registry import default_registry
 from hydra_config import (
-    TradingTriangle,
+    DEFAULT_QUOTE,
     HydraConfig,
     add_config_args,
-    DEFAULT_QUOTE,
 )
-
+from hydra_pair_registry import default_registry
 
 # ─── Defaults policy ───
+
 
 def test_default_quote_is_usd():
     """v2.19 ships USD as the default stable quote."""
@@ -33,6 +33,7 @@ def test_default_quote_is_usd():
 
 
 # ─── TradingTriangle ───
+
 
 def test_triangle_for_usd():
     reg = default_registry()
@@ -90,6 +91,7 @@ def test_triangle_is_frozen():
 
 # ─── HydraConfig ───
 
+
 def test_config_pairs_are_triangle_pairs():
     reg = default_registry()
     cfg = HydraConfig.from_quote("USD", registry=reg)
@@ -138,6 +140,7 @@ def test_config_pair_symbols_helper():
 
 # ─── CLI arg parsing ───
 
+
 def test_add_config_args_default_usd():
     p = argparse.ArgumentParser()
     add_config_args(p)
@@ -162,6 +165,7 @@ def test_config_from_args():
 
 
 # ─── Env override ───
+
 
 def test_hydra_quote_env_override(monkeypatch):
     monkeypatch.setenv("HYDRA_QUOTE", "USDC")

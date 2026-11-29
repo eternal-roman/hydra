@@ -1,7 +1,8 @@
 """Transcript clear tests \u2014 /clear slash command."""
+
 import os
-import sys
 import pathlib
+import sys
 import tempfile
 
 import pytest
@@ -9,17 +10,14 @@ import pytest
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
+import hydra_companions.config as cfg
+from hydra_companions.companion import Companion
 from hydra_companions.compiler import load_all_souls
 from hydra_companions.intent_classifier import IntentClassifier
-from hydra_companions.providers import ProviderClient, ProviderResponse
+from hydra_companions.providers import ProviderResponse
 from hydra_companions.router import Router
-from hydra_companions.companion import Companion
-import hydra_companions.config as cfg
 
-
-_HAS_LLM_KEYS = bool(
-    os.environ.get("ANTHROPIC_API_KEY") or os.environ.get("XAI_API_KEY")
-)
+_HAS_LLM_KEYS = bool(os.environ.get("ANTHROPIC_API_KEY") or os.environ.get("XAI_API_KEY"))
 
 
 class FakeBC:
@@ -36,19 +34,26 @@ class FakeAgent:
 
 class StubProvider:
     def call(self, **kw):
-        return ProviderResponse(text="ok", tokens_in=1, tokens_out=1,
-                                 cost_usd=0, model_id="fake", provider="fake")
+        return ProviderResponse(
+            text="ok", tokens_in=1, tokens_out=1, cost_usd=0, model_id="fake", provider="fake"
+        )
 
 
 def _fresh_comp(tmp_dir, sid="apex"):
     cfg.TRANSCRIPTS_DIR = tmp_dir
     # companion.py captured the original TRANSCRIPTS_DIR at import time
     import hydra_companions.companion as comp_mod
+
     comp_mod.TRANSCRIPTS_DIR = tmp_dir
     souls = load_all_souls()
-    return Companion(soul=souls[sid], agent=FakeAgent(), router=Router(),
-                     classifier=IntentClassifier(), provider=StubProvider(),
-                     user_id="test")
+    return Companion(
+        soul=souls[sid],
+        agent=FakeAgent(),
+        router=Router(),
+        classifier=IntentClassifier(),
+        provider=StubProvider(),
+        user_id="test",
+    )
 
 
 def test_clear_transcript_empties_memory_and_file():
@@ -79,21 +84,28 @@ def test_clear_isolates_per_companion():
         assert (tmp / "test_broski.jsonl").exists()
 
 
-@pytest.mark.skipif(not _HAS_LLM_KEYS,
-                    reason="needs ANTHROPIC_API_KEY/XAI_API_KEY for live respond()")
+@pytest.mark.skipif(
+    not _HAS_LLM_KEYS, reason="needs ANTHROPIC_API_KEY/XAI_API_KEY for live respond()"
+)
 def test_coordinator_clear_one():
     # integration-light: the coordinator's handler dispatches to the
     # right companion and returns removed count
-    from hydra_companions.coordinator import CompanionCoordinator
     import hydra_companions.companion as comp_mod
+    from hydra_companions.coordinator import CompanionCoordinator
+
     with tempfile.TemporaryDirectory() as td:
         cfg.TRANSCRIPTS_DIR = pathlib.Path(td)
         comp_mod.TRANSCRIPTS_DIR = pathlib.Path(td)
+
         class Agent:
             class BC:
                 latest_state = {}
-                def broadcast_message(self, *a, **kw): pass
+
+                def broadcast_message(self, *a, **kw):
+                    pass
+
             broadcaster = BC()
+
         coord = CompanionCoordinator(Agent())
         coord.get("apex").respond("seeded")
         r = coord.handle_clear_transcript({"companion_id": "apex"})
@@ -102,19 +114,26 @@ def test_coordinator_clear_one():
         assert coord.get("apex").transcript == []
 
 
-@pytest.mark.skipif(not _HAS_LLM_KEYS,
-                    reason="needs ANTHROPIC_API_KEY/XAI_API_KEY for live respond()")
+@pytest.mark.skipif(
+    not _HAS_LLM_KEYS, reason="needs ANTHROPIC_API_KEY/XAI_API_KEY for live respond()"
+)
 def test_coordinator_clear_all():
-    from hydra_companions.coordinator import CompanionCoordinator
     import hydra_companions.companion as comp_mod
+    from hydra_companions.coordinator import CompanionCoordinator
+
     with tempfile.TemporaryDirectory() as td:
         cfg.TRANSCRIPTS_DIR = pathlib.Path(td)
         comp_mod.TRANSCRIPTS_DIR = pathlib.Path(td)
+
         class Agent:
             class BC:
                 latest_state = {}
-                def broadcast_message(self, *a, **kw): pass
+
+                def broadcast_message(self, *a, **kw):
+                    pass
+
             broadcaster = BC()
+
         coord = CompanionCoordinator(Agent())
         for sid in ("athena", "apex", "broski"):
             coord.get(sid).respond(f"seed {sid}")
