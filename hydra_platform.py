@@ -87,7 +87,8 @@ POSIX_LAUNCHERS = (
 )
 # build_installer.bat used to emit this name. A shortcut to it is an old install.
 _OLD_PACKAGED_NAMES = ("hydraagent.exe", "hydra.exe")
-_EXACT_PROGRAM_NAMES = {"hydra trader", "hydra", "hydra-trader"}
+_EXACT_PROGRAM_NAMES = {"hydra trader", "hydra-trader"}
+_MAC_BUNDLE_ID = "local.hydra.trader"
 _MAC_EXECUTABLE = "Hydra Trader"
 _MAC_INFO_PLIST = """<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -256,21 +257,49 @@ def _under(path: Path, root: Path) -> bool:
     return True
 
 
+def is_hydra_mac_app(path) -> bool:
+    """True only when a `.app` bundle carries Hydra's bundle ID or launcher header."""
+    bundle = Path(path)
+    if bundle.suffix.lower() != ".app" or not bundle.is_dir():
+        return False
+    plist = bundle / "Contents" / "Info.plist"
+    try:
+        if plist.is_file() and _MAC_BUNDLE_ID in plist.read_text(encoding="utf-8", errors="ignore"):
+            return True
+    except OSError:
+        pass
+    script = bundle / "Contents" / "MacOS" / _MAC_EXECUTABLE
+    try:
+        if script.is_file() and "# hydra-target:" in script.read_text(
+            encoding="utf-8", errors="ignore"
+        ):
+            return True
+    except OSError:
+        pass
+    return False
+
+
 def is_hydra_launcher_shortcut(entry: Mapping, host: Optional[str] = None) -> bool:
-    """True for a Hydra program shortcut, not a document that happens to say Hydra."""
+    """True for a Hydra program shortcut, not an unrelated app or document named Hydra."""
     host = host or host_name()
-    name = Path(str(entry.get("name") or Path(str(entry.get("path") or "")).name)).stem.lower()
-    target = str(entry.get("target") or "")
-    workdir = str(entry.get("workdir") or "")
-    target_name = Path(target).name.lower()
+    raw_path = str(entry.get("path") or "")
+    name = Path(str(entry.get("name") or Path(raw_path).name)).stem.lower()
+    target = str(entry.get("target") or "").strip()
+    workdir = str(entry.get("workdir") or "").strip()
+    target_name = Path(target).name.lower() if target else ""
     known = {item.lower() for item in launchers_for(host)}
     packaged = set(_OLD_PACKAGED_NAMES)
     blob = f"{target} {workdir}".lower()
+    if raw_path.lower().endswith(".app") and Path(raw_path).is_dir():
+        if not is_hydra_mac_app(raw_path):
+            return False
     if target_name in known and ("hydra" in blob or "hydra" in name):
         return True
     if target_name in packaged and "hydra" in name:
         return True
-    if name in _EXACT_PROGRAM_NAMES:
+    if name in _EXACT_PROGRAM_NAMES and (
+        not target or target_name in known or target_name in packaged or "hydra" in blob
+    ):
         return True
     return False
 
@@ -370,9 +399,12 @@ def shortcut_problems(
         if canon_ident and shortcut_identity(path) == canon_ident:
             match = entry
             continue
-        target = Path(str(entry.get("target") or ""))
-        if not _under(target, repo):
-            problems.append(f"old shortcut still points outside this install: {path} -> {target}")
+        raw_target = str(entry.get("target") or "").strip()
+        target = Path(raw_target) if raw_target else None
+        if target is None or not _under(target, repo):
+            problems.append(
+                f"old shortcut still points outside this install: {path} -> {raw_target}"
+            )
         elif not _same_file(_icon_file(str(entry.get("icon") or "")), _icon_file(canon["icon"])):
             problems.append(f"shortcut icon is not this install's favicon: {path}")
         if desktop_dir is not None and shortcut_identity(path.parent) == shortcut_identity(
@@ -417,27 +449,49 @@ def _shortcut_matches(entry: Mapping, expected: Mapping) -> bool:
     )
 
 
+def _reject_newlines(value: str, label: str) -> str:
+    if any(ch in value for ch in "\n\r"):
+        raise ValueError(f"{label} contains a newline")
+    return value
+
+
 def _desktop_exec(path: str) -> str:
-    if any(ch in path for ch in "\n\r"):
-        raise ValueError("desktop entry path contains a newline")
-    if path and all(ch not in path for ch in ' \t"\\$`'):
-        return path
-    return '"' + path.replace("\\", "\\\\").replace('"', '\\"') + '"'
+    _reject_newlines(path, "desktop entry path")
+    escaped_pct = path.replace("%", "%%")
+    if escaped_pct and all(ch not in escaped_pct for ch in ' \t"\\$`'):
+        return escaped_pct
+    quoted = (
+        escaped_pct.replace("\\", "\\\\")
+        .replace('"', '\\"')
+        .replace("$", "\\$")
+        .replace("`", "\\`")
+    )
+    return '"' + quoted + '"'
 
 
 def _unescape_exec(value: str) -> str:
     text = value.strip()
     if len(text) >= 2 and text[0] == text[-1] == '"':
-        text = text[1:-1].replace('\\"', '"').replace("\\\\", "\\")
-    return text
+        text = (
+            text[1:-1]
+            .replace("\\`", "`")
+            .replace("\\$", "$")
+            .replace('\\"', '"')
+            .replace("\\\\", "\\")
+        )
+    return text.replace("%%", "%")
 
 
 def render_desktop_entry(entry: Mapping) -> str:
     """Freedesktop desktop entry. Terminal=true because start_all is a console watchdog."""
-    target = str(entry["target"])
-    workdir = str(entry["workdir"])
-    icon = _icon_file(str(entry.get("icon") or ""))
-    comment = str(entry.get("description") or DESKTOP_PROGRAM_DESCRIPTION).replace("\n", " ")
+    target = _reject_newlines(str(entry["target"]), "desktop entry target")
+    workdir = _reject_newlines(str(entry["workdir"]), "desktop entry workdir")
+    icon = _reject_newlines(_icon_file(str(entry.get("icon") or "")), "desktop entry icon")
+    comment = (
+        str(entry.get("description") or DESKTOP_PROGRAM_DESCRIPTION)
+        .replace("\r", " ")
+        .replace("\n", " ")
+    )
     lines = [
         "[Desktop Entry]",
         "Version=1.0",
@@ -445,7 +499,7 @@ def render_desktop_entry(entry: Mapping) -> str:
         "Name=Hydra Trader",
         f"Comment={comment}",
         f"Exec={_desktop_exec(target)}",
-        f"TryExec={_desktop_exec(target)}",
+        f"TryExec={target}",
         f"Path={workdir}",
         f"Icon={icon}",
         "Terminal=true",
@@ -475,9 +529,9 @@ def parse_desktop_entry(text: str) -> dict:
 
 def render_mac_launcher(entry: Mapping) -> str:
     """Double-click opens Terminal. A shell that already has a tty execs start_all directly."""
-    target = str(entry["target"])
-    workdir = str(entry["workdir"])
-    icon = _icon_file(str(entry.get("icon") or ""))
+    target = _reject_newlines(str(entry["target"]), "mac launcher target")
+    workdir = _reject_newlines(str(entry["workdir"]), "mac launcher workdir")
+    icon = _reject_newlines(_icon_file(str(entry.get("icon") or "")), "mac launcher icon")
     quoted_target = shlex.quote(target)
     quoted_workdir = shlex.quote(workdir)
     return (
@@ -565,13 +619,22 @@ def _try_mac_icns(png: Path, dest: Path) -> None:
             shutil.rmtree(iconset, ignore_errors=True)
 
 
+def _is_linux_desktop_launcher(path: Path) -> bool:
+    if path.parent.name.lower() == "desktop":
+        return True
+    desk = desktop_dir("linux")
+    if desk is not None and shortcut_identity(path.parent) == shortcut_identity(desk):
+        return True
+    return False
+
+
 def _trust_desktop_launcher(path: Path) -> None:
     """GNOME will not launch a new desktop file until this metadata bit is set.
 
     The applications-directory entry does not need it. ``gio`` is absent on
     macOS, Windows, and a headless install; a failure leaves the file in place.
     """
-    if path.parent.name.lower() != "desktop":
+    if not _is_linux_desktop_launcher(path):
         return
     gio = shutil.which("gio")
     if not gio:
@@ -594,7 +657,7 @@ def save_program(entry: Mapping) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     if kind == "desktop":
         path.write_text(render_desktop_entry(entry), encoding="utf-8", newline="\n")
-        path.chmod(0o755 if path.parent.name.lower() == "desktop" else 0o644)
+        path.chmod(0o755 if _is_linux_desktop_launcher(path) else 0o644)
         _trust_desktop_launcher(path)
         return
     if kind == "app":

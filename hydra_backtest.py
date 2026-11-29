@@ -51,7 +51,7 @@ from hydra_engine import (
     session_confidence_delta,
 )
 
-HYDRA_VERSION = "2.36.0"
+HYDRA_VERSION = "2.37.0"
 
 # Reasonable defaults; enforced at config construction and runtime.
 DEFAULT_MAX_TICKS = 200_000

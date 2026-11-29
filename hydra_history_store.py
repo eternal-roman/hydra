@@ -110,7 +110,11 @@ class HistoryStore:
                     existing = int(row[0])
             except sqlite3.OperationalError:
                 existing = None  # fresh DB, meta table not created yet
-            if existing is not None and existing != SCHEMA_VERSION:
+            if (
+                existing is not None
+                and existing != SCHEMA_VERSION
+                and not (existing == 1 and SCHEMA_VERSION == 2)
+            ):
                 raise RuntimeError(
                     f"hydra_history_store: schema_version={existing} on disk, "
                     f"code expects {SCHEMA_VERSION}. Run a migration or delete "

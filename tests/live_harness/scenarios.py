@@ -1349,6 +1349,8 @@ def _cancel_order_with_retry(txid: str, max_retries: int = 3) -> bool:
             if isinstance(result, dict) and "error" not in result:
                 print(f"  [HARNESS] Cancelled order {txid}")
                 return True
+            err = result.get("error") if isinstance(result, dict) else result
+            print(f"  [HARNESS] Cancel attempt {attempt + 1} returned error: {err}")
         except Exception as e:
             print(f"  [HARNESS] Cancel attempt {attempt + 1} failed: {e}")
     print(f"  [HARNESS] WARNING: could not cancel {txid} after {max_retries} attempts")
@@ -1359,8 +1361,11 @@ def _cancel_all_safe():
     """Cancel all open orders via KrakenCLI as a safety net. Called from exception handlers."""
     try:
         time.sleep(2)
-        KrakenCLI.cancel_all()
-        print("  [HARNESS] Safety cancel-all executed")
+        result = KrakenCLI.cancel_all()
+        if isinstance(result, dict) and "error" not in result:
+            print("  [HARNESS] Safety cancel-all executed")
+        else:
+            print(f"  [HARNESS] WARNING: safety cancel-all returned error: {result}")
     except Exception as e:
         print(f"  [HARNESS] Safety cancel-all failed: {e}")
 

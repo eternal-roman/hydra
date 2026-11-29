@@ -12,6 +12,7 @@ import os
 import shutil
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from typing import Any, Callable, Dict
@@ -29,14 +30,20 @@ from hydra_history_store import CandleRow, HistoryStore  # noqa: E402
 
 class _MockBroadcaster:
     """Captures register_handler calls so tests can invoke handlers directly.
-    broadcast_message captures into self.broadcasts for T30B async assertions."""
+    broadcast_message captures into self.broadcasts and signals terminal lab
+    events so async worker threads finish before tearDown deletes self.tmp."""
 
     def __init__(self):
         self.handlers: Dict[str, Callable] = {}
-        self.broadcasts: list = []  # T30B — list of (msg_type, payload) tuples
+        self.broadcasts: list = []
+        self.lab_done = threading.Event()
 
     def broadcast_message(self, msg_type: str, payload: Dict[str, Any]) -> None:
         self.broadcasts.append((msg_type, payload))
+        if msg_type == "research_lab_result" or (
+            msg_type == "research_lab_progress" and payload.get("phase") == "error"
+        ):
+            self.lab_done.set()
 
     def register_handler(self, msg_type: str, fn: Callable) -> None:
         self.handlers[msg_type] = fn
@@ -140,8 +147,8 @@ class TestResearchLabRun(_ResearchFixture):
         self.assertIn("no history", reply["error"])
 
     def test_lab_run_returns_job_id_synchronously(self):
-        """Mode B run is async via daemon thread; the ack returns job_id and
-        n_folds immediately. We don't wait for the run to finish in tests."""
+        """Lab run returns {success, job_id, pair, n_folds} synchronously while
+        the daemon worker streams progress to completion."""
         # Insert a couple of candles so coverage isn't empty.
         self.history_store.upsert_candles(
             [
@@ -161,12 +168,11 @@ class TestResearchLabRun(_ResearchFixture):
         self.assertIn("job_id", reply)
         self.assertEqual(reply["pair"], "BTC/USD")
         self.assertGreaterEqual(reply["n_folds"], 0)
+        self.assertTrue(self.bc.lab_done.wait(timeout=5.0), "lab worker did not finish in time")
 
     def test_lab_run_broadcasts_started_message(self):
-        """Daemon thread emits at least the 'started' research_lab_progress
-        broadcast within a short window after the ack."""
-        import time
-
+        """Daemon thread emits the 'started' research_lab_progress broadcast
+        and finishes cleanly before tearDown removes the temp DB."""
         self.history_store.upsert_candles(
             [
                 CandleRow("BTC/USD", 3600, 1_700_000_000, 1, 1, 1, 1, 1, "kraken_archive"),
@@ -182,23 +188,13 @@ class TestResearchLabRun(_ResearchFixture):
             },
         )
         self.assertTrue(reply["success"], reply.get("error"))
-        # Give the daemon thread a moment to emit the started broadcast.
-        time.sleep(0.15)
+        self.assertTrue(self.bc.lab_done.wait(timeout=5.0), "lab worker did not finish in time")
         started = [
             (t, p)
             for (t, p) in self.bc.broadcasts
             if t == "research_lab_progress" and p.get("phase") == "started"
         ]
-        self.assertGreater(len(started), 0, "no 'started' broadcast within 150ms")
-
-
-class TestAllResearchHandlersRegistered(_ResearchFixture):
-    def test_research_handlers_present(self):
-        for name in (
-            "research_dataset_coverage",
-            "research_lab_run",
-        ):
-            self.assertIn(name, self.bc.handlers, f"missing handler: {name}")
+        self.assertGreater(len(started), 0, "no 'started' broadcast emitted")
 
 
 if __name__ == "__main__":

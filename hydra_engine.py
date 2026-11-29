@@ -16,10 +16,12 @@ Usage:
     print(state)  # {'regime': 'RANGING', 'strategy': 'MEAN_REVERSION', 'signal': {...}, ...}
 """
 
+import contextlib
 import math
 import os
 import statistics
 import sys
+import threading
 import time
 from dataclasses import dataclass, field
 from enum import Enum
@@ -1646,6 +1648,7 @@ class HydraEngine:
         # and the existing tests keep that limit. The agent sets this
         # from Settings, which defaults to off.
         self.circuit_breaker_pct: Optional[float] = float(self.CIRCUIT_BREAKER_PCT)
+        self._breaker_lock = threading.RLock()
         # True only when this halt was armed by an unfilled buy whose
         # pre-trade book was still under the limit. A real breach stays False.
         self._halt_from_unfilled_buy = False
@@ -1991,12 +1994,14 @@ class HydraEngine:
         mark_peak = max(self.peak_equity, mark_equity)
         mark_dd = ((mark_peak - mark_equity) / mark_peak * 100) if mark_peak > 0 else 0.0
         defer_flatten = False
-        limit = self.breaker_pct()
-        if self.tradable and limit is not None and mark_dd >= limit:
-            self.halted = True
-            self.halt_reason = f"CIRCUIT BREAKER: drawdown {mark_dd:.1f}% >= {limit:.1f}% limit"
-            if self.position.size > 0 and self.prices:
-                defer_flatten = True
+        _b_lock = getattr(self, "_breaker_lock", None)
+        with _b_lock if _b_lock is not None else contextlib.nullcontext():
+            limit = self.breaker_pct()
+            if self.tradable and limit is not None and mark_dd >= limit:
+                self.halted = True
+                self.halt_reason = f"CIRCUIT BREAKER: drawdown {mark_dd:.1f}% >= {limit:.1f}% limit"
+                if self.position.size > 0 and self.prices:
+                    defer_flatten = True
 
         # Execute if actionable (skip when generate_only for external review).
         # The open book on an arming tick is not this trade.
@@ -2049,11 +2054,25 @@ class HydraEngine:
         # reset clears it), so this does not auto-resume mid-session. The
         # reset also re-bases `peak_equity` (see _rebase_peak_if_pending),
         # so this arms again on a further 15% from the reset point.
-        if self.tradable and limit is not None and drawdown >= limit:
-            self.halted = True
-            self.halt_reason = f"CIRCUIT BREAKER: drawdown {drawdown:.1f}% >= {limit:.1f}% limit"
+        # Re-read the active limit under the breaker lock so a concurrent
+        # Settings toggle turning the limit OFF mid-tick cannot be overwritten
+        # by a stale local `limit` and still arm a halt or trigger defer_flatten.
+        with _b_lock if _b_lock is not None else contextlib.nullcontext():
+            limit = self.breaker_pct()
+            if self.tradable and limit is not None and drawdown >= limit:
+                self.halted = True
+                self.halt_reason = (
+                    f"CIRCUIT BREAKER: drawdown {drawdown:.1f}% >= {limit:.1f}% limit"
+                )
+            should_flatten = (
+                defer_flatten
+                and limit is not None
+                and self.halted
+                and self.position.size > 0
+                and bool(self.prices)
+            )
 
-        if defer_flatten and self.halted and self.position.size > 0 and self.prices:
+        if should_flatten:
             # Same-tick flatten. Not routed through hold-through: a TREND_UP
             # ride would turn the SELL into HOLD. execute_signal skips rails
             # while halted, so the generate_only caller can place this.

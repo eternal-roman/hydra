@@ -231,19 +231,22 @@ def test_compiled_prompt_contains_do_not_name_rule():
     internal-only directive. This is the prompt-level safeguard; if it
     regresses, the scrubber stands alone and we lose defense in depth."""
     souls = load_all_souls()
+    checked = 0
     for cid, compiled in souls.items():
+        if not compiled.voice_modes:
+            continue
+        checked += 1
         prompt = compiled.system_prompt
-        # Either the voice-modes block is absent (soul has no modes) or
-        # the internal-only warning must be present.
-        if "## Voice modes" in prompt:
-            assert "INTERNAL" in prompt or "internal" in prompt, (
-                f"{cid}: voice-modes block missing internal-only directive"
-            )
-            assert (
-                "never name" in prompt.lower()
-                or "do not name" in prompt.lower()
-                or "never prefix" in prompt.lower()
-            ), f"{cid}: voice-modes block missing explicit 'do not name' rule"
+        assert "## Voice modes" in prompt, f"{cid}: soul has voice_modes but no Voice modes block"
+        assert "INTERNAL" in prompt or "internal" in prompt, (
+            f"{cid}: voice-modes block missing internal-only directive"
+        )
+        assert (
+            "never name" in prompt.lower()
+            or "do not name" in prompt.lower()
+            or "never prefix" in prompt.lower()
+        ), f"{cid}: voice-modes block missing explicit 'do not name' rule"
+    assert checked > 0, "expected at least one soul with voice_modes"
 
 
 def test_operating_rules_warn_about_mode_leakage():

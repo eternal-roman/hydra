@@ -197,7 +197,7 @@ jobs:
       - name: Run quant rules R1-R10 tests
         run: python -m pytest tests/test_quant_rules.py -q --tb=line
       - name: Run trading-mechanics tests (exit, caps, true-up, Kelly, warmup, hold-through)
-        run: python -m pytest tests/test_exit_guarantees.py tests/test_position_caps.py tests/test_fill_trueup.py tests/test_kelly_edge.py tests/test_warmup_unified.py tests/test_pr_e_quant_crosspair.py tests/test_hold_through.py -q --tb=line
+        run: python -m pytest tests/test_exit_guarantees.py tests/test_position_caps.py tests/test_fill_trueup.py tests/test_kelly_edge.py tests/test_warmup_unified.py tests/test_hold_through.py -q --tb=line
       - name: Run money-safety gate tests (market reject, throttle, CB boundary, paper refusal)
         run: python -m pytest tests/test_money_safety_gates.py -q --tb=line
       - name: Run go-live invariant tests

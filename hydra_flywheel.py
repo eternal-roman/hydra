@@ -280,7 +280,10 @@ def mark_and_rebalance(
             continue
         want_value = weight * ledger.equity
         have_value = ledger.trend_units.get(asset, 0.0) * px
-        if ledger.equity > 0 and abs(want_value - have_value) / ledger.equity > REBALANCE_BAND:
+        untargeted_open = asset not in targets.trend and abs(have_value) > 1e-12
+        if ledger.equity > 0 and (
+            untargeted_open or abs(want_value - have_value) / ledger.equity > REBALANCE_BAND
+        ):
             turnover = abs(want_value - have_value)
             fee = turnover * SPOT_FEE_BPS / 10_000.0
             ledger.fees_paid += fee

@@ -19,7 +19,7 @@ any `order_journal.append` site, or
 | Mode | Duration | Cost | What it runs |
 |---|---|---|---|
 | `smoke` | ~1.5s | $0 | Import + agent construction only |
-| `mock` *(default)* | ~1.5s | $0 | **36** scenarios via monkey-patched Kraken (H/F/E/S/R/Hp/W) — CI gate |
+| `mock` *(default)* | ~1.5s | $0 | **34** scenarios via monkey-patched Kraken (H/F/E/S/R/Hp/W) — CI gate |
 | `validate` | ~10s | $0 | 3 scenarios hitting real Kraken read-only + `--validate` |
 | `live` | ~3min | <$0.01 | 7 scenarios with real post-only orders + immediate cancel |
 
@@ -46,8 +46,8 @@ Exit codes: `0` all passed, `1` scenario failure, `2` harness setup error.
 
 ## Scenario catalog
 
-Source of truth is `scenarios.py` → `ALL_SCENARIOS`: **44 registered, 36 of them
-`MOCK`**, which is what CI reports (`36/36`). The other 8 are live/validate-only.
+Source of truth is `scenarios.py` → `ALL_SCENARIOS`: **42 registered, 34 of them
+`MOCK`**, which is what CI reports (`34/34`). The other 8 are live/validate-only.
 Counts below are by the `category` field, not by code prefix.
 
 | Category | Registered | In `mock` | What it tests |
@@ -57,14 +57,14 @@ Counts below are by the `category` field, not by code prefix.
 | `E` Edge case | 7 | 7 | Txid shapes, halted engine, ordermin, unparseable JSON |
 | `S` Schema meta | 1 | 1 | Validator sanity check |
 | `R` Rollback meta | 1 | 1 | Comparator sanity check |
-| `H_prime` Historical regression | 8 | 8 | Named for the commit that fixed the original bug |
+| `H_prime` Historical regression | 6 | 6 | Named for the commit that fixed the original bug |
 | `L` Live only | 6 | 0 | Real Kraken — ticker, validate, post-only + cancel per pair |
 | `W` WS lifecycle | 7 | 7 | ExecutionStream lifecycle transitions via FakeExecutionStream |
 
 A `mock` run of fewer than 30 scenarios is a hard harness failure (an empty or
 mistagged registry must not read as a green gate).
 
-Every `H/F/E` scenario calls `validate_entry(entry, expected_state=...)`,
+Every `H/F/E` scenario calls `validate_journal_entry(entry, expected_state=...)`,
 so schema compliance is enforced implicitly for all production entries.
 Every `F` scenario runs through `_run_with_rollback_check`, which asserts
 all 13 engine fields restore exactly to pre-trade state.
@@ -75,8 +75,8 @@ all 13 engine fields restore exactly to pre-trade state.
 tests/live_harness/
 ├── __init__.py          Package marker
 ├── harness.py           Harness class, CLI entry, harness_execute wrapper
-├── scenarios.py         All 44 scenarios + ALL_SCENARIOS registry
-├── schemas.py           Per-state order journal schemas + validate_entry()
+├── scenarios.py         All 42 scenarios + ALL_SCENARIOS registry
+├── schemas.py           Per-state order journal schemas + validate_journal_entry()
 ├── state_comparator.py  13-field rollback comparator
 ├── stubs.py             StubRun + Kraken response builders
 └── README.md            This file
@@ -133,7 +133,7 @@ def scenario_H9_your_name(h: Harness):
         stub.restore()
 
     assert report["outcome"] == "success"
-    validate_entry(report["last_journal_entry"], expected_state="FILLED")
+    validate_journal_entry(report["last_journal_entry"], expected_state="FILLED")
 ```
 
 ### Failure-path template (with rollback check)
@@ -149,7 +149,7 @@ def scenario_F8_your_failure(h: Harness):
             "order": kraken_order_error("EOrder:Your specific error"),
         })),
         action="BUY", confidence=0.75,
-        expected_state="PLACEMENT_FAILED",
+        expected_reason_prefix="EOrder:Your specific error",
     )
 ```
 

@@ -614,15 +614,28 @@ class DashboardBroadcaster:
         except OSError:
             return False
 
-    def _already_attached(self, mode: str, target_dir: Optional[Path]) -> bool:
-        """This process is already the writer for `mode`.
+    def _caller_may_view(self, caller: Optional[dict]) -> bool:
+        """True when `caller` is allowed to view this host engine's state."""
+        if not isinstance(caller, dict):
+            return False
+        owner = getattr(self, "owner", None)
+        if caller.get("role") == "admin" or (owner and caller.get("username") == owner):
+            return True
+        return owner is None and not hydra_auth.has_confirmed_admin()
 
-        Demo persists nothing, so a demo host is the demo engine. Live and
-        paper match only when both state directories are the same path, so
-        a request for that mode follows this process instead of starting a
-        second writer on its snapshot and journal.
+    def _already_attached(
+        self, mode: str, target_dir: Optional[Path], caller: Optional[dict] = None
+    ) -> bool:
+        """This process is already the writer for `mode` AND visible to `caller`.
+
+        Demo persists nothing, so a demo host is the demo engine only when
+        `caller` can actually view it (otherwise a non-admin needs their own
+        `--user` demo child). Live and paper match only when both state
+        directories are the same path and `caller` can view this host.
         """
         if self.host_mode != mode:
+            return False
+        if caller is not None and not self._caller_may_view(caller):
             return False
         if mode == "demo":
             return True
@@ -786,7 +799,7 @@ class DashboardBroadcaster:
                 "code": "agent_running",
             }
         target_dir = self._child_state_dir(username, mode)
-        if self._already_attached(mode, target_dir):
+        if self._already_attached(mode, target_dir, caller=caller):
             return {
                 "success": True,
                 "port": self.port,

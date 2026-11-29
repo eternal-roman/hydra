@@ -122,20 +122,23 @@ export function modeToggleOrder(role, current) {
  * Choosing the host follows that process. It does not start a second writer
  * on the same snapshot and journal.
  */
-export function modeSwitchPlan({ current, target, hostMode, followingChild, canLive }) {
+export function modeSwitchPlan({ current, target, hostMode, followingChild, canLive, engineNotYours }) {
   if (target !== "live" && target !== "paper" && target !== "demo") {
     return { action: "deny", reason: "Choose live, paper or demo." };
+  }
+  if (target === "live" && !canLive) {
+    return { action: "deny", reason: "Only an admin can switch to live." };
   }
   if (!current) {
     if (followingChild && (hostMode === target || (target === "live" && hostMode == null))) {
       return { action: "follow-host", stopChild: true, target };
     }
+    if (engineNotYours && !followingChild) {
+      return { action: "start", target };
+    }
     return { action: "deny", reason: "Wait until the engine connects, then switch." };
   }
   if (target === current) return { action: "stay" };
-  if (target === "live" && !canLive) {
-    return { action: "deny", reason: "Only an admin can switch to live." };
-  }
   const hostKnown = hostMode === "live" || hostMode === "paper" || hostMode === "demo";
   if ((hostKnown && hostMode === target) || (followingChild && target === "live" && !hostKnown)) {
     return { action: "follow-host", stopChild: !!followingChild, target };
@@ -179,7 +182,7 @@ export function accountPanelNotice(status) {
 export function modeConfirmCopy(target, plan, hostMode) {
   const stop = !!(plan && (plan.action === "replace" || plan.stopChild));
   const tail = stop
-    ? " The engine started from this dashboard shuts down first and cancels its resting orders."
+    ? " The engine started from this dashboard shuts down first."
     : "";
   const liveStays = hostMode === "live" && target !== "live"
     ? " The live engine on this machine keeps running."
@@ -366,7 +369,8 @@ export function shouldClearKrakenKeyStatus(exchange) {
  * decimal limits (e.g. 12.5% from a manual hydra_preferences.json edit).
  */
 export function normalizeTradingPrefs(raw) {
-  const n = Number(raw?.drawdown_limit_pct);
+  const rawLimit = raw?.drawdown_limit_pct;
+  const n = typeof rawLimit === "boolean" || rawLimit === null || rawLimit === "" ? NaN : Number(rawLimit);
   const clamped = Number.isFinite(n) && n > 0 ? Math.min(50, Math.max(5, n)) : null;
   return {
     cancel_orders_on_exit: raw?.cancel_orders_on_exit === true,

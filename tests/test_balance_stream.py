@@ -318,11 +318,6 @@ class TestBalanceStreamLabel:
         assert bs._stream_label() == "BALANCE_WS"
 
 
-# ═══════════════════════════════════════════════════════════════
-# RUNNER
-# ���══════════════════════════════════════════════════════════════
-
-
 def test_reconnect_snapshot_drops_assets_absent_from_it():
     """An asset sold to zero while the stream was down is absent from the
     reconnect snapshot. Merging kept its stale balance (inflated equity and

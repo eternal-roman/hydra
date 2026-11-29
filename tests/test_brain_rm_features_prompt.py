@@ -1,11 +1,11 @@
-"""Brain prompt smoke test: ensure the six new feature names are in the
+"""Brain prompt smoke test: ensure all seven RM feature names are in the
 RM system prompt and that rendering an RM user message with populated
 features surfaces the numeric values. This does not call the LLM."""
 
 from hydra_brain import RISK_MANAGER_PROMPT, HydraBrain
 
 
-def test_risk_prompt_names_all_six_features():
+def test_risk_prompt_names_all_rm_features():
     for name in (
         "realized_vol_1h_pct",
         "realized_vol_24h_pct",

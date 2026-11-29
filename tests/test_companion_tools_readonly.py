@@ -90,6 +90,11 @@ def test_tool_registry_no_write_tools():
     forbidden = ("place_order", "cancel_order", "propose_trade", "propose_ladder")
     for f in forbidden:
         assert f not in tools_readonly.TOOL_REGISTRY
+    for name in tools_readonly.TOOL_REGISTRY:
+        lower = name.lower()
+        assert "place" not in lower
+        assert "cancel" not in lower
+        assert "propose" not in lower
 
 
 if __name__ == "__main__":

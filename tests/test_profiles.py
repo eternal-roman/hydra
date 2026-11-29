@@ -378,3 +378,61 @@ def test_setup_without_npm_ends_with_doctor(capsys, monkeypatch):
     assert "hydra doctor - readiness for demo" in out
     assert code in (0, 1)
     assert out.isascii()
+
+
+def test_migrate_includes_trading_preferences(tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "hydra_preferences.json").write_text(
+        '{"cancel_orders_on_exit": true, "drawdown_limit_pct": 20.0}\n',
+        encoding="utf-8",
+    )
+    home = tmp_path / "home"
+    plan = hydra_cli.plan_migrate("jon", home=str(home), repo=repo)
+    assert any(src.name == "hydra_preferences.json" for src, _ in plan["live"]["files"])
+    hydra_cli.apply_migrate(plan, "jon", home, repo=repo)
+    dest = home / "profiles" / "jon" / "live" / "hydra_preferences.json"
+    assert dest.is_file()
+    assert not (repo / "hydra_preferences.json").exists()
+
+
+def test_remove_program_only_removes_verified_hydra_shortcuts(tmp_path):
+    # Unrelated macOS bundle named Hydra.app is refused and NOT deleted.
+    unrelated_app = tmp_path / "Hydra.app"
+    (unrelated_app / "Contents").mkdir(parents=True)
+    (unrelated_app / "Contents" / "Info.plist").write_text(
+        "<plist><string>com.example.hydra</string></plist>",
+        encoding="utf-8",
+    )
+    bad_entry = {
+        "path": str(unrelated_app),
+        "target": str(unrelated_app / "Contents" / "MacOS" / "Hydra"),
+    }
+    allowed = {hydra_platform.shortcut_identity(unrelated_app): bad_entry}
+    with pytest.raises(RuntimeError, match="non-Hydra"):
+        hydra_cli._remove_program(unrelated_app, allowed, "darwin")
+    assert unrelated_app.exists()
+
+    # Verified Hydra Trader.app IS deleted cleanly.
+    real_app = tmp_path / "Hydra Trader.app"
+    (real_app / "Contents" / "MacOS").mkdir(parents=True)
+    (real_app / "Contents" / "Info.plist").write_text(
+        "<plist><string>local.hydra.trader</string></plist>",
+        encoding="utf-8",
+    )
+    good_entry = {
+        "path": str(real_app),
+        "target": str(tmp_path / "start_all.sh"),
+        "workdir": str(tmp_path),
+    }
+    allowed2 = {hydra_platform.shortcut_identity(real_app): good_entry}
+    hydra_cli._remove_program(real_app, allowed2, "darwin")
+    assert not real_app.exists()
+
+    # A renamed Windows .lnk that still points to start_all.bat IS verified & deleted.
+    renamed = tmp_path / "Old Launcher.lnk"
+    renamed.write_text("stub", encoding="utf-8")
+    renamed_entry = {"path": str(renamed), "target": r"C:\old\Hydra\start_all.bat"}
+    allowed3 = {hydra_platform.shortcut_identity(renamed): renamed_entry}
+    hydra_cli._remove_program(renamed, allowed3, "windows")
+    assert not renamed.exists()

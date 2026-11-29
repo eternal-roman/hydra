@@ -153,6 +153,7 @@ class Harness:
         stash_names = (
             "hydra_session_snapshot.json",
             "hydra_order_journal.json",
+            "hydra_preferences.json",
         )
         for fname in stash_names:
             path = os.path.join(base_dir, fname)
@@ -544,7 +545,7 @@ def main() -> int:
 
     # isolate_environment() RENAMES the operator's real
     # hydra_session_snapshot.json / hydra_order_journal.json /
-    # hydra_order_journal.json to *.harness_stash. Everything from here to the
+    # hydra_preferences.json to *.harness_stash. Everything from here to the
     # final restore must therefore be exception-safe: the mock/validate/live
     # path previously had no try/finally, so a failure in the `scenarios`
     # import (syntax error, bad top-level import) or a Ctrl-C during a long

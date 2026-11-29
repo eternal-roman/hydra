@@ -331,6 +331,17 @@ export default function SettingsTab({
   useEffect(() => {
     const onSave = (ev) => {
       const msg = ev.detail || {};
+      if (!msg.success && !msg.exchange) {
+        clearTimer("kraken");
+        clearTimer("coinbase");
+        clearTimer("ai:anthropic");
+        clearTimer("ai:xai");
+        setSavingKraken(false);
+        setSavingCoinbase(false);
+        setSavingAi({});
+        setStatus({ type: "error", msg: msg.error || "Save failed" });
+        return;
+      }
       if (msg.exchange === "anthropic" || msg.exchange === "xai") {
         clearTimer(`ai:${msg.exchange}`);
         setSavingAi((prev) => ({ ...prev, [msg.exchange]: false }));

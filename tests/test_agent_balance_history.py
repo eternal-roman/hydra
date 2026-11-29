@@ -1,9 +1,20 @@
 """Tests for HydraAgent's in-memory balance history buffer."""
 
+import signal
+
 from hydra_agent import HydraAgent
 
 
-def test_balance_history_appends_each_tick_and_bounds_at_720():
+def test_balance_history_appends_each_tick_and_bounds_at_720(tmp_path, monkeypatch):
+    monkeypatch.setenv("HYDRA_NO_DOTENV", "1")
+    monkeypatch.setenv("HYDRA_COMPANION_DISABLED", "1")
+    monkeypatch.setenv("HYDRA_BACKTEST_DISABLED", "1")
+    monkeypatch.setenv("HYDRA_TAPE_CAPTURE", "0")
+    monkeypatch.setenv("HYDRA_QUANT_INDICATORS_DISABLED", "1")
+    monkeypatch.setenv("HYDRA_STATE_DIR", str(tmp_path))
+    monkeypatch.setenv("HYDRA_STATE_MODE", "paper")
+    monkeypatch.setattr(signal, "signal", lambda *_a, **_kw: None)
+
     agent = HydraAgent(
         pairs=["BTC/USD"],
         initial_balance=1000.0,

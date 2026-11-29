@@ -1422,6 +1422,7 @@ export function HydraDashboard({ jwtToken, onLogout, keysStatus = "", role = "",
   // ref closure and bail out cleanly when the component has unmounted.
   const mountedRef = useRef(true);
   const modeSwitchLock = useRef(false);
+  const modeSwitchTimerRef = useRef(null);
   const launchApplied = useRef(false);
   const onLogoutRef = useRef(onLogout);
   onLogoutRef.current = onLogout;
@@ -1458,6 +1459,7 @@ export function HydraDashboard({ jwtToken, onLogout, keysStatus = "", role = "",
   }, []);
 
   const [wsUrl, setWsUrl] = useState(() => sanitizeWsUrl(localStorage.getItem("hydra_ws_url")));
+  const [connectEpoch, setConnectEpoch] = useState(0);
   const [hostMode, setHostMode] = useState(() => {
     try {
       const saved = sessionStorage.getItem("hydra_host_mode");
@@ -1822,6 +1824,8 @@ export function HydraDashboard({ jwtToken, onLogout, keysStatus = "", role = "",
               try {
                 window.dispatchEvent(new CustomEvent("hydra_start_agent_ack", { detail: msg }));
               } catch { /* ignore */ }
+              clearTimeout(modeSwitchTimerRef.current);
+              modeSwitchTimerRef.current = null;
               setSwitching(false);
               modeSwitchLock.current = false;
               if (msg.success) {
@@ -1841,12 +1845,21 @@ export function HydraDashboard({ jwtToken, onLogout, keysStatus = "", role = "",
                 const newUrl = sanitizeWsUrl(`ws://127.0.0.1:${msg.port}`);
                 agentSwitchFailuresRef.current = 0;
                 reconnectAttemptsRef.current = 0;
-                if (msg.already_attached && newUrl === DEFAULT_WS_URL) {
-                  localStorage.removeItem("hydra_ws_url");
-                  setWsUrl(DEFAULT_WS_URL);
+                if (msg.already_attached && newUrl === wsUrlRef.current) {
+                  if (newUrl === DEFAULT_WS_URL) localStorage.removeItem("hydra_ws_url");
                 } else {
-                  localStorage.setItem("hydra_ws_url", newUrl);
-                  setWsUrl(newUrl);
+                  setConnected(false);
+                  clearAppliedLiveState();
+                  setEngineNotYours(false);
+                  setAuthProblem("");
+                  if (msg.already_attached && newUrl === DEFAULT_WS_URL) {
+                    localStorage.removeItem("hydra_ws_url");
+                    setWsUrl(DEFAULT_WS_URL);
+                  } else {
+                    localStorage.setItem("hydra_ws_url", newUrl);
+                    setWsUrl(newUrl);
+                  }
+                  setConnectEpoch((n) => n + 1);
                 }
               }
               return;
@@ -1924,20 +1937,25 @@ export function HydraDashboard({ jwtToken, onLogout, keysStatus = "", role = "",
       ws.close();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [applyLiveState, clearAppliedLiveState, refreshWsToken, wsUrl]);
+  }, [applyLiveState, clearAppliedLiveState, connectEpoch, refreshWsToken, wsUrl]);
 
   // Keep `connectRef` pointing at the freshest connect closure
   useEffect(() => { connectRef.current = connect; }, [connect]);
 
-  useEffect(() => { refreshWsToken(wsUrl); }, [refreshWsToken, wsUrl]);
+  useEffect(() => { refreshWsToken(wsUrl); }, [refreshWsToken, wsUrl, connectEpoch]);
 
   // Settings mode switch → follow the default agent again.
   const followMainEngine = useCallback(() => {
     agentSwitchFailuresRef.current = 0;
     reconnectAttemptsRef.current = 0;
     localStorage.removeItem("hydra_ws_url");
+    setConnected(false);
+    clearAppliedLiveState();
+    setEngineNotYours(false);
+    setAuthProblem("");
     setWsUrl(DEFAULT_WS_URL);
-  }, []);
+    setConnectEpoch((n) => n + 1);
+  }, [clearAppliedLiveState]);
 
   const followPort = useCallback((port) => {
     const url = sanitizeWsUrl(`ws://127.0.0.1:${port}`);
@@ -1948,8 +1966,13 @@ export function HydraDashboard({ jwtToken, onLogout, keysStatus = "", role = "",
     agentSwitchFailuresRef.current = 0;
     reconnectAttemptsRef.current = 0;
     localStorage.setItem("hydra_ws_url", url);
+    setConnected(false);
+    clearAppliedLiveState();
+    setEngineNotYours(false);
+    setAuthProblem("");
     setWsUrl(url);
-  }, [followMainEngine]);
+    setConnectEpoch((n) => n + 1);
+  }, [clearAppliedLiveState, followMainEngine]);
 
   // Remember the main engine's mode while we are looking at it, so a later
   // switch back from PAPER or DEMO follows that process.
@@ -2010,7 +2033,7 @@ export function HydraDashboard({ jwtToken, onLogout, keysStatus = "", role = "",
         let msg;
         try { msg = JSON.parse(event.data); } catch { return; }
         if (msg.type === "auth_ack") {
-          if (!msg.success) {
+          if (!msg.success && !engineBelongsToOther(msg)) {
             finish({ success: false, error: msg.error || "The main engine refused this dashboard." });
             return;
           }
@@ -2044,6 +2067,7 @@ export function HydraDashboard({ jwtToken, onLogout, keysStatus = "", role = "",
       hostMode: followingChild ? hostMode : engineModeOf(state),
       followingChild,
       canLive: role === "admin",
+      engineNotYours,
     });
     if (plan.action === "stay") return;
     if (plan.action === "deny") {
@@ -2055,15 +2079,21 @@ export function HydraDashboard({ jwtToken, onLogout, keysStatus = "", role = "",
       plan,
       copy: modeConfirmCopy(target, plan, followingChild ? hostMode : engineModeOf(state)),
     });
-  }, [hostMode, role, state, wsUrl]);
+  }, [engineNotYours, hostMode, role, state, wsUrl]);
 
-  // The login screen's mode is applied once, after the first frame, through
-  // the same confirm switch. A reload does not ask again.
+  // The login screen's mode is applied once, after the first frame (or on an
+  // `engine_not_yours` socket when the user chose paper/demo), through the
+  // same confirm switch. A reload does not ask again.
   useEffect(() => {
-    if (launchApplied.current || !launchMode || !state) return;
-    launchApplied.current = true;
-    if (engineModeOf(state) !== launchMode) requestMode(launchMode);
-  }, [launchMode, state, requestMode]);
+    if (launchApplied.current || !launchMode) return;
+    if (state) {
+      launchApplied.current = true;
+      if (engineModeOf(state) !== launchMode) requestMode(launchMode);
+    } else if (engineNotYours) {
+      launchApplied.current = true;
+      if (launchMode === "paper" || launchMode === "demo") requestMode(launchMode);
+    }
+  }, [engineNotYours, launchMode, state, requestMode]);
 
   // Phase 8: send a typed WS message.
   // v2.15.0: every send carries the per-session auth token.
@@ -2094,10 +2124,16 @@ export function HydraDashboard({ jwtToken, onLogout, keysStatus = "", role = "",
     setModeNotice({ type: "info", msg: `Switching to ${String(target).toUpperCase()}...` });
     const detachView = () => {
       const ws = wsRef.current;
+      wsRef.current = null;
       if (!ws) return;
       ws.onclose = null;
       ws.onerror = null;
       ws.onmessage = null;
+      if (ws.readyState === WebSocket.CONNECTING) {
+        ws.onopen = () => { try { ws.close(); } catch { /* ignore */ } };
+      } else {
+        try { ws.close(); } catch { /* ignore */ }
+      }
     };
     const request = { type: "start_agent", mode: target };
     if (target === "live") request.confirm = "LIVE";
@@ -2142,9 +2178,15 @@ export function HydraDashboard({ jwtToken, onLogout, keysStatus = "", role = "",
         setModeNotice({ type: "error", msg: "WebSocket not connected." });
         return;
       }
-      setTimeout(() => {
+      clearTimeout(modeSwitchTimerRef.current);
+      modeSwitchTimerRef.current = setTimeout(() => {
+        modeSwitchTimerRef.current = null;
+        if (!modeSwitchLock.current) return;
         modeSwitchLock.current = false;
-        if (mountedRef.current) setSwitching(false);
+        if (mountedRef.current) {
+          setSwitching(false);
+          setModeNotice({ type: "error", msg: "Mode switch timed out — check the engine logs." });
+        }
       }, 8000);
     } finally {
       if (plan.action !== "start") {
@@ -2312,6 +2354,8 @@ export function HydraDashboard({ jwtToken, onLogout, keysStatus = "", role = "",
     return () => {
       mountedRef.current = false;
       clearTimeout(reconnectRef.current);
+      clearTimeout(modeSwitchTimerRef.current);
+      modeSwitchTimerRef.current = null;
       const ws = wsRef.current;
       wsRef.current = null;
       if (!ws) return;
@@ -3491,7 +3535,7 @@ export function HydraDashboard({ jwtToken, onLogout, keysStatus = "", role = "",
       {/* Footer */}
       <div style={{ padding: "12px 24px", borderTop: `1px solid ${COLORS.panelBorder}`, display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
         <div style={{ fontSize: 11, color: COLORS.textMuted, fontFamily: mono }}>
-          HYDRA v2.36.0 | {krakenCliLabel(state)} | {wsUrl}
+          HYDRA v2.37.0 | {krakenCliLabel(state)} | {wsUrl}
           {jwtToken && (
             <span style={{ marginLeft: 16, cursor: "pointer", color: COLORS.warn }} onClick={onLogout}>
               [Logout]
@@ -3931,6 +3975,8 @@ export default function App() {
   const [launchMode, setLaunchMode] = useState("");
 
   const handleLogin = (token, status, nextRole, mode) => {
+    localStorage.removeItem("hydra_ws_url");
+    try { sessionStorage.removeItem("hydra_host_mode"); } catch { /* ignore */ }
     setJwtToken(token);
     localStorage.setItem("hydra_jwt", token);
     const next = status || "";
@@ -3949,7 +3995,9 @@ export default function App() {
     setRole("");
     localStorage.removeItem("hydra_jwt");
     localStorage.removeItem("hydra_role");
+    localStorage.removeItem("hydra_ws_url");
     sessionStorage.removeItem("hydra_keys_status");
+    try { sessionStorage.removeItem("hydra_host_mode"); } catch { /* ignore */ }
     setKeysStatus("");
     setLaunchMode("");
   };

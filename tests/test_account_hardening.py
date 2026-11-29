@@ -368,6 +368,10 @@ class TestStartAgentGate(unittest.TestCase):
             "ack = H._handle_start_agent(b2, {'jwt': adm, 'mode': 'demo'})\n"
             "assert ack['success'] and ack.get('already_attached'), ack\n"
             "assert len(calls) == 1\n"
+            "# A non-admin who cannot view the host demo engine spawns their own child.\n"
+            "ack = H._handle_start_agent(b2, {'jwt': usr, 'mode': 'demo'})\n"
+            "assert ack['success'] and not ack.get('already_attached'), ack\n"
+            "assert len(calls) == 2 and '--demo' in calls[-1][0] and '--user' in calls[-1][0]\n"
         )
 
     def test_refuses_a_directory_another_process_locked(self):
@@ -686,6 +690,43 @@ class TestAccountEnviron(unittest.TestCase):
                 "assert hydra_auth.prepare_account_environ('auditor') is True\n"
                 "assert os.environ['KRAKEN_API_KEY'] == 'operator-key'\n"
                 "assert hydra_auth.prepare_account_environ(None) is True\n"
+                "print('OK')\n",
+            )
+            self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+
+    def test_user_credentials_injected_before_discover_portfolio_pairs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            r = _run(
+                _env(
+                    Path(tmp),
+                    KRAKEN_API_KEY="stale-operator-key",
+                    KRAKEN_API_SECRET="stale-operator-secret",
+                    HYDRA_NO_DOTENV="1",
+                ),
+                _SETUP + "import os, sys, types\n"
+                "assert hydra_auth.create_user('bob', 'bob-pass-01', 'user')\n"
+                "bob = hydra_auth.get_user('bob')\n"
+                "assert hydra_auth.save_api_keys(bob['id'], 'kraken', 'bob-key-123', 'bob-sec-456')\n"
+                "import hydra_agent\n"
+                "seen = {}\n"
+                "hydra_agent.KrakenCLI.preflight = staticmethod(lambda: {'ok': True, 'matches_pin': True, 'message': 'ok'})\n"
+                "class _StubWS:\n"
+                "    def __init__(self, port=8765, host_mode=None, owner=None):\n"
+                "        self.host, self.port = '127.0.0.1', port\n"
+                "    def start(self): pass\n"
+                "    def stop(self): pass\n"
+                "hydra_agent.DashboardBroadcaster = _StubWS\n"
+                "def _fake_discover(**_kw):\n"
+                "    seen['key'] = os.environ.get('KRAKEN_API_KEY')\n"
+                "    seen['secret'] = os.environ.get('KRAKEN_API_SECRET')\n"
+                "    raise SystemExit(42)\n"
+                "hydra_agent.discover_portfolio_pairs = _fake_discover\n"
+                "sys.argv = ['hydra_agent.py', '--paper', '--pairs', 'auto', '--user', 'bob', '--ws-port', '18799']\n"
+                "try:\n"
+                "    hydra_agent.main()\n"
+                "except SystemExit as e:\n"
+                "    assert e.code == 42, e\n"
+                "assert seen == {'key': 'bob-key-123', 'secret': 'bob-sec-456'}, seen\n"
                 "print('OK')\n",
             )
             self.assertEqual(r.returncode, 0, r.stderr + r.stdout)

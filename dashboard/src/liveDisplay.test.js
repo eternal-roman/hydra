@@ -289,6 +289,14 @@ test("normalizeTradingPrefs preserves valid decimals and clamps out-of-range lim
     normalizeTradingPrefs({ cancel_orders_on_exit: false, drawdown_limit_pct: 2 }),
     { cancel_orders_on_exit: false, drawdown_limit_pct: 5 },
   );
+  assert.deepEqual(
+    normalizeTradingPrefs({ cancel_orders_on_exit: false, drawdown_limit_pct: true }),
+    { cancel_orders_on_exit: false, drawdown_limit_pct: null },
+  );
+  assert.deepEqual(
+    normalizeTradingPrefs({ cancel_orders_on_exit: false, drawdown_limit_pct: "" }),
+    { cancel_orders_on_exit: false, drawdown_limit_pct: null },
+  );
 });
 
 test("isTradingPrefsDirty detects cancel toggle, drawdown toggle, and limit edits", () => {
@@ -297,6 +305,8 @@ test("isTradingPrefsDirty detects cancel toggle, drawdown toggle, and limit edit
   assert.equal(isTradingPrefsDirty(saved, true, true, 12.5), true);
   assert.equal(isTradingPrefsDirty(saved, false, false, 12.5), true);
   assert.equal(isTradingPrefsDirty(saved, false, true, 15), true);
+  assert.equal(isTradingPrefsDirty(null, false, false, 15), false);
+  assert.equal(isTradingPrefsDirty(null, false, true, 15), true);
 });
 
 test("drawdownLimitCell reflects Settings prefs and never hardcodes 15%", () => {
@@ -310,7 +320,55 @@ test("trendOverlayBadge reflects long, vol-scaled long, flat, warmup, and off st
   assert.equal(trendOverlayBadge(null), null);
   assert.equal(trendOverlayBadge({ enabled: false, score: 0.8, long: null, vol_mult: 1 }).label, "DAILY OFF");
   assert.equal(trendOverlayBadge({ enabled: true, score: 0.8, long: true, vol_mult: 1.0 }).label, "DAILY LONG");
+  assert.equal(trendOverlayBadge({ enabled: true, score: 0.8, long: true, vol_mult: 0.996 }).label, "DAILY LONG");
   assert.equal(trendOverlayBadge({ enabled: true, score: 1.0, long: true, vol_mult: 0.65 }).label, "DAILY LONG · 0.65×");
+  assert.equal(trendOverlayBadge({ enabled: true, score: null, long: true, vol_mult: null }).label, "DAILY LONG");
   assert.equal(trendOverlayBadge({ enabled: true, score: 0.2, long: false, vol_mult: 1.0 }).label, "DAILY FLAT");
+  assert.match(trendOverlayBadge({ enabled: true, score: null, long: false }).detail, /< 0\.60/);
   assert.equal(trendOverlayBadge({ enabled: true, score: null, long: null, vol_mult: 1.0 }).label, "DAILY WARMUP");
+});
+
+test("modeSwitchPlan guards non-admin live before !current and unlocks engineNotYours starts", () => {
+  assert.equal(
+    modeSwitchPlan({ current: "paper", target: "bad", hostMode: "paper", followingChild: false, canLive: true }).action,
+    "deny",
+  );
+  assert.deepEqual(
+    modeSwitchPlan({ current: null, target: "live", hostMode: "live", followingChild: true, canLive: false }),
+    { action: "deny", reason: "Only an admin can switch to live." },
+  );
+  assert.deepEqual(
+    modeSwitchPlan({ current: null, target: "paper", hostMode: null, followingChild: false, canLive: false, engineNotYours: true }),
+    { action: "start", target: "paper" },
+  );
+  assert.deepEqual(
+    modeSwitchPlan({ current: null, target: "demo", hostMode: null, followingChild: false, canLive: false, engineNotYours: true }),
+    { action: "start", target: "demo" },
+  );
+  assert.equal(
+    modeSwitchPlan({ current: null, target: "live", hostMode: null, followingChild: false, canLive: false, engineNotYours: true }).action,
+    "deny",
+  );
+});
+
+test("modeConfirmCopy describes follow-host and replace accurately without claiming order cancels", () => {
+  const replaceCopy = modeConfirmCopy("demo", { action: "replace", target: "demo" }, "live");
+  assert.match(replaceCopy.body, /shuts down first/i);
+  assert.doesNotMatch(replaceCopy.body, /cancels its resting orders/i);
+  assert.equal(modeConfirmCopy("paper", { action: "follow-host", stopChild: true }, "paper").title, "Switch to PAPER");
+  assert.equal(modeConfirmCopy("demo", { action: "follow-host", stopChild: true }, "demo").title, "Switch to DEMO");
+  assert.equal(modeConfirmCopy("live", { action: "follow-host", stopChild: true }, null).title, "Back to the main engine");
+});
+
+test("jwtSubject handles base64url, UTF-8, non-string sub, and malformed payloads", () => {
+  const mkJwt = (obj) => {
+    const bytes = new TextEncoder().encode(JSON.stringify(obj));
+    let bin = "";
+    for (const b of bytes) bin += String.fromCharCode(b);
+    const payload = btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+    return `hdr.${payload}.sig`;
+  };
+  assert.equal(jwtSubject(mkJwt({ sub: "josé-admin" })), "josé-admin");
+  assert.equal(jwtSubject(mkJwt({ sub: 12345 })), "");
+  assert.equal(jwtSubject("a.!!!invalid!!!.c"), "");
 });

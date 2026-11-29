@@ -964,12 +964,22 @@ class HydraAgent:
         self.drawdown_limit_pct = limit
         cleared = False
         for eng in self.engines.values():
-            eng.circuit_breaker_pct = limit
-            if limit is None and getattr(eng, "halted", False):
-                eng.halted = False
-                eng.halt_reason = ""
-                eng._halt_from_unfilled_buy = False
-                cleared = True
+            lock = getattr(eng, "_breaker_lock", None)
+            if lock is not None:
+                with lock:
+                    eng.circuit_breaker_pct = limit
+                    if limit is None and getattr(eng, "halted", False):
+                        eng.halted = False
+                        eng.halt_reason = ""
+                        eng._halt_from_unfilled_buy = False
+                        cleared = True
+            else:
+                eng.circuit_breaker_pct = limit
+                if limit is None and getattr(eng, "halted", False):
+                    eng.halted = False
+                    eng.halt_reason = ""
+                    eng._halt_from_unfilled_buy = False
+                    cleared = True
         if limit is None:
             if self._portfolio_buy_halted:
                 cleared = True
@@ -1047,22 +1057,40 @@ class HydraAgent:
             latest["trading_prefs"] = dict(saved)
         return {"success": True, **saved}
 
-    def _handle_shutdown(self, signum, frame):
-        print("\n\n  [HYDRA] Shutdown signal received. Flushing snapshot...\n")
-        self.running = False
-        # Resting orders stay on the exchange unless Settings turned this on.
-        # Paper and demo never had an exchange book to cancel.
-        if not self.paper and getattr(self, "cancel_orders_on_exit", False):
+    def _finalize_exchange_orders_on_exit(self) -> None:
+        """Apply exit order policy once on clean shutdown or normal loop exit.
+
+        When ``cancel_orders_on_exit`` is on, cancel all open orders.
+        When it is off, disarm Kraken's server-side Dead Man's Switch
+        (``cancel_after(0)``) so Kraken does not cancel resting orders after
+        the loop stops refreshing the timer. Paper/demo never touch the
+        exchange book.
+        """
+        if self.paper or getattr(self, "_exit_orders_finalized", False):
+            return
+        self._exit_orders_finalized = True
+        if getattr(self, "cancel_orders_on_exit", False):
             try:
                 result = KrakenCLI.cancel_all()
-                if "error" in result:
+                if isinstance(result, dict) and "error" in result:
                     print(f"  [HYDRA] Cancel-all error: {result['error']}")
                 else:
                     print("  [HYDRA] All open orders cancelled.")
             except Exception as e:
                 print(f"  [HYDRA] Cancel-all failed: {e}")
-        elif not self.paper:
+        else:
+            try:
+                result = KrakenCLI.cancel_after(0)
+                if isinstance(result, dict) and "error" in result:
+                    print(f"  [HYDRA] Dead-man switch disarm error: {result['error']}")
+            except Exception as e:
+                print(f"  [HYDRA] Dead-man switch disarm failed: {e}")
             print("  [HYDRA] Resting orders left working. Cancel on exit is off.")
+
+    def _handle_shutdown(self, signum, frame):
+        print("\n\n  [HYDRA] Shutdown signal received. Flushing snapshot...\n")
+        self.running = False
+        self._finalize_exchange_orders_on_exit()
         # Tear down all WS stream subprocesses
         for stream, label in [
             (self.execution_stream, "ExecutionStream"),
@@ -2862,6 +2890,9 @@ class HydraAgent:
             sleep_time = next_tick_time - time.time()
             if sleep_time > 0 and self.running:
                 time.sleep(sleep_time)
+        # Apply exit order policy on normal loop exit too (idempotent if signal already ran).
+        self._finalize_exchange_orders_on_exit()
+
         # Final tuner update on shutdown
         self._run_tuner_update()
 
@@ -6537,8 +6568,10 @@ class HydraAgent:
                 except Exception as exc:
                     print(f"  [HYDRA] Spendable balance read failed: {type(exc).__name__}")
                     free = None
-                if isinstance(free, dict) and free and "error" not in free:
+                if isinstance(free, dict) and "error" not in free:
                     self._cached_free_balance = free
+                else:
+                    self._cached_free_balance = None
             return
         self._note_balance_failure(bal if isinstance(bal, dict) else {})
 
@@ -7181,7 +7214,7 @@ class HydraAgent:
 
         results = {
             "agent": "HYDRA",
-            "version": "2.36.0",
+            "version": "2.37.0",
             "mode": self.mode,
             "paper": self.paper,
             "timestamp_start": datetime.fromtimestamp(self.start_time, tz=timezone.utc).isoformat()

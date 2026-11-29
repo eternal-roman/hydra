@@ -229,6 +229,13 @@ class TestNudgePromptsStayHidden:
         assert any(
             m["role"] == "user" and m["content"].startswith("system: volunteer") for m in msgs
         )
+        # Legacy user-role nudge lines in existing transcripts stay hidden too.
+        legacy = [
+            {"role": "user", "content": "system: volunteer a brief proactive market observation."},
+            {"role": "assistant", "content": "BTC flipped."},
+            {"role": "user", "content": "thanks"},
+        ]
+        assert [t["content"] for t in visible_tail(legacy)] == ["BTC flipped.", "thanks"]
 
 
 def test_every_lab_slider_reaches_its_default():

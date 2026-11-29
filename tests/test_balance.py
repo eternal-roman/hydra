@@ -594,6 +594,8 @@ class TestAccountRead:
         return agent
 
     def test_refresh_stores_the_account_and_does_not_reseed(self):
+        from unittest.mock import patch
+
         agent = self._agent()
         calls = {"n": 0}
 
@@ -601,9 +603,7 @@ class TestAccountRead:
             calls["n"] += 1
             return {"ZUSD": 40.0, "XXBT": 0.01}
 
-        orig = KrakenCLI.balance
-        KrakenCLI.balance = staticmethod(fake_balance)
-        try:
+        with patch.object(KrakenCLI, "balance", staticmethod(fake_balance)):
             agent._refresh_account_balance()
             assert calls["n"] == 1
             assert agent._cached_balance["ZUSD"] == 40.0
@@ -615,10 +615,10 @@ class TestAccountRead:
             status = agent._balance_status_payload(agent._cached_balance)
             assert status["ok"] is True
             assert status["message"] == ""
-        finally:
-            KrakenCLI.balance = orig
 
     def test_lockout_does_not_call_again(self):
+        from unittest.mock import patch
+
         agent = self._agent()
         calls = {"n": 0}
 
@@ -626,9 +626,7 @@ class TestAccountRead:
             calls["n"] += 1
             return {"error": "api", "error_message": "EGeneral:Temporary lockout"}
 
-        orig = KrakenCLI.balance
-        KrakenCLI.balance = staticmethod(fake_balance)
-        try:
+        with patch.object(KrakenCLI, "balance", staticmethod(fake_balance)):
             agent._refresh_account_balance()
             agent._refresh_account_balance()
             assert calls["n"] == 1
@@ -637,10 +635,10 @@ class TestAccountRead:
             status = agent._balance_status_payload({})
             assert status["ok"] is False
             assert "lockout" in status["message"]
-        finally:
-            KrakenCLI.balance = orig
 
     def test_demo_does_not_call(self):
+        from unittest.mock import patch
+
         agent = self._agent()
         agent.demo = True
         calls = {"n": 0}
@@ -649,15 +647,13 @@ class TestAccountRead:
             calls["n"] += 1
             return {}
 
-        orig = KrakenCLI.balance
-        KrakenCLI.balance = staticmethod(fake_balance)
-        try:
+        with patch.object(KrakenCLI, "balance", staticmethod(fake_balance)):
             agent._refresh_account_balance()
             assert calls["n"] == 0
-        finally:
-            KrakenCLI.balance = orig
 
     def test_live_stream_snapshot_skips_the_cli(self):
+        from unittest.mock import patch
+
         agent = self._agent(paper=False)
         agent.balance_stream = type(
             "S",
@@ -674,31 +670,46 @@ class TestAccountRead:
             calls["n"] += 1
             return {"error": "auth", "error_message": "Authentication failed."}
 
-        orig = KrakenCLI.balance
-        KrakenCLI.balance = staticmethod(fake_balance)
-        try:
+        with patch.object(KrakenCLI, "balance", staticmethod(fake_balance)):
             agent._refresh_account_balance()
             assert calls["n"] == 0
             assert agent._cached_balance == {"USD": 5.0}
             assert agent._balance_source == "stream"
             assert agent.engines["BTC/USD"].balance == 33.0
-        finally:
-            KrakenCLI.balance = orig
 
     def test_live_cli_read_keeps_engine_cash(self):
+        from unittest.mock import patch
+
         agent = self._agent(paper=False)
-        orig_b = KrakenCLI.balance
-        orig_f = KrakenCLI.free_balance
-        KrakenCLI.balance = staticmethod(lambda: {"ZUSD": 80.0})
-        KrakenCLI.free_balance = staticmethod(lambda: {"ZUSD": 70.0})
-        try:
+        with (
+            patch.object(KrakenCLI, "balance", staticmethod(lambda: {"ZUSD": 80.0})),
+            patch.object(KrakenCLI, "free_balance", staticmethod(lambda: {"ZUSD": 70.0})),
+        ):
             agent._refresh_account_balance()
             assert agent._cached_balance == {"ZUSD": 80.0}
             assert agent._cached_free_balance == {"ZUSD": 70.0}
             assert agent.engines["BTC/USD"].balance == 33.0
-        finally:
-            KrakenCLI.balance = orig_b
-            KrakenCLI.free_balance = orig_f
+
+    def test_live_cli_refresh_accepts_empty_free_balance_and_clears_on_error(self):
+        from unittest.mock import patch
+
+        agent = self._agent(paper=False)
+        agent._cached_free_balance = {"ZUSD": 500.0}
+        with (
+            patch.object(KrakenCLI, "balance", staticmethod(lambda: {"ZUSD": 500.0})),
+            patch.object(KrakenCLI, "free_balance", staticmethod(lambda: {})),
+        ):
+            agent._refresh_account_balance()
+            assert agent._cached_free_balance == {}
+
+        agent._balance_ok_until = 0.0
+        agent._cached_free_balance = {"ZUSD": 250.0}
+        with (
+            patch.object(KrakenCLI, "balance", staticmethod(lambda: {"ZUSD": 250.0})),
+            patch.object(KrakenCLI, "free_balance", staticmethod(lambda: None)),
+        ):
+            agent._refresh_account_balance()
+            assert agent._cached_free_balance is None
 
 
 # ═══════════════════════════════════════════════════════════════

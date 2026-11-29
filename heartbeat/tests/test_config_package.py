@@ -19,10 +19,9 @@ def test_packaged_default_exists_under_package():
 def test_default_config_path_prefers_package_resources():
     path = default_config_path()
     assert path.is_file()
-    # When resources copy is present, it must win over monorepo path
     packaged = Path(hb_config.__file__).resolve().parent / "resources" / "default.yaml"
-    if packaged.is_file():
-        assert path.resolve() == packaged.resolve()
+    assert packaged.is_file()
+    assert path.resolve() == packaged.resolve()
 
 
 def test_load_config_returns_expected_keys():

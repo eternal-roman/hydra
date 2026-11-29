@@ -539,18 +539,19 @@ def _write_program(entry: dict) -> None:
     hydra_platform.save_program(entry)
 
 
-def _remove_program(path: str, allowed: set) -> None:
+def _remove_program(path: str, allowed: dict, host: Optional[str] = None) -> None:
     ident = hydra_platform.shortcut_identity(path)
-    if ident not in allowed:
+    entry = allowed.get(ident)
+    if entry is None:
         raise RuntimeError(f"refusing to delete a shortcut the scan did not see: {path}")
+    if not hydra_platform.is_hydra_launcher_shortcut(entry, host):
+        raise RuntimeError(f"refusing to delete non-Hydra shortcut {path}")
     target = Path(path)
-    if "hydra" not in target.name.lower():
-        raise RuntimeError(f"refusing to delete {path}")
     if target.is_symlink():
         target.unlink()
         return
     if target.is_dir():
-        if target.suffix.lower() != ".app":
+        if target.suffix.lower() != ".app" or not hydra_platform.is_hydra_mac_app(target):
             raise RuntimeError(f"refusing to delete directory {path}")
         shutil.rmtree(target)
         return
@@ -584,9 +585,9 @@ def refresh_shortcuts(repo: Path, apply: bool) -> tuple:
     log: List[str] = []
     if apply:
         plan = hydra_platform.plan_shortcut_refresh(found, repo, desktop, host=host, also=[menu])
-        allowed = {hydra_platform.shortcut_identity(entry.get("path")) for entry in found}
+        allowed = {hydra_platform.shortcut_identity(entry.get("path")): entry for entry in found}
         for path in plan["remove"]:
-            _remove_program(path, allowed)
+            _remove_program(path, allowed, host=host)
             log.append(f"shortcuts: removed {path}")
         log.append(f"shortcuts: removed {len(plan['remove'])} old shortcut(s)")
         for entry in plan["write"]:
@@ -732,11 +733,10 @@ MIGRATE_LIVE_PATTERNS = (
     "hydra_order_journal.json",
     "hydra_order_journal_backfill.json",
     "hydra_order_journal.json.backup-*",
+    "hydra_preferences.json",
     "hydra_params_*.json",
     "hydra_orders_*.json",
     "competition_results_*.json",
-    "hydra_trades_live.json",
-    "hydra_trades_live.json.migrated",
 )
 _MIGRATE_SKIP_SUFFIXES = (".tmp", ".harness_stash")
 

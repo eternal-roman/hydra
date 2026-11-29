@@ -394,5 +394,58 @@ def test_launchers_prefer_the_installed_venv():
     assert "start_hydra.sh" in (root / "start_all.sh").read_text(encoding="utf-8")
 
 
+def test_shortcut_safety_escaping_and_empty_target_checks(tmp_path):
+    # Unrelated "Hydra.lnk" pointing at another app or folder is not a Hydra launcher.
+    assert (
+        hydra_platform.is_hydra_launcher_shortcut(
+            {"path": str(tmp_path / "Hydra.lnk"), "target": r"C:\Apps\HydraBrowser\browser.exe"},
+            "windows",
+        )
+        is False
+    )
+    assert (
+        hydra_platform.is_hydra_launcher_shortcut(
+            {"path": str(tmp_path / "Hydra.lnk"), "target": r"C:\Users\me\Documents\Hydra"},
+            "windows",
+        )
+        is False
+    )
+
+    # Desktop entry keeps TryExec unquoted and escapes $, `, and % in Exec.
+    target = "/home/a$b`c%1/Hydra/start_all.sh"
+    text = hydra_platform.render_desktop_entry(
+        {"target": target, "workdir": "/home/a$b`c%1/Hydra", "icon": "/home/icon.png"}
+    )
+    assert f"TryExec={target}\n" in text
+    assert r"\$" in text and r"\`" in text and "%%" in text
+    parsed = hydra_platform.parse_desktop_entry(text)
+    assert parsed["target"] == target
+
+    # Newlines in desktop/mac launcher paths raise ValueError.
+    with pytest.raises(ValueError):
+        hydra_platform.render_desktop_entry({"target": "/tmp/a\nb/start_all.sh", "workdir": "/tmp"})
+    with pytest.raises(ValueError):
+        hydra_platform.render_mac_launcher({"target": "/tmp/a\nb/start_all.sh", "workdir": "/tmp"})
+
+    # Empty target is flagged as outside this checkout rather than passing as cwd.
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    launcher = repo / "start_all.sh"
+    launcher.write_text("#!/bin/sh\n", encoding="utf-8")
+    p = tmp_path / "hydra-trader.desktop"
+    p.write_text("[Desktop Entry]\nName=Hydra Trader\n", encoding="utf-8")
+    problems = hydra_platform.shortcut_problems(
+        [{"path": str(p), "target": ""}],
+        repo=repo,
+        desktop=tmp_path,
+        host="linux",
+        required=[p],
+    )
+    assert any(
+        "points at" in msg or "outside" in msg or "empty" in msg or "target" in msg
+        for msg in problems
+    ), problems
+
+
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__, "-q"]))

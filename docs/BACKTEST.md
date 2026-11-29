@@ -275,7 +275,7 @@ These are non-negotiable; any PR that violates them is rejected.
 
 **I2. Separate state.** Backtest workers construct their own `HydraEngine` / `CrossPairCoordinator` / `HydraBrain` instances. They NEVER hold references to the live agent's instances.
 
-**I3. Separate storage.** Backtest artifacts go in `.hydra-experiments/`. They NEVER write to `hydra_session_snapshot.json`, `hydra_order_journal.json`, `hydra_trades_live.json`, or `hydra_params_*.json`.
+**I3. Separate storage.** Backtest artifacts go in `.hydra-experiments/`. They NEVER write to `hydra_session_snapshot.json`, `hydra_order_journal.json`, or `hydra_params_*.json`.
 
 **I4. Daemon threads only.** All backtest worker threads are daemon threads. If the live process dies, workers die too — no orphans.
 
@@ -622,7 +622,6 @@ All messages are JSON. Existing tick broadcast wrapped as `{"type": "state", "da
 | client → server | `backtest_start` | `{config: BacktestConfig, triggered_by: "human"}` |
 | client → server | `backtest_cancel` | `{experiment_id}` |
 | client → server | `experiment_delete` | `{experiment_id}` |
-| client → server | `review_request` | `{experiment_id}` — force re-review |
 | client → server | `review_decision_response` | `{experiment_id, action: "accept"/"reject"/"park", notes}` |
 | client → server | `shadow_promote` | `{experiment_id}` — queue param change for live shadow validation |
 
@@ -767,7 +766,7 @@ class ExperimentStore:
     def audit_log(self, event: Dict) -> None         # appends to audit.log
 ```
 
-Files: `.hydra-experiments/{id}.json` per experiment, `.hydra-experiments/audit.log` append-only, `.hydra-experiments/presets.json` editable by humans, `.hydra-experiments/review_history.jsonl` per-review record.
+Files: `.hydra-experiments/{id}.json` per experiment, `.hydra-experiments/audit.log` append-only, `.hydra-experiments/presets.json` editable by humans.
 
 **`ExperimentPresets`** — blessed starting points:
 

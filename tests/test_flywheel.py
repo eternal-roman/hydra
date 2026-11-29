@@ -235,6 +235,18 @@ def test_rebalance_liquidates_and_prunes_untargeted_assets():
     assert "ALT/USD" not in led.trend_units
     assert led.fees_paid > 0.0
 
+    # Priced untargeted asset below REBALANCE_BAND (5%) also liquidates and pops.
+    led_small = Ledger(equity=10_000.0, trend_units={"BTC/USD": 0.05, "TINY/USD": 2.0})
+    mark_and_rebalance(
+        led_small,
+        t,
+        closes={"BTC/USD": 50_000.0, "TINY/USD": 100.0},
+        prev_closes={"BTC/USD": 50_000.0, "TINY/USD": 100.0},
+        cash_apy_pct=0.0,
+    )
+    assert "TINY/USD" not in led_small.trend_units
+    assert led_small.fees_paid > 0.0
+
     # Unpriced untargeted asset (no longer in universe) is pruned cleanly.
     led2 = Ledger(equity=10_000.0, trend_units={"BTC/USD": 0.05, "OLD/USD": 4.0})
     mark_and_rebalance(

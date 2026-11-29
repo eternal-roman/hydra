@@ -22,7 +22,7 @@ Each was earned by a documented past failure; breaking one is a regression bug, 
 - **`--pairs auto`** (`discover_portfolio_pairs`) seeds BTC and ETH in the *funded* stable quote, plus one satellite per other held asset except ZEC.
 - **Bridge is signal-only by default:** with an explicit SOL triangle, the SOL/BTC engines run `exit_only` drain (zero trades in 1y and a Sharpe drag on real 1h tape — `research/data/bridge_isolation.json`); `HYDRA_BRIDGE_TRADING=1` opts back in.
 - **Candles default 60m:** the hold-through rails and friction hurdle are calibrated on 1h tape. Resume drops candle history on an interval mismatch and remaps same-base stable keys, never a global quote flip.
-- **Version pin:** v2.36.0
+- **Version pin:** v2.37.0
 
 ## Defaults
 
@@ -47,11 +47,11 @@ Execution-path bullets below give the rule. The full text, with the failure behi
 
 **Circuit breaker and exits**
 - **Drawdown limit is off until Settings sets one** (`hydra_preferences.json`, dial 5–50). Off does not sell the book and does not block buys. When a limit is set it sticky-halts new BUYs (engine and portfolio) and sells an open book; SELL flatten stays allowed when `position.size > 0` (PR-A). It arms on CURRENT drawdown, never the monotone `max_drawdown` record, and the portfolio flag arms before Phase 2.5. A bare `HydraEngine` and backtests still use 15%. Turning the limit off clears a saved halt.
-- **The halt survives `--resume`** and is cleared only by the operator via `HYDRA_RESET_CIRCUIT_BREAKER=1`, which starts a new drawdown epoch. The env var acts on every start while set: unset it after the start that cleared the halt. Never auto-clear on resume.
+- **The halt survives `--resume` while a drawdown limit is set** and is cleared by turning the limit off in Settings or by the operator via `HYDRA_RESET_CIRCUIT_BREAKER=1`, which starts a new drawdown epoch. The env var acts on every start while set: unset it after the start that cleared the halt. Never auto-clear on resume while a limit is active.
 - **Breakers measure trading losses on Hydra's own books (`_books_equity_usd`); moving capital is not a loss** (v2.34.5). Every non-fill write of engine cash goes through `_reseed_engine_cash`, so a seed or resume never erases or creates a drawdown.
 - **Entry controls never gate exits** (PR-A): `tradable=False` blocks entries only, SELL ignores `min_confidence`, R2 never force-holds a spot SELL, and R1–R11 never rewrite a halt or hold-through flatten to HOLD.
 - **`exit_only` drain mode** — engine flag: BUYs refused (SKIP semantics), every SELL path untouched; set per session by the agent, never persisted; the bridge default uses it; composes with hold-through and the breaker.
-- **SKIP ≠ BLOCK** — a soft restriction skips an action for the tick; BLOCK is reserved for hard rules (the 15% breaker).
+- **SKIP ≠ BLOCK** — a soft restriction skips an action for the tick; BLOCK is reserved for hard rules (the configured drawdown breaker).
 
 **Guardrails and the LLM**
 - **Deterministic guardrails never depend on the LLM layer**: `HydraAgent._apply_quant_guardrails` runs R1–R11 + QFE when `self.brain` is None. Making them brain-conditional again is a HIGH regression. A brain call that outlasts the tick wait is abandoned, and its late return writes nothing.
@@ -95,7 +95,7 @@ Execution-path bullets below give the rule. The full text, with the failure behi
 
 - **Reference tables:** `docs/REFERENCE.md`: modules (file → role), env flags, state files (owner per file — Rule 2). `hydra_users.db`, `hydra_auth_state.json`, `hydra_ws_token.json` / `hydra_ws_token_<port>.json` and `.env` (Kraken API keys) hold **secrets** — never commit them. Importing `hydra_auth` creates none of them; the root `conftest.py` points every test run at a temp dir.
 - **Env flags:** add every new flag to `docs/REFERENCE.md`. Money/security-critical defaults: `HYDRA_COMPANION_LIVE_EXECUTION` **OFF**, `HYDRA_S3_STRATEGY` **OFF** (no order path), `HYDRA_CLI_LEGACY_SECRET_EXPORT` off, `HYDRA_WS_HOST` `127.0.0.1` (`0.0.0.0` only behind an auth-terminating proxy). Set `HYDRA_RESET_CIRCUIT_BREAKER=1` only after reviewing the drawdown, and unset it after the start that cleared the halt. Secret env vars (`HYDRA_JWT_SECRET`, `HYDRA_ENCRYPTION_KEY`, admin/new-user passwords) are never committed.
-- **Deep specs:** `SKILL.md` (trading formulas + risk rules) · `CHANGELOG.md` · `SECURITY.md` · `docs/BACKTEST.md` (runbook + design archive; defaults live in code) · `docs/COMPANION_SPEC.md` · `docs/TRADE_PLAN.md` (the plan each pair trades, sleeve and hold-through rails, the evidence behind each rule, the per-session cycle) · `research/ORDER_FLOW_S3_RESULTS.md` (order-flow and S3 results) · `research/RETAIL_CRYPTO_EDGE_2026.md` · `research/S3_BOUNCE_EDGE_2026.md` + `research/data/`. Root `AUDIT_*.md` files are gitignored local snapshots, not product truth.
+- **Deep specs:** `SKILL.md` (trading formulas + risk rules) · `CHANGELOG.md` · `SECURITY.md` · `docs/BACKTEST.md` (runbook + design archive; defaults live in code) · `docs/COMPANION_SPEC.md` · `docs/TRADE_PLAN.md` (the plan each pair trades, hold-through rails, the evidence behind each rule, the per-session cycle) · `research/ORDER_FLOW_S3_RESULTS.md` (order-flow and S3 results) · `research/RETAIL_CRYPTO_EDGE_2026.md` · `research/S3_BOUNCE_EDGE_2026.md` + `research/data/`. Root `AUDIT_*.md` files are gitignored local snapshots, not product truth.
 - **Subsystem detail** (indicators, regime, Kelly sizing, price precision, execution-stream lifecycle, resume reconciliation, `session_confidence_delta`, shutdown): the `hydra_engine.py` / `hydra_agent.py` docstrings and `SKILL.md`.
 - **Post-edit hook:** `.claude/hooks/post-edit.py` runs path-scoped checks, advisory and **async**, so re-run the test yourself before calling an edit verified (Rule 3). Silence it with `HYDRA_POSTEDIT_HOOK_DISABLED=1`.
 - **gitattributes pin:** `*.sh text eol=lf` keeps Windows core.autocrlf from CRLF-ing hook shebangs; `*.bat`/`*.cmd text eol=crlf`, because cmd.exe can miss `goto` labels in an LF-only batch file.

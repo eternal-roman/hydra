@@ -44,7 +44,7 @@ class _SDK:
         return self
 
 
-def test_anthropic_temperature_goes_through_extra_body():
+def test_anthropic_uses_effort_without_temperature_or_extra_body():
     client = ProviderClient()
     sdk = _SDK()
     client._anthropic = sdk
