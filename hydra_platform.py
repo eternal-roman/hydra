@@ -24,7 +24,7 @@ import socket
 import subprocess
 import sys
 import time
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import Mapping, MutableMapping, Optional
 
 
@@ -282,11 +282,12 @@ def is_hydra_mac_app(path) -> bool:
 def is_hydra_launcher_shortcut(entry: Mapping, host: Optional[str] = None) -> bool:
     """True for a Hydra program shortcut, not an unrelated app or document named Hydra."""
     host = host or host_name()
+    path_cls = PureWindowsPath if host == "windows" else Path
     raw_path = str(entry.get("path") or "")
-    name = Path(str(entry.get("name") or Path(raw_path).name)).stem.lower()
+    name = path_cls(str(entry.get("name") or path_cls(raw_path).name)).stem.lower()
     target = str(entry.get("target") or "").strip()
     workdir = str(entry.get("workdir") or "").strip()
-    target_name = Path(target).name.lower() if target else ""
+    target_name = path_cls(target).name.lower() if target else ""
     known = {item.lower() for item in launchers_for(host)}
     packaged = set(_OLD_PACKAGED_NAMES)
     blob = f"{target} {workdir}".lower()
