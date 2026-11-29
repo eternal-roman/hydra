@@ -35,6 +35,21 @@ jobs:
           git fetch origin "${{ github.base_ref || 'main' }}" --depth=1
           python scripts/watermark_gate.py --base "$WATERMARK_GATE_BASE" --json
 
+  secret-file-gate:
+    name: Secret File Gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Reject clear-text exchange key files
+        run: python scripts/secret_file_gate.py
+
   engine-tests:
     name: Engine Tests (Python)
     runs-on: ubuntu-latest
