@@ -380,6 +380,37 @@ def get_api_keys_by_username(username: str, exchange: str) -> Optional[Dict[str,
     return get_api_keys(row[0], exchange)
 
 
+def apply_saved_profile_to_environ() -> None:
+    """Load the one confirmed admin's keys into this process.
+
+    Existing variables win. Nothing is written to disk and nothing is
+    logged. Zero or many confirmed admins leave the environment as it is.
+    """
+    if fernet is None:
+        return
+    conn = sqlite3.connect(DB_PATH, timeout=5)
+    try:
+        rows = conn.execute(
+            "SELECT username FROM users WHERE role = 'admin' AND setup_confirmed = 1"
+        ).fetchall()
+    finally:
+        conn.close()
+    if len(rows) != 1:
+        return
+    username = rows[0][0]
+    for exchange, key_name, secret_name in (
+        ("kraken", "KRAKEN_API_KEY", "KRAKEN_API_SECRET"),
+        ("coinbase", "COINBASE_API_KEY", "COINBASE_API_SECRET"),
+    ):
+        saved = get_api_keys_by_username(username, exchange)
+        if not saved:
+            continue
+        if not os.environ.get(key_name):
+            os.environ[key_name] = saved["api_key"]
+        if not os.environ.get(secret_name):
+            os.environ[secret_name] = saved["api_secret"]
+
+
 def setup_pending() -> bool:
     """True only when the single account has not been confirmed."""
     conn = sqlite3.connect(DB_PATH, timeout=5)

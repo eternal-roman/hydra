@@ -10,7 +10,6 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import hydra_platform
 from hydra_kraken_cli import KrakenCLI
-from hydra_ws_server import write_coinbase_env, write_kraken_env
 
 
 def test_host_name_maps_sys_platform_without_network():
@@ -120,49 +119,6 @@ def test_existing_repo_env_stays_the_repo_file(tmp_path):
     assert got.parent == repo
 
 
-def test_write_kraken_env_refuses_newline_and_does_not_echo_it(tmp_path):
-    path = tmp_path / "rt" / ".env"
-    raised = False
-    try:
-        write_kraken_env("bad\nkey", "sekrit-value", path)
-    except ValueError:
-        raised = True
-    assert raised is True
-    assert path.exists() is False
-    write_kraken_env("abcKEY", "defSEC", path)
-    assert path.is_file()
-    names = [
-        line.split("=", 1)[0]
-        for line in path.read_text(encoding="utf-8").splitlines()
-        if "=" in line
-    ]
-    assert names == ["KRAKEN_API_KEY", "KRAKEN_API_SECRET"]
-
-
-def test_write_coinbase_env_is_one_line_and_round_trips(tmp_path):
-    path = tmp_path / "rt" / ".env"
-    pem = "-----BEGIN EC PRIVATE KEY-----\nAAAA\n-----END EC PRIVATE KEY-----\n"
-    write_kraken_env("abcKEY", "defSEC", path)
-    write_coinbase_env("organizations/org/apiKeys/key", pem, path)
-    text = path.read_text(encoding="utf-8")
-    assert "AAAA" in text
-    secret_lines = [line for line in text.splitlines() if line.startswith("COINBASE_API_SECRET=")]
-    assert len(secret_lines) == 1
-    assert "\\n" in secret_lines[0]
-    loaded = {}
-    hydra_platform.load_dotenv_file(path, environ=loaded)
-    assert loaded["KRAKEN_API_KEY"] == "abcKEY"
-    assert loaded["COINBASE_API_KEY"] == "organizations/org/apiKeys/key"
-    assert loaded["COINBASE_API_SECRET"].startswith("-----BEGIN EC PRIVATE KEY-----\n")
-    assert "AAAA" in loaded["COINBASE_API_SECRET"]
-    raised = False
-    try:
-        write_coinbase_env("not-a-coinbase-name", pem, path)
-    except ValueError:
-        raised = True
-    assert raised is True
-
-
 def test_linux_kraken_argv_is_not_wsl(monkeypatch):
     monkeypatch.setattr(hydra_platform, "uses_wsl", lambda host=None: False)
     monkeypatch.setenv("HYDRA_CLI_LEGACY_SECRET_EXPORT", "0")
@@ -185,6 +141,8 @@ def test_coinbase_profile_has_no_order_client():
         text = (root / name).read_text(encoding="utf-8")
         assert "api.coinbase.com" not in text
         assert "brokerage/orders" not in text
+        assert "write_profile_env" not in text
+        assert "write_kraken_env" not in text
 
 
 if __name__ == "__main__":
