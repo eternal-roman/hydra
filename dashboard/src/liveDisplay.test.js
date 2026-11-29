@@ -33,6 +33,15 @@ import {
   reduceAuthAck,
   sessionUserMissing,
   setupIsPending,
+  showLocalDefaultEntry,
+  showSavedProfiles,
+  profileSelection,
+  loginAutocomplete,
+  resetPasswordProblem,
+  resetPasswordAck,
+  createUserAck,
+  resumeMayUseStoredToken,
+  profileNames,
   shouldApplyLiveState,
   shouldRevertAgentUrl,
   tokenUrlsFor,
@@ -81,6 +90,48 @@ test("state frames wait for this socket's auth_ack, and failure clears live stat
   assert.equal(setupIsPending({ setup_pending: false, username: "x" }), false);
   assert.equal(setupIsPending({}), false);
   assert.equal(setupIsPending(null), false);
+  assert.equal(showLocalDefaultEntry(true), true);
+  assert.equal(showLocalDefaultEntry(false), false);
+  assert.equal(showLocalDefaultEntry(null), false);
+  assert.equal(showSavedProfiles(false), true);
+  assert.equal(showSavedProfiles(true), false);
+});
+
+test("a saved profile fills the username and never a password", () => {
+  assert.deepEqual(profileSelection("eternal-roman"), { username: "eternal-roman", password: "" });
+  assert.deepEqual(profileSelection(""), { username: "", password: "" });
+  assert.deepEqual(profileSelection(null), { username: "", password: "" });
+  assert.deepEqual(loginAutocomplete("signin"), {
+    username: "username",
+    password: "current-password",
+  });
+  assert.equal(loginAutocomplete("create").password, "new-password");
+  assert.equal(loginAutocomplete("reset").confirm, "new-password");
+  assert.deepEqual(profileNames({ success: true, profiles: ["bob", "op"] }), ["bob", "op"]);
+  assert.deepEqual(profileNames({ success: true, profiles: ["bob", { password: "x" }, ""] }), ["bob"]);
+  assert.deepEqual(profileNames({ success: false, profiles: ["bob"] }), []);
+  assert.deepEqual(profileNames(null), []);
+});
+
+test("reset and create do not sign in, and a session is reused only when valid", () => {
+  assert.equal(resetPasswordProblem("short", "short"), "Password must be at least 8 characters");
+  assert.equal(resetPasswordProblem("long-enough", "other-value"), "Passwords do not match.");
+  assert.equal(resetPasswordProblem("long-enough", "long-enough"), "");
+  assert.equal(resetPasswordProblem("é".repeat(37), "é".repeat(37)), "Password must be at most 72 bytes");
+  const reset = resetPasswordAck({ success: true, token: "should-not-enter", message: "Password updated. Sign in with the new password." });
+  assert.equal(reset.loggedIn, false);
+  assert.match(reset.notice, /Sign in/);
+  assert.equal(resetPasswordAck({ success: false, error: "No account with that username." }).error, "No account with that username.");
+  assert.equal(resetPasswordAck({ code: "setup_pending", error: "Confirm setup" }).setupPending, true);
+  const created = createUserAck({ success: true, token: "nope", role: "user", message: "Account saved. Sign in with that username and password." });
+  assert.equal(created.loggedIn, false);
+  assert.equal(created.notice.length > 0, true);
+  assert.equal(createUserAck({ success: true, password: "secret-pass" }).loggedIn, false);
+  assert.equal(createUserAck({ success: true, password: "secret-pass" }).error.length > 0, true);
+  assert.equal(resumeMayUseStoredToken({ success: true, user: { username: "op", role: "admin" } }), true);
+  assert.equal(resumeMayUseStoredToken({ success: true, password: "secret-pass" }), false);
+  assert.equal(resumeMayUseStoredToken({ success: false }), false);
+  assert.equal(resumeMayUseStoredToken(null), false);
 });
 
 test("each agent port reads its own token file", () => {

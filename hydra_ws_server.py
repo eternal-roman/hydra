@@ -81,9 +81,50 @@ LOGIN_FAILURE_WINDOW_S = 120.0
 LOGIN_FAILURE_LIMIT = 5
 _LOGIN_FAILURE_KEYS_MAX = 1024
 LOGIN_FAILED_ERROR = (
-    "Invalid credentials. To reset a password on this machine: "
-    "python hydra_auth.py reset-password <username>"
+    "Invalid credentials. Reset the password on this machine from this screen, "
+    "or run: python hydra_auth.py reset-password <username>"
 )
+RESET_STAYS_LOCAL_ERROR = "Password reset stays on this machine."
+RESET_MISMATCH_ERROR = "Passwords do not match."
+RESET_UNKNOWN_USER_ERROR = "No account with that username."
+RESET_SAVED_MESSAGE = "Password updated. Sign in with the new password."
+PROFILES_STAY_LOCAL_ERROR = "Profiles stay on this machine."
+CREATE_STAYS_LOCAL_ERROR = "New accounts stay on this machine."
+CREATE_SAVED_MESSAGE = "Account saved. Sign in with that username and password."
+DEFAULT_LOGIN_CONFIRMED_ERROR = "This machine already has an account. Sign in with that password."
+# Sign-in and these local-only messages do not wait on the process token.
+# The local-only set is the same peer gate as setup: a non-loopback socket
+# is answered before the handler, so binding 0.0.0.0 does not open it.
+_PUBLIC_MESSAGES = frozenset(
+    {
+        "login",
+        "setup_status",
+        "confirm_setup",
+        "reset_password",
+        "default_login",
+        "local_profiles",
+        "create_local_user",
+        "resume_session",
+    }
+)
+_LOCAL_ONLY_MESSAGES = _PUBLIC_MESSAGES - {"login"}
+
+
+def _remote_local_reply(msg_type: str) -> dict:
+    """Fixed reply for a non-local socket. It does not read the database."""
+    if msg_type == "setup_status":
+        return {"success": True, "setup_pending": False}
+    if msg_type == "confirm_setup":
+        return {"success": False, "error": "Setup stays on this machine."}
+    if msg_type == "reset_password":
+        return {"success": False, "error": RESET_STAYS_LOCAL_ERROR}
+    if msg_type == "local_profiles":
+        return {"success": False, "error": PROFILES_STAY_LOCAL_ERROR}
+    if msg_type == "create_local_user":
+        return {"success": False, "error": CREATE_STAYS_LOCAL_ERROR}
+    if msg_type == "resume_session":
+        return {"success": False, "error": "Sign in on this machine."}
+    return {"success": False, "error": "Invalid credentials."}
 
 
 def token_file_names(port: int) -> tuple:
@@ -275,6 +316,11 @@ class DashboardBroadcaster:
         self.register_handler("login", self._handle_login)
         self.register_handler("setup_status", self._handle_setup_status)
         self.register_handler("confirm_setup", self._handle_confirm_setup)
+        self.register_handler("reset_password", self._handle_reset_password)
+        self.register_handler("default_login", self._handle_default_login)
+        self.register_handler("local_profiles", self._handle_local_profiles)
+        self.register_handler("create_local_user", self._handle_create_local_user)
+        self.register_handler("resume_session", self._handle_resume_session)
         self.register_handler("save_keys", self._handle_save_keys)
         self.register_handler("change_password", self._handle_change_password)
         self.register_handler("add_user", self._handle_add_user)
@@ -437,6 +483,160 @@ class DashboardBroadcaster:
                 "error": "Setup is already confirmed on this machine.",
             }
         return self._login_ok(user)
+
+    def _reset_attempt_key(self, username: str) -> str:
+        # Separate from sign-in failures so a locked login can still reset.
+        return "reset:" + username.lower()
+
+    def _handle_reset_password(self, payload: dict) -> dict:
+        """Replace one existing password. Local peers only.
+
+        Dispatch rejects every other socket first with a fixed reply.
+        This does not create an account, does not finish setup, and
+        does not sign in. The old password is not read or returned.
+        """
+        if hydra_auth.setup_pending():
+            return {
+                "success": False,
+                "error": "Confirm setup on this machine before signing in.",
+                "code": "setup_pending",
+            }
+        raw_name = payload.get("username")
+        username = raw_name.strip() if isinstance(raw_name, str) else ""
+        password = payload.get("password") if isinstance(payload.get("password"), str) else ""
+        confirm = payload.get("confirm_password")
+        confirm = confirm if isinstance(confirm, str) else ""
+        if not username or not password or not confirm:
+            return {"success": False, "error": "Missing credentials"}
+        key = self._reset_attempt_key(username)
+        wait = self._login_throttled(key)
+        if wait is not None:
+            return {
+                "success": False,
+                "error": (f"Too many reset attempts. Wait {int(wait + 0.999)}s and try again."),
+                "code": "reset_throttled",
+                "retry_after_s": int(wait + 0.999),
+            }
+
+        def fail(error: str) -> dict:
+            self._note_login_failure(key)
+            return {"success": False, "error": error}
+
+        if not _username_ok(username):
+            return fail(hydra_auth.USERNAME_RULE)
+        if password != confirm:
+            return fail(RESET_MISMATCH_ERROR)
+        problem = hydra_auth.password_problem(password)
+        if problem:
+            return fail(problem)
+        user = hydra_auth.get_user(username)
+        if not user:
+            try:
+                hydra_auth.pwd_context.dummy_verify()
+            except Exception:
+                pass
+            return fail(RESET_UNKNOWN_USER_ERROR)
+        try:
+            saved = hydra_auth.set_password_by_id(user["id"], password)
+        except Exception:
+            saved = False
+        if not saved:
+            return fail("Could not save the new password.")
+        self._failure_log().pop(key, None)
+        return {"success": True, "message": RESET_SAVED_MESSAGE}
+
+    def _handle_default_login(self, _payload: dict) -> dict:
+        """Enter the one unconfirmed account. Local peers only.
+
+        There is no shared password. The body is ignored, so a caller
+        cannot name a different account. A confirmed profile is refused.
+        """
+        user = hydra_auth.pending_setup_user()
+        if not user:
+            return {"success": False, "error": DEFAULT_LOGIN_CONFIRMED_ERROR}
+        return self._login_ok(user)
+
+    def _handle_local_profiles(self, _payload: dict) -> dict:
+        """Confirmed usernames for the local sign-in list. No secrets."""
+        names = hydra_auth.profile_usernames()
+        return {"success": True, "profiles": names}
+
+    def _handle_create_local_user(self, payload: dict) -> dict:
+        """Add a role=user account. Local peers only. Not a second admin.
+
+        Refuses while setup is pending so the first account stays on
+        confirm_setup. Ignores any requested role. Does not sign in.
+        """
+        if hydra_auth.setup_pending():
+            return {
+                "success": False,
+                "error": "Confirm setup on this machine before adding an account.",
+                "code": "setup_pending",
+            }
+        raw_name = payload.get("username")
+        username = raw_name.strip() if isinstance(raw_name, str) else ""
+        password = payload.get("password") if isinstance(payload.get("password"), str) else ""
+        confirm = payload.get("confirm_password")
+        confirm = confirm if isinstance(confirm, str) else ""
+        if not username or not password or not confirm:
+            return {"success": False, "error": "Missing credentials"}
+        if not _username_ok(username):
+            return {"success": False, "error": hydra_auth.USERNAME_RULE}
+        if password != confirm:
+            return {"success": False, "error": RESET_MISMATCH_ERROR}
+        problem = hydra_auth.password_problem(password)
+        if problem:
+            return {"success": False, "error": problem}
+        if hydra_auth.get_user(username) is not None:
+            return {
+                "success": False,
+                "error": "That username already exists (names ignore case)",
+            }
+        try:
+            saved = hydra_auth.create_user(username, password, role="user")
+        except Exception:
+            saved = False
+        if not saved:
+            if hydra_auth.get_user(username) is not None:
+                return {
+                    "success": False,
+                    "error": "That username already exists (names ignore case)",
+                }
+            return {"success": False, "error": "Could not save this account."}
+        created = hydra_auth.get_user(username)
+        if not created or created.get("role") != "user":
+            return {"success": False, "error": "Could not save this account."}
+        return {"success": True, "message": CREATE_SAVED_MESSAGE, "role": "user"}
+
+    def _handle_resume_session(self, payload: dict) -> dict:
+        """Keep a JWT the operator already holds, when it still names an account.
+
+        Does not issue a new secret and does not return a password.
+        When a username is sent, the token must belong to that account.
+        """
+        token = payload.get("jwt")
+        if not isinstance(token, str) or not token:
+            return {"success": False, "error": "Sign in first."}
+        info = hydra_auth.verify_token(token)
+        if not isinstance(info, dict):
+            return {"success": False, "error": "Sign in first."}
+        user = hydra_auth.get_user(str(info.get("sub") or ""))
+        if not user:
+            return self._account_required()
+        raw_name = payload.get("username")
+        if isinstance(raw_name, str) and raw_name.strip():
+            named = hydra_auth.get_user(raw_name.strip())
+            if not named or named["id"] != user["id"]:
+                return {"success": False, "error": "That session is for a different account."}
+        mode = getattr(self, "host_mode", None)
+        if mode not in ("live", "paper", "demo"):
+            mode = None
+        return {
+            "success": True,
+            "user": {"username": user["username"], "role": user["role"]},
+            "keys_status": hydra_auth.kraken_key_status(user["username"]),
+            "engine_mode": mode,
+        }
 
     def _handle_change_password(self, payload: dict) -> dict:
         jwt_token = payload.get("jwt")
@@ -1224,16 +1424,11 @@ class DashboardBroadcaster:
         handler = self._handlers.get(msg_type) if msg_type else None
         if handler is None:
             return
-        # Setup is public on this machine only. A remote peer learns nothing
-        # and cannot replace the unconfirmed account.
-        if msg_type in ("setup_status", "confirm_setup") and not peer_is_local(websocket):
-            if msg_type == "setup_status":
-                remote_reply = {"success": True, "setup_pending": False}
-            else:
-                remote_reply = {
-                    "success": False,
-                    "error": "Setup stays on this machine.",
-                }
+        # These stay on this machine. A remote peer gets a fixed reply and
+        # never reaches the handler, so the body cannot change a password,
+        # create an account, or reveal who exists.
+        if msg_type in _LOCAL_ONLY_MESSAGES and not peer_is_local(websocket):
+            remote_reply = _remote_local_reply(msg_type)
             try:
                 await websocket.send(json.dumps({"type": f"{msg_type}_ack", **remote_reply}))
             except Exception:
@@ -1242,7 +1437,7 @@ class DashboardBroadcaster:
         # Authentication logic
         # Sign-in and local setup stay public. They must not wait on the
         # per-process token or on Kraken.
-        if msg_type in ("login", "setup_status", "confirm_setup"):
+        if msg_type in _PUBLIC_MESSAGES:
             is_authenticated = True
         else:
             is_authenticated = self._client_authenticated(msg)

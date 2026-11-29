@@ -13,7 +13,12 @@ v2.17.1 hardening:
   sets a username and password. `HYDRA_ADMIN_PASSWORD`, when set on an
   empty table, seeds `admin` already confirmed. A table that already
   has accounts is marked confirmed and is not replaced. A typed login
-  never inserts a user.
+  never inserts a user. The sign-in screen on this machine may enter
+  that unconfirmed account without the random password. A remote
+  socket cannot. `confirm_local_setup` replaces the row; after that,
+  only the chosen password works.
+  Stored passwords are bcrypt hashes. Nothing in this module returns
+  a password, and a hash cannot be turned back into one.
   For manual provisioning use the CLI:
       python hydra_auth.py create-user <username> [--admin]
       python hydra_auth.py reset-password <username>
@@ -71,7 +76,18 @@ ACCESS_TOKEN_EXPIRE_MINUTES = 60 * 24 * 7  # 7 days
 # otherwise the runtime file, never a working-directory name, which would
 # plant an empty database beside the process and hide the operator profile.
 if __name__ == "__main__":
-    hydra_platform.apply_runtime_secret_env()
+    # Fill only paths the caller left unset. An explicit path is kept even
+    # when that file does not exist yet. apply_runtime_secret_env would
+    # replace a missing path with the repo profile, and this CLI would
+    # then write the operator database.
+    for _key, _kind in (
+        ("HYDRA_ENV_PATH", "env"),
+        ("HYDRA_AUTH_DB_PATH", "db"),
+        ("HYDRA_AUTH_STATE_PATH", "state"),
+    ):
+        if (os.environ.get(_key) or "").strip():
+            continue
+        os.environ[_key] = str(hydra_platform.active_secret_path(_kind))
 
 
 def _bound_secret_path(env_key: str, resolver) -> str:
@@ -765,6 +781,37 @@ def setup_pending() -> bool:
     finally:
         conn.close()
     return len(rows) == 1 and int(rows[0][0] or 0) == 0
+
+
+def pending_setup_user() -> Optional[Dict]:
+    """The one unconfirmed account, or None. No password and no hash.
+
+    A confirmed profile returns None. This does not insert a row.
+    """
+    conn = _connect()
+    try:
+        rows = conn.execute("SELECT id, username, role, setup_confirmed FROM users").fetchall()
+    finally:
+        conn.close()
+    if len(rows) != 1 or int(rows[0][3] or 0) != 0:
+        return None
+    return {"id": rows[0][0], "username": rows[0][1], "role": rows[0][2] or "admin"}
+
+
+def profile_usernames() -> list:
+    """Confirmed sign-in names. The first-run row is not listed.
+
+    The caller may show these to a local operator. The list has no
+    password, no hash, and no other column.
+    """
+    conn = _connect()
+    try:
+        rows = conn.execute(
+            "SELECT username FROM users WHERE setup_confirmed = 1 ORDER BY username COLLATE NOCASE"
+        ).fetchall()
+    finally:
+        conn.close()
+    return [row[0] for row in rows if row and isinstance(row[0], str) and row[0]]
 
 
 def confirm_local_setup(

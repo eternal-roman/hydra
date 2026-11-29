@@ -529,6 +529,7 @@ class TestEmptyDbAndBrokenKeys(unittest.TestCase):
                 "    ack = json.loads(ws.sent[-1])\n"
                 "    assert ack['error'].startswith('Invalid credentials'), ack\n"
                 "    assert 'reset-password' in ack['error']\n"
+                "    assert 'this screen' in ack['error']\n"
                 "    assert 'code' not in ack\n"
                 "    ws = WS()\n"
                 "    await b._dispatch_inbound(json.dumps({'type': 'login', 'username': 'nobody', 'password': 'nope'}), ws)\n"
@@ -806,6 +807,353 @@ class TestEmptyDbAndBrokenKeys(unittest.TestCase):
             )
             self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
             self.assertIn("OK", r.stdout)
+
+
+class TestLocalSignIn(unittest.TestCase):
+    """First-run default entry, profile list, create, reset. Temp DB only."""
+
+    def _run_script(self, env, script: str):
+        path = Path(env["HYDRA_AUTH_DB_PATH"]).parent / "_login_check.py"
+        path.write_text(script, encoding="utf-8")
+        return subprocess.run(
+            [sys.executable, str(path)],
+            env=env,
+            capture_output=True,
+            text=True,
+            cwd=str(ROOT),
+        )
+
+    def test_local_signin_profiles_create_and_reset(self):
+        script = r"""
+import asyncio, json, sqlite3
+import hydra_auth, hydra_ws_server
+
+H = hydra_ws_server.DashboardBroadcaster
+b = H.__new__(H)
+b.production_mode = False
+b.auth_token = "tok"
+b.browser_token = "browser"
+b.clients = set()
+b.pending = set()
+b.latest_state = {}
+b.host_mode = None
+b._handlers = {
+    "login": lambda p: H._handle_login(b, p),
+    "setup_status": lambda p: H._handle_setup_status(b, p),
+    "confirm_setup": lambda p: H._handle_confirm_setup(b, p),
+    "reset_password": lambda p: H._handle_reset_password(b, p),
+    "default_login": lambda p: H._handle_default_login(b, p),
+    "local_profiles": lambda p: H._handle_local_profiles(b, p),
+    "create_local_user": lambda p: H._handle_create_local_user(b, p),
+    "resume_session": lambda p: H._handle_resume_session(b, p),
+    "add_user": lambda p: H._handle_add_user(b, p),
+}
+
+class WS:
+    def __init__(self, remote=None):
+        self.sent = []
+        if remote is not None:
+            self.remote_address = remote
+    async def send(self, raw):
+        self.sent.append(raw)
+
+class Evil:
+    remote_address = ("127.0.0.1", 9)
+    request_headers = {"Origin": "https://evil.example"}
+    def __init__(self):
+        self.closed = None
+        self.reads = 0
+    async def close(self, code=1000, reason=""):
+        self.closed = code
+    def __aiter__(self):
+        async def gen():
+            self.reads += 1
+            yield "{}"
+        return gen()
+
+def snap():
+    conn = sqlite3.connect(hydra_auth.DB_PATH)
+    rows = conn.execute(
+        "SELECT id, username, password_hash, role, setup_confirmed FROM users ORDER BY id"
+    ).fetchall()
+    conn.close()
+    return rows
+
+async def send(remote, payload):
+    ws = WS(("203.0.113.5", 9) if remote else None)
+    await b._dispatch_inbound(json.dumps(payload), ws)
+    assert ws.sent, payload.get("type")
+    assert ws not in b.clients
+    return json.loads(ws.sent[-1])
+
+def clean(blob, *secrets):
+    assert "password_hash" not in blob
+    assert "$2" not in blob
+    for secret in secrets:
+        assert secret not in blob, secret
+
+async def go():
+    hydra_auth.init_db()
+    assert hydra_auth.setup_pending() is True
+    assert hydra_auth.count_users() == 1
+    assert hydra_auth.authenticate_user("admin", "admin") is None
+    stored = snap()[0][1]
+    before = snap()
+    ack = await send(False, {"type": "default_login", "username": "nope", "password": "guess-pass"})
+    assert ack["success"] is True and ack.get("token"), ack
+    assert ack["user"]["username"] == stored and ack["user"]["role"] == "admin"
+    assert "password" not in ack["user"]
+    clean(json.dumps(ack), "guess-pass")
+    assert snap() == before
+    assert hydra_auth.setup_pending() is True
+    assert hydra_auth.authenticate_user(stored, "") is None
+    assert hydra_auth.authenticate_user(stored, "guess-pass") is None
+    ack = await send(False, {"type": "login", "username": stored, "password": "guess-pass"})
+    assert ack.get("code") == "setup_pending" and ack["success"] is False
+    assert snap() == before
+    ack = await send(False, {"type": "local_profiles"})
+    assert ack["profiles"] == [] and stored not in json.dumps(ack)
+    far = await send(True, {"type": "local_profiles", "username": stored})
+    assert far == {"type": "local_profiles_ack", "success": False, "error": hydra_ws_server.PROFILES_STAY_LOCAL_ERROR}
+    assert stored not in json.dumps(far)
+    ack = await send(True, {"type": "default_login", "username": stored, "password": "guess-pass"})
+    assert ack == {"type": "default_login_ack", "success": False, "error": "Invalid credentials."}
+    assert stored not in json.dumps(ack) and snap() == before
+    ack = await send(True, {"type": "create_local_user", "username": "extra", "password": "extra-pass", "confirm_password": "extra-pass", "role": "admin"})
+    assert ack["error"] == hydra_ws_server.CREATE_STAYS_LOCAL_ERROR
+    assert hydra_auth.get_user("extra") is None and hydra_auth.count_users() == 1
+    ack = await send(True, {"type": "reset_password", "username": stored, "password": "second-pass", "confirm_password": "second-pass"})
+    assert ack["error"] == hydra_ws_server.RESET_STAYS_LOCAL_ERROR and snap() == before
+    ack = await send(False, {"type": "reset_password", "username": stored, "password": "second-pass", "confirm_password": "second-pass"})
+    assert ack.get("code") == "setup_pending" and snap() == before
+    ack = await send(False, {"type": "create_local_user", "username": "extra", "password": "extra-pass", "confirm_password": "extra-pass", "role": "admin"})
+    assert ack.get("code") == "setup_pending" and hydra_auth.count_users() == 1
+    ack = await send(False, {"type": "confirm_setup", "username": "new-operator", "password": "first-pass"})
+    assert ack["success"] is True and ack["user"]["role"] == "admin"
+    clean(json.dumps(ack), "first-pass")
+    assert hydra_auth.get_user(stored) is None
+    assert hydra_auth.count_users() == 1
+    assert hydra_auth.setup_pending() is False
+    assert hydra_auth.authenticate_user("new-operator", "first-pass")
+    assert hydra_auth.authenticate_user("new-operator", "guess-pass") is None
+    token = ack["token"]
+    ack = await send(False, {"type": "default_login"})
+    assert ack["success"] is False and "token" not in ack
+    assert hydra_auth.authenticate_user("new-operator", "first-pass")
+    admin_hash = snap()[0][2]
+    ack = await send(False, {"type": "local_profiles"})
+    assert ack["profiles"] == ["new-operator"]
+    clean(json.dumps(ack), "first-pass", admin_hash)
+    assert snap()[0][2] == admin_hash
+    ack = await send(False, {"type": "resume_session", "jwt": token, "username": "new-operator"})
+    assert ack["success"] is True and "token" not in ack
+    assert ack["user"] == {"username": "new-operator", "role": "admin"}
+    clean(json.dumps(ack), "first-pass", admin_hash)
+    assert snap()[0][2] == admin_hash
+    ack = await send(False, {"type": "resume_session", "jwt": token, "username": "bob"})
+    assert ack["success"] is False and "token" not in ack
+    assert snap()[0][2] == admin_hash
+    ack = await send(False, {"type": "resume_session", "jwt": "not-a-token"})
+    assert ack["success"] is False
+    ack = await send(False, {"type": "create_local_user", "username": "bob", "password": "bob-pass-1", "confirm_password": "bob-pass-1", "role": "admin"})
+    assert ack["success"] is True and ack["role"] == "user" and "token" not in ack
+    clean(json.dumps(ack), "bob-pass-1", admin_hash)
+    assert hydra_auth.get_user("bob")["role"] == "user"
+    assert hydra_auth.count_users() == 2
+    assert snap()[0][2] == admin_hash
+    assert hydra_auth.authenticate_user("bob", "bob-pass-1")
+    assert hydra_auth.authenticate_user("new-operator", "first-pass")
+    roles = [row[3] for row in snap()]
+    assert roles.count("admin") == 1 and roles.count("user") == 1
+    ack = await send(False, {"type": "create_local_user", "username": "Bob", "password": "other-pass-1", "confirm_password": "other-pass-1"})
+    assert ack["success"] is False and "already exists" in ack["error"]
+    assert hydra_auth.count_users() == 2
+    assert hydra_auth.authenticate_user("bob", "bob-pass-1")
+    assert hydra_auth.authenticate_user("bob", "other-pass-1") is None
+    ack = await send(False, {"type": "create_local_user", "username": "ada", "password": "ada-pass-1", "confirm_password": "ada-pass-2"})
+    assert ack["error"] == hydra_ws_server.RESET_MISMATCH_ERROR
+    assert hydra_auth.get_user("ada") is None
+    ack = await send(False, {"type": "create_local_user", "username": "ada", "password": "short", "confirm_password": "short"})
+    assert "8" in ack["error"] and hydra_auth.get_user("ada") is None
+    ack = await send(False, {"type": "local_profiles"})
+    assert ack["profiles"] == ["bob", "new-operator"]
+    clean(json.dumps(ack), "bob-pass-1", "first-pass", admin_hash)
+    far2 = await send(True, {"type": "local_profiles"})
+    assert far2 == far
+    assert "bob" not in json.dumps(far2) and "new-operator" not in json.dumps(far2)
+    ack = await send(True, {"type": "resume_session", "jwt": token, "username": "new-operator"})
+    assert ack == {"type": "resume_session_ack", "success": False, "error": "Sign in on this machine."}
+    assert "new-operator" not in json.dumps(ack)
+    ack = await send(False, {"type": "add_user", "username": "ada", "password": "ada-pass-1"})
+    assert ack["error"] == "auth_required" and hydra_auth.get_user("ada") is None
+    ack = await send(False, {"type": "reset_password", "username": "new-operator", "password": "nope-pass-1", "confirm_password": "other-pass"})
+    assert ack["error"] == hydra_ws_server.RESET_MISMATCH_ERROR
+    assert hydra_auth.authenticate_user("new-operator", "first-pass")
+    ack = await send(False, {"type": "reset_password", "username": "new-operator", "password": "short", "confirm_password": "short"})
+    assert "8" in ack["error"]
+    ack = await send(False, {"type": "reset_password", "username": "new-operator", "password": "y" * 73, "confirm_password": "y" * 73})
+    assert "72" in ack["error"]
+    wide = "\u00e9" * 37
+    assert len(wide.encode("utf-8")) > 72
+    ack = await send(False, {"type": "reset_password", "username": "new-operator", "password": wide, "confirm_password": wide})
+    assert "72" in ack["error"]
+    ack = await send(False, {"type": "reset_password", "username": "new-operator", "password": "second-pass"})
+    assert ack["error"] == "Missing credentials"
+    ack = await send(False, {"type": "reset_password", "username": "new-operator", "password": 12345678, "confirm_password": "second-pass"})
+    assert ack["error"] == "Missing credentials" and "12345678" not in json.dumps(ack)
+    n = hydra_auth.count_users()
+    ack = await send(False, {"type": "reset_password", "username": "ghost-user", "password": "ghost-pass", "confirm_password": "ghost-pass"})
+    assert ack["error"] == hydra_ws_server.RESET_UNKNOWN_USER_ERROR
+    clean(json.dumps(ack), "ghost-pass")
+    assert hydra_auth.get_user("ghost-user") is None and hydra_auth.count_users() == n
+    ack = await send(False, {"type": "reset_password", "username": "bad name", "password": "second-pass", "confirm_password": "second-pass"})
+    assert ack["error"] == hydra_auth.USERNAME_RULE
+    assert hydra_auth.authenticate_user("new-operator", "first-pass")
+    assert snap()[0][2] == admin_hash
+    b._failure_log().clear()
+    for _ in range(hydra_ws_server.LOGIN_FAILURE_LIMIT):
+        ack = await send(False, {"type": "reset_password", "username": "new-operator", "password": "nope-pass-1", "confirm_password": "other-pass"})
+        assert ack["error"] == hydra_ws_server.RESET_MISMATCH_ERROR
+        assert ack.get("code") != "reset_throttled"
+    ack = await send(False, {"type": "reset_password", "username": "new-operator", "password": "second-pass", "confirm_password": "second-pass"})
+    assert ack.get("code") == "reset_throttled"
+    assert hydra_auth.authenticate_user("new-operator", "first-pass")
+    assert hydra_auth.authenticate_user("new-operator", "second-pass") is None
+    ack = await send(False, {"type": "login", "username": "new-operator", "password": "first-pass"})
+    assert ack["success"] is True
+    b._failure_log().pop("reset:new-operator", None)
+    ack = await send(False, {"type": "reset_password", "username": "New-Operator", "password": "second-pass", "confirm_password": "second-pass"})
+    assert ack == {"type": "reset_password_ack", "success": True, "message": hydra_ws_server.RESET_SAVED_MESSAGE}
+    clean(json.dumps(ack), "second-pass", "first-pass")
+    assert "token" not in ack
+    assert hydra_auth.authenticate_user("new-operator", "first-pass") is None
+    assert hydra_auth.authenticate_user("new-operator", "second-pass")
+    assert hydra_auth.authenticate_user("bob", "bob-pass-1")
+    assert hydra_auth.count_users() == 2
+    ack = await send(False, {"type": "login", "username": "nobody", "password": "nope"})
+    assert ack["error"] == hydra_ws_server.LOGIN_FAILED_ERROR
+    assert "this screen" in ack["error"] and "reset-password" in ack["error"]
+    ack = await send(True, {"type": "reset_password", "username": "ghost-user", "password": "second-pass", "confirm_password": "second-pass"})
+    known = await send(True, {"type": "reset_password", "username": "new-operator", "password": "third-pass-1", "confirm_password": "third-pass-1"})
+    assert ack == known
+    assert hydra_auth.authenticate_user("new-operator", "second-pass")
+    assert hydra_auth.authenticate_user("new-operator", "third-pass-1") is None
+    evil = Evil()
+    await b._handler(evil)
+    assert evil.closed == 1008 and evil.reads == 0
+    assert hydra_auth.authenticate_user("new-operator", "second-pass")
+    print("OK")
+
+asyncio.run(go())
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            env = _fresh_auth_env(Path(tmp))
+            r = self._run_script(env, script)
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        self.assertIn("OK", r.stdout)
+        for secret in ("first-pass", "second-pass", "bob-pass-1", "guess-pass", "$2"):
+            self.assertNotIn(secret, r.stdout)
+            self.assertNotIn(secret, r.stderr)
+
+    def test_confirmed_seed_has_no_default_bypass(self):
+        script = r"""
+import asyncio, json
+import hydra_auth, hydra_ws_server
+H = hydra_ws_server.DashboardBroadcaster
+b = H.__new__(H)
+b.clients = set()
+b.pending = set()
+b._handlers = {"default_login": lambda p: H._handle_default_login(b, p),
+               "local_profiles": lambda p: H._handle_local_profiles(b, p)}
+class WS:
+    def __init__(self):
+        self.sent = []
+    async def send(self, raw):
+        self.sent.append(raw)
+async def go():
+    assert hydra_auth.setup_pending() is False
+    assert hydra_auth.authenticate_user("admin", "rotate-me-please")
+    assert hydra_auth.authenticate_user("admin", "admin") is None
+    ws = WS()
+    await b._dispatch_inbound(json.dumps({"type": "default_login"}), ws)
+    ack = json.loads(ws.sent[-1])
+    assert ack["success"] is False and "token" not in ack
+    assert "rotate-me-please" not in ws.sent[-1]
+    ws = WS()
+    await b._dispatch_inbound(json.dumps({"type": "local_profiles"}), ws)
+    ack = json.loads(ws.sent[-1])
+    assert ack["profiles"] == ["admin"]
+    assert "rotate-me-please" not in ws.sent[-1] and "$2" not in ws.sent[-1]
+    assert hydra_auth.count_users() == 1
+    print("OK")
+asyncio.run(go())
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            env = _fresh_auth_env(Path(tmp), {"HYDRA_ADMIN_PASSWORD": "rotate-me-please"})
+            r = self._run_script(env, script)
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        self.assertIn("OK", r.stdout)
+        self.assertNotIn("rotate-me-please", r.stdout)
+        self.assertNotIn("$2", r.stdout)
+
+    def test_existing_confirmed_row_is_not_replaced(self):
+        script = r"""
+import asyncio, json, os, sqlite3, time
+import hydra_auth, hydra_ws_server
+path = os.environ["HYDRA_AUTH_DB_PATH"]
+# The row is inserted before hydra_auth opens the file, in the caller.
+H = hydra_ws_server.DashboardBroadcaster
+b = H.__new__(H)
+b.clients = set()
+b.pending = set()
+b._handlers = {"default_login": lambda p: H._handle_default_login(b, p),
+               "local_profiles": lambda p: H._handle_local_profiles(b, p)}
+class WS:
+    def __init__(self):
+        self.sent = []
+    async def send(self, raw):
+        self.sent.append(raw)
+async def go():
+    assert hydra_auth.setup_pending() is False
+    assert hydra_auth.count_users() == 1
+    assert hydra_auth.get_user("kept")["role"] == "admin"
+    ws = WS()
+    await b._dispatch_inbound(json.dumps({"type": "default_login", "password": "kept"}), ws)
+    ack = json.loads(ws.sent[-1])
+    assert ack["success"] is False and "token" not in ack
+    ws = WS()
+    await b._dispatch_inbound(json.dumps({"type": "local_profiles"}), ws)
+    ack = json.loads(ws.sent[-1])
+    assert ack["profiles"] == ["kept"]
+    assert "not-a-real-hash" not in ws.sent[-1]
+    conn = sqlite3.connect(hydra_auth.DB_PATH)
+    row = conn.execute("SELECT username, password_hash, setup_confirmed FROM users").fetchone()
+    conn.close()
+    assert row[0] == "kept" and row[1] == "not-a-real-hash" and int(row[2]) == 1
+    print("OK")
+asyncio.run(go())
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            env = _fresh_auth_env(Path(tmp))
+            db = Path(env["HYDRA_AUTH_DB_PATH"])
+            import sqlite3
+            import time
+
+            conn = sqlite3.connect(db)
+            conn.execute(
+                "CREATE TABLE users (id INTEGER PRIMARY KEY, username TEXT UNIQUE "
+                "NOT NULL, password_hash TEXT NOT NULL, role TEXT, created_at REAL)"
+            )
+            conn.execute(
+                "INSERT INTO users VALUES (1, ?, ?, ?, ?)",
+                ("kept", "not-a-real-hash", "admin", time.time()),
+            )
+            conn.commit()
+            conn.close()
+            r = self._run_script(env, script)
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        self.assertIn("OK", r.stdout)
+        self.assertNotIn("not-a-real-hash", r.stdout)
 
 
 if __name__ == "__main__":

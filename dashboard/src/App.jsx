@@ -25,6 +25,16 @@ import {
   reduceAuthAck,
   sessionUserMissing,
   setupIsPending,
+  showLocalDefaultEntry,
+  showSavedProfiles,
+  profileSelection,
+  profileNames,
+  loginAutocomplete,
+  resetPasswordProblem,
+  resetPasswordAck,
+  createUserAck,
+  resumeMayUseStoredToken,
+  jwtSubject,
   shouldApplyLiveState,
   shouldClearKrakenKeyStatus,
   shouldRevertAgentUrl,
@@ -3574,13 +3584,23 @@ function AuthSurface({ onLogin }) {
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [loading, setLoading] = useState(false);
+  const [action, setAction] = useState("");
   const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
   // null until setup_status answers. True only on a fresh local install.
   const [pendingSetup, setPendingSetup] = useState(null);
+  const [profiles, setProfiles] = useState([]);
+  const [panel, setPanel] = useState("signin");
   const [loginMode, setLoginMode] = useState("paper");
   const [hostEngine, setHostEngine] = useState("");
   const loginWsRef = useRef(null);
   const modeTouched = useRef(false);
+  const onLoginRef = useRef(onLogin);
+  useEffect(() => {
+    onLoginRef.current = onLogin;
+  }, [onLogin]);
+
+  const unreachable = "Cannot reach the login server on port 8765. The agent must be running.";
 
   // The login socket is short-lived but was never closed on error and was
   // replaced on every submit, so failed attempts accumulated open sockets.
@@ -3591,16 +3611,30 @@ function AuthSurface({ onLogin }) {
   useEffect(() => {
     let ws;
     let settled = false;
-    const fail = () => {
+    let statusSeen = false;
+    const stored = localStorage.getItem("hydra_jwt") || "";
+    const failClosed = () => {
       if (settled) return;
       settled = true;
       setPendingSetup(false);
-      setError("Cannot reach the login server on port 8765. The agent must be running.");
+      setError(unreachable);
+    };
+    const enterStored = () => {
+      if (settled || !stored) return;
+      settled = true;
+      const role = localStorage.getItem("hydra_role") || "";
+      let keys = "";
+      try { keys = sessionStorage.getItem("hydra_keys_status") || ""; } catch { /* ignore */ }
+      onLoginRef.current(stored, keys, role, "");
     };
     try {
       ws = new WebSocket(DEFAULT_WS_URL);
       ws.onopen = () => {
-        ws.send(JSON.stringify({ type: "setup_status" }));
+        if (stored) {
+          ws.send(JSON.stringify({ type: "resume_session", jwt: stored }));
+        } else {
+          ws.send(JSON.stringify({ type: "setup_status" }));
+        }
       };
       ws.onmessage = (event) => {
         if (settled) return;
@@ -3610,17 +3644,65 @@ function AuthSurface({ onLogin }) {
         } catch {
           return;
         }
-        if (msg.type !== "setup_status_ack") return;
-        settled = true;
-        setPendingSetup(setupIsPending(msg));
-        setHostEngine(msg.engine_mode || "");
-        if (!modeTouched.current) setLoginMode(loginModeDefault(msg.engine_mode));
-        try { ws.close(); } catch { /* already closed */ }
+        if (msg.type === "resume_session_ack") {
+          if (msg.success && resumeMayUseStoredToken(msg)) {
+            settled = true;
+            const keyStatus = msg.engine_mode === "demo" ? "ready" : (msg.keys_status || "ready");
+            onLoginRef.current(stored, keyStatus, msg.user?.role || "", loginModeDefault(msg.engine_mode));
+            try { ws.close(); } catch { /* already closed */ }
+            return;
+          }
+          if (msg.code === "account_required" || msg.error === "Sign in first.") {
+            localStorage.removeItem("hydra_jwt");
+            localStorage.removeItem("hydra_role");
+          }
+          try {
+            ws.send(JSON.stringify({ type: "setup_status" }));
+          } catch {
+            failClosed();
+          }
+          return;
+        }
+        if (msg.type === "setup_status_ack") {
+          statusSeen = true;
+          const pending = setupIsPending(msg);
+          setPendingSetup(pending);
+          setHostEngine(msg.engine_mode || "");
+          if (!modeTouched.current) setLoginMode(loginModeDefault(msg.engine_mode));
+          if (pending) {
+            settled = true;
+            try { ws.close(); } catch { /* already closed */ }
+            return;
+          }
+          try {
+            ws.send(JSON.stringify({ type: "local_profiles" }));
+          } catch {
+            settled = true;
+          }
+          return;
+        }
+        if (msg.type === "local_profiles_ack") {
+          settled = true;
+          setProfiles(profileNames(msg));
+          try { ws.close(); } catch { /* already closed */ }
+        }
       };
-      ws.onerror = fail;
-      ws.onclose = fail;
+      ws.onerror = () => {
+        if (stored) enterStored();
+        else failClosed();
+      };
+      ws.onclose = () => {
+        if (settled) return;
+        if (statusSeen) {
+          settled = true;
+          return;
+        }
+        if (stored) enterStored();
+        else failClosed();
+      };
     } catch {
-      fail();
+      if (stored) enterStored();
+      else failClosed();
     }
     return () => {
       settled = true;
@@ -3628,8 +3710,9 @@ function AuthSurface({ onLogin }) {
     };
   }, []);
 
-  const openAuthSocket = (kind) => {
+  const openAuthSocket = (kind, nameOverride) => {
     let settled = false;
+    const name = (nameOverride != null ? nameOverride : username).trim();
     const finish = (ws, msg, token, keysStatus, role) => {
       if (settled) return;
       settled = true;
@@ -3637,74 +3720,240 @@ function AuthSurface({ onLogin }) {
       try { ws?.close(); } catch { /* already closed */ }
       if (loginWsRef.current === ws) loginWsRef.current = null;
       setLoading(false);
-      if (token) onLogin(token, keysStatus, role, loginMode);
+      setAction("");
+      if (token) onLoginRef.current(token, keysStatus, role, loginMode);
     };
+    const ackType = {
+      confirm_setup: "confirm_setup_ack",
+      reset_password: "reset_password_ack",
+      default_login: "default_login_ack",
+      create_local_user: "create_local_user_ack",
+      resume_session: "resume_session_ack",
+    }[kind] || "login_ack";
 
     try {
-      // Replace any socket left over from a previous attempt.
       try { loginWsRef.current?.close(); } catch { /* already closed */ }
       const ws = new WebSocket(DEFAULT_WS_URL);
       loginWsRef.current = ws;
-      const ackType = kind === "confirm_setup" ? "confirm_setup_ack" : "login_ack";
       ws.onopen = () => {
-        ws.send(JSON.stringify({
-          type: kind,
-          username: username.trim(),
-          password,
-        }));
+        const body = { type: kind };
+        if (kind === "resume_session") {
+          body.jwt = localStorage.getItem("hydra_jwt") || "";
+          body.username = name;
+        } else if (kind !== "default_login") {
+          body.username = name;
+          body.password = password;
+          if (kind === "reset_password" || kind === "create_local_user") {
+            body.confirm_password = confirmPassword;
+          }
+        }
+        ws.send(JSON.stringify(body));
       };
       ws.onmessage = (event) => {
         let msg;
         try {
           msg = JSON.parse(event.data);
         } catch {
-          return;  // ignore anything that is not JSON
+          return;
         }
         if (msg.type !== ackType) return;
-        if (msg.success) {
-          setPendingSetup(false);
-          // M6: demo never uses keys, so a missing key is not news there.
+        if (kind === "reset_password") {
+          const outcome = resetPasswordAck(msg);
+          if (outcome.setupPending) {
+            setPendingSetup(true);
+            setPanel("signin");
+          }
+          if (outcome.notice) {
+            setPanel("signin");
+            setPassword("");
+            setConfirmPassword("");
+            setNotice(outcome.notice);
+          }
+          finish(ws, outcome.error);
+          return;
+        }
+        if (kind === "create_local_user") {
+          const outcome = createUserAck(msg);
+          if (outcome.setupPending) {
+            setPendingSetup(true);
+            setPanel("signin");
+          }
+          if (outcome.notice) {
+            setPanel("signin");
+            setPassword("");
+            setConfirmPassword("");
+            setNotice(outcome.notice);
+            setProfiles((prev) => (prev.includes(name) ? prev : [...prev, name].sort()));
+          }
+          finish(ws, outcome.error);
+          return;
+        }
+        if (kind === "resume_session") {
+          const stored = localStorage.getItem("hydra_jwt") || "";
+          const canonical = msg.user?.username || "";
+          if (msg.success && resumeMayUseStoredToken(msg) && stored && jwtSubject(stored) === canonical) {
+            const keyStatus = msg.engine_mode === "demo" ? "ready" : (msg.keys_status || "ready");
+            finish(ws, "", stored, keyStatus, msg.user?.role || "");
+            return;
+          }
+          finish(ws, msg.error || "Sign in with the password for this profile.");
+          return;
+        }
+        if (msg.success && msg.token) {
+          if (kind === "confirm_setup") setPendingSetup(false);
           const keyStatus = msg.engine_mode === "demo" ? "ready" : (msg.keys_status || "ready");
           finish(ws, "", msg.token, keyStatus, msg.user?.role || "");
-        } else if (msg.code === "setup_pending" || setupIsPending(msg)) {
-          setPendingSetup(true);
-          finish(ws, msg.error || "Confirm setup on this machine before signing in.");
-        } else {
-          finish(ws, msg.error || "Login failed");
+          return;
         }
+        if (msg.code === "setup_pending" || setupIsPending(msg)) {
+          setPendingSetup(true);
+          setPanel("signin");
+          finish(ws, msg.error || "Confirm setup on this machine before signing in.");
+          return;
+        }
+        finish(ws, msg.error || "Login failed");
       };
-      ws.onerror = () => {
-        finish(ws, "Cannot reach the login server on port 8765. The agent must be running.");
-      };
-      ws.onclose = () => {
-        // Server hung up before acking (e.g. the unauthenticated-socket
-        // reaper, or the agent has not bound the port yet).
-        finish(ws, "Cannot reach the login server on port 8765. The agent must be running.");
-      };
+      ws.onerror = () => finish(ws, unreachable);
+      ws.onclose = () => finish(ws, unreachable);
     } catch (err) {
-      // Only a synchronous constructor failure lands here; the async paths
-      // clear `loading` themselves.
       setError(err.message);
       setLoading(false);
+      setAction("");
     }
   };
 
   const handleLogin = (e) => {
     e.preventDefault();
     if (loading || pendingSetup === null) return;
+    if (!username.trim()) {
+      setError("Enter a username.");
+      return;
+    }
     if (pendingSetup) {
-      if (password.length < 8) {
-        setError("Password must be at least 8 characters.");
-        return;
-      }
-      if (password !== confirmPassword) {
-        setError("Passwords do not match.");
+      const problem = resetPasswordProblem(password, confirmPassword);
+      if (problem) {
+        setError(problem);
+        setNotice("");
         return;
       }
     }
+    setAction(pendingSetup ? "setup" : "login");
     setLoading(true);
     setError("");
+    setNotice("");
     openAuthSocket(pendingSetup ? "confirm_setup" : "login");
+  };
+
+  const handleCreate = (e) => {
+    e.preventDefault();
+    if (loading || pendingSetup !== false) return;
+    if (!username.trim()) {
+      setError("Enter a username.");
+      return;
+    }
+    const problem = resetPasswordProblem(password, confirmPassword);
+    if (problem) {
+      setError(problem);
+      setNotice("");
+      return;
+    }
+    setAction("create");
+    setLoading(true);
+    setError("");
+    setNotice("");
+    openAuthSocket("create_local_user");
+  };
+
+  const handleReset = (e) => {
+    e.preventDefault();
+    if (loading || pendingSetup !== false) return;
+    if (!username.trim()) {
+      setError("Enter a username.");
+      return;
+    }
+    const problem = resetPasswordProblem(password, confirmPassword);
+    if (problem) {
+      setError(problem);
+      setNotice("");
+      return;
+    }
+    setAction("reset");
+    setLoading(true);
+    setError("");
+    setNotice("");
+    openAuthSocket("reset_password");
+  };
+
+  const handleDefault = () => {
+    if (loading || pendingSetup !== true) return;
+    setAction("default");
+    setLoading(true);
+    setError("");
+    setNotice("");
+    openAuthSocket("default_login");
+  };
+
+  const pickProfile = (name) => {
+    const next = profileSelection(name);
+    setUsername(next.username);
+    setPassword(next.password);
+    setConfirmPassword("");
+    setError("");
+    setNotice("");
+    const stored = localStorage.getItem("hydra_jwt") || "";
+    if (!next.username || !stored || jwtSubject(stored) !== next.username || loading) return;
+    setAction("resume");
+    setLoading(true);
+    openAuthSocket("resume_session", next.username);
+  };
+
+  const openPanel = (next) => {
+    if (loading || pendingSetup !== false) return;
+    setPanel(next);
+    setPassword("");
+    setConfirmPassword("");
+    setError("");
+    setNotice("");
+  };
+
+  const backToSignIn = () => {
+    if (loading) return;
+    setPanel("signin");
+    setPassword("");
+    setConfirmPassword("");
+    setError("");
+  };
+
+  const card = pendingSetup === true
+    ? "setup"
+    : panel === "create"
+      ? "create"
+      : panel === "reset"
+        ? "reset"
+        : "signin";
+  const fields = loginAutocomplete(card);
+  const subtitle = card === "setup"
+    ? "Set up this machine"
+    : card === "create"
+      ? "Create new user"
+      : card === "reset"
+        ? "Reset password"
+        : "Local sign-in";
+  const busy = loading || pendingSetup === null;
+  let submitLabel = "Sign in";
+  if (pendingSetup === null) submitLabel = "Checking this machine...";
+  else if (loading) submitLabel = card === "signin" ? "Authenticating..." : "Saving...";
+  else if (card === "setup") submitLabel = "Save account";
+  else if (card === "create") submitLabel = "Create user";
+  else if (card === "reset") submitLabel = "Save new password";
+  const fieldStyle = {
+    padding: "12px 16px", borderRadius: 8, border: `1px solid ${COLORS.panelBorder}`,
+    background: `${COLORS.bg}88`, color: COLORS.text, fontFamily: mono, fontSize: 14,
+    outline: "none", width: "100%", boxSizing: "border-box",
+  };
+  const textButton = {
+    background: "none", border: "none", padding: 0, color: COLORS.textMuted,
+    fontFamily: mono, fontSize: 12, cursor: "pointer", textDecoration: "underline",
   };
 
   return (
@@ -3732,99 +3981,160 @@ function AuthSurface({ onLogin }) {
           }}>
             <img src="/favicon.png" alt="Hydra" style={{ width: "100%", height: "100%", filter: "drop-shadow(0 0 16px rgba(16, 185, 129, 0.6))" }} />
           </div>
-          <h1 style={{ 
+          <h1 style={{
             margin: 0, fontSize: 32, fontWeight: 900, fontFamily: heading, letterSpacing: "-0.02em",
             background: `linear-gradient(135deg, ${COLORS.accent}, ${COLORS.brandDeep})`,
             WebkitBackgroundClip: "text", WebkitTextFillColor: "transparent",
           }}>HYDRA</h1>
           <div style={{ fontSize: 12, color: COLORS.textMuted, letterSpacing: "0.1em", textTransform: "uppercase", marginTop: 4 }}>
-            {pendingSetup ? "Set up this machine" : "Local sign-in"}
+            {subtitle}
           </div>
-          {pendingSetup && (
+          {card === "setup" && (
             <p style={{ fontSize: 12, color: COLORS.textDim, lineHeight: 1.45, margin: "12px 0 0" }}>
-              Choose a username and password for this computer. This is not a Kraken or Coinbase login.
+              This computer has a local default account until you choose a username and password. This is not a Kraken or Coinbase login.
+            </p>
+          )}
+          {card === "create" && (
+            <p style={{ fontSize: 12, color: COLORS.textDim, lineHeight: 1.45, margin: "12px 0 0" }}>
+              Adds an account on this computer. It is not an admin account, and it is not a Kraken login.
+            </p>
+          )}
+          {card === "reset" && (
+            <p style={{ fontSize: 12, color: COLORS.textDim, lineHeight: 1.45, margin: "12px 0 0" }}>
+              Replaces the password for an account on this computer. This does not change a Kraken or Coinbase password.
             </p>
           )}
         </div>
 
-        <form onSubmit={handleLogin} style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+        {showLocalDefaultEntry(pendingSetup) && (
+          <button
+            type="button"
+            onClick={handleDefault}
+            disabled={busy}
+            style={{
+              width: "100%", padding: "12px 16px", borderRadius: 8, marginBottom: 16,
+              border: `1px solid ${COLORS.accent}`, background: "transparent", color: COLORS.accent,
+              fontFamily: mono, fontSize: 14, fontWeight: 700,
+              cursor: busy ? "not-allowed" : "pointer", opacity: busy ? 0.7 : 1,
+            }}
+          >
+            {loading && action === "default" ? "Signing in..." : "Continue as the local default"}
+          </button>
+        )}
+        {card === "setup" && (
+          <p style={{ fontSize: 12, color: COLORS.textDim, margin: "0 0 16px" }}>
+            Or create your account
+          </p>
+        )}
+
+        <form
+          onSubmit={card === "create" ? handleCreate : card === "reset" ? handleReset : handleLogin}
+          autoComplete="on"
+          style={{ display: "flex", flexDirection: "column", gap: 16 }}
+        >
+          {card === "signin" && showSavedProfiles(pendingSetup) && (
+            <div style={{ textAlign: "left" }}>
+              <div style={{ fontSize: 10, color: COLORS.textDim, letterSpacing: "0.08em", textTransform: "uppercase", marginBottom: 8, fontFamily: mono }}>
+                Previous profile
+              </div>
+              <select
+                aria-label="Previous profile"
+                value={profiles.includes(username) ? username : ""}
+                onChange={(e) => pickProfile(e.target.value)}
+                disabled={busy}
+                style={fieldStyle}
+              >
+                <option value="">{profiles.length ? "Select a profile" : "No saved profile"}</option>
+                {profiles.map((name) => (
+                  <option key={name} value={name}>{name}</option>
+                ))}
+              </select>
+            </div>
+          )}
           <input
             type="text"
+            name="username"
+            autoComplete={fields.username}
             placeholder="Username"
             value={username}
             onChange={(e) => setUsername(e.target.value)}
-            autoComplete="username"
-            style={{
-              padding: "12px 16px", borderRadius: 8, border: `1px solid ${COLORS.panelBorder}`,
-              background: `${COLORS.bg}88`, color: COLORS.text, fontFamily: mono, fontSize: 14,
-              outline: "none", transition: "border-color 0.2s"
-            }}
+            style={fieldStyle}
           />
           <input
             type="password"
-            placeholder="Password"
+            name="password"
+            autoComplete={fields.password}
+            placeholder={card === "signin" ? "Password" : "New password"}
             value={password}
             onChange={(e) => setPassword(e.target.value)}
-            autoComplete={pendingSetup ? "new-password" : "current-password"}
-            style={{
-              padding: "12px 16px", borderRadius: 8, border: `1px solid ${COLORS.panelBorder}`,
-              background: `${COLORS.bg}88`, color: COLORS.text, fontFamily: mono, fontSize: 14,
-              outline: "none", transition: "border-color 0.2s"
-            }}
+            style={fieldStyle}
           />
-          {pendingSetup && (
+          {card !== "signin" && (
             <input
               type="password"
+              name="confirm-password"
+              autoComplete={fields.confirm}
               placeholder="Confirm password"
               value={confirmPassword}
               onChange={(e) => setConfirmPassword(e.target.value)}
-              autoComplete="new-password"
-              style={{
-                padding: "12px 16px", borderRadius: 8, border: `1px solid ${COLORS.panelBorder}`,
-                background: `${COLORS.bg}88`, color: COLORS.text, fontFamily: mono, fontSize: 14,
-                outline: "none", transition: "border-color 0.2s"
-              }}
+              style={fieldStyle}
             />
           )}
-          <div style={{ textAlign: "left" }}>
-            <div style={{ fontSize: 10, color: COLORS.textDim, letterSpacing: "0.08em", textTransform: "uppercase", marginBottom: 8, fontFamily: mono }}>
-              Session
+          {(card === "signin" || card === "setup") && (
+            <div style={{ textAlign: "left" }}>
+              <div style={{ fontSize: 10, color: COLORS.textDim, letterSpacing: "0.08em", textTransform: "uppercase", marginBottom: 8, fontFamily: mono }}>
+                Session
+              </div>
+              <ModeToggle
+                mode={loginMode}
+                choices={loginModeOrder()}
+                disabled={busy}
+                onPick={(next) => {
+                  modeTouched.current = true;
+                  setLoginMode(next);
+                }}
+              />
+              <p style={{ fontSize: 12, color: COLORS.textDim, lineHeight: 1.45, margin: "8px 0 0" }}>
+                {loginModeHint(loginMode, hostEngine)}
+              </p>
             </div>
-            <ModeToggle
-              mode={loginMode}
-              choices={loginModeOrder()}
-              disabled={loading || pendingSetup === null}
-              onPick={(next) => {
-                modeTouched.current = true;
-                setLoginMode(next);
-              }}
-            />
-            <p style={{ fontSize: 12, color: COLORS.textDim, lineHeight: 1.45, margin: "8px 0 0" }}>
-              {loginModeHint(loginMode, hostEngine)}
-            </p>
-          </div>
-          {error && <div style={{ color: COLORS.danger, fontSize: 12, marginTop: -4, lineHeight: 1.45, overflowWrap: "anywhere" }}>{error}</div>}
+          )}
+          {notice && !error && (
+            <div style={{ color: COLORS.accent, fontSize: 12, marginTop: -4, lineHeight: 1.45, overflowWrap: "anywhere" }}>{notice}</div>
+          )}
+          {error && (
+            <div style={{ color: COLORS.danger, fontSize: 12, marginTop: -4, lineHeight: 1.45, overflowWrap: "anywhere" }}>{error}</div>
+          )}
           <button
             type="submit"
-            disabled={loading || pendingSetup === null}
+            disabled={busy}
             style={{
               padding: "12px 16px", borderRadius: 8, border: "none",
               background: COLORS.accent, color: COLORS.bg,
               fontFamily: mono, fontSize: 14, fontWeight: 700,
-              cursor: loading || pendingSetup === null ? "not-allowed" : "pointer",
-              opacity: loading || pendingSetup === null ? 0.7 : 1, transition: "opacity 0.2s",
+              cursor: busy ? "not-allowed" : "pointer",
+              opacity: busy ? 0.7 : 1, transition: "opacity 0.2s",
               boxShadow: `0 0 16px ${COLORS.accent}44`,
               marginTop: 8
             }}
           >
-            {pendingSetup === null
-              ? "Checking this machine..."
-              : loading
-                ? (pendingSetup ? "Saving..." : "Authenticating...")
-                : pendingSetup
-                  ? "Save account"
-                  : "Sign in"}
+            {submitLabel}
           </button>
+          {card === "signin" && showSavedProfiles(pendingSetup) && (
+            <div style={{ display: "flex", justifyContent: "space-between", gap: 12 }}>
+              <button type="button" onClick={() => openPanel("create")} style={textButton}>
+                Create new user
+              </button>
+              <button type="button" onClick={() => openPanel("reset")} style={textButton}>
+                Reset password on this machine
+              </button>
+            </div>
+          )}
+          {(card === "create" || card === "reset") && (
+            <button type="button" onClick={backToSignIn} style={textButton}>
+              Back to sign in
+            </button>
+          )}
         </form>
       </div>
     </div>
@@ -3952,7 +4262,7 @@ function ModeConfirmDialog({ copy, target, busy, onCancel, onConfirm }) {
 }
 
 export default function App() {
-  const [jwtToken, setJwtToken] = useState(() => localStorage.getItem("hydra_jwt") || "");
+  const [jwtToken, setJwtToken] = useState("");
   const [keysStatus, setKeysStatus] = useState(() => sessionStorage.getItem("hydra_keys_status") || "");
   const [role, setRole] = useState(() => localStorage.getItem("hydra_role") || "");
 
