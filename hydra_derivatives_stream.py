@@ -19,8 +19,9 @@ spot-only invariant documented in CLAUDE.md.
 ════════════════════════════════════════════════════════════════════════
 
 Data source (public, no auth):
-  `kraken -o json futures tickers` via WSL Ubuntu, matching the rest
-  of Hydra's Kraken CLI bridge (see KrakenCLI._run in hydra_agent.py).
+  `kraken -o json futures tickers` (through WSL on Windows, PATH on
+  Linux and macOS), matching the rest of Hydra's Kraken CLI bridge
+  (see KrakenCLI._run in hydra_kraken_cli.py).
 
 Fields consumed per ticker:
   symbol, markPrice, indexPrice, fundingRate,
@@ -139,7 +140,7 @@ def _absolute_to_relative_bps(
         print(
             f"  [DerivativesStream] {pair} funding {bps:+.1f} bps from {source} "
             f"exceeds sanity bound ±{FUNDING_BPS_SANITY_MAX:.0f}; nulling. "
-            f"Investigate Kraken Futures API units or WSL bridge.",
+            f"Investigate Kraken Futures API units or the kraken CLI bridge.",
             file=sys.stderr,
         )
         return None
@@ -428,7 +429,7 @@ class DerivativesStream:
         if snap.fetch_error_streak == self.FETCH_ERROR_WARN_STREAK:
             print(
                 f"  [DerivativesStream] {snap.pair} has failed "
-                f"{snap.fetch_error_streak} consecutive polls — check WSL/kraken CLI",
+                f"{snap.fetch_error_streak} consecutive polls — check the kraken CLI (and WSL on Windows)",
                 file=sys.stderr,
             )
 

@@ -6,6 +6,32 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ---
 
+## [2.35.0] — 2026-11-28
+
+### Added
+
+- **Linux and macOS hosts** (#286). Windows still calls `kraken` through WSL (`HYDRA_WSL_DISTRO`). Linux and macOS call `kraken` on PATH and pass a direct argv, so a crafted pair stays one argument and no shell sees it. `hydra_platform.py` owns the host check. New launchers `start_hydra.sh`, `start_all.sh`, `start_dashboard.sh`, `start_heartbeat.sh` and `start_hydra_companion.sh` use the same flags as their `.bat` files (production `--pairs auto --mode competition --resume`, companion `--paper`).
+- **Per-user runtime directory for secrets** (#286). A new install keeps `.env`, `hydra_users.db` and `hydra_auth_state.json` in `%APPDATA%\Hydra` on Windows or `$XDG_CONFIG_HOME/hydra` (`~/.config/hydra`) elsewhere. An existing repo file stays where it is. The launchers export `HYDRA_ENV_PATH`, `HYDRA_AUTH_DB_PATH` and `HYDRA_AUTH_STATE_PATH` and never print values.
+- **Coinbase view key in Settings** (#286). It is stored next to the Kraken spot key, and `hydra_coinbase_paper.py` checks it with no network call. Hydra places no Coinbase orders; orders still go to Kraken spot only.
+- **CI gates** (#288, #290, #291): `ruff check` and `ruff format --check` (ruff 0.17.6 pinned in `requirements-dev.txt`). Secret File Gate fails a function that names a Kraken or Coinbase key and also writes a file. The Python suite is split into engine, logic, backtest-sqlite and CEX paper jobs on 3.11 and 3.12, and each test file runs once.
+
+### Changed
+
+- **First-account setup is confirmed on this machine** (#286). A fresh install gets one unconfirmed account with a random password that is never printed or sent to the dashboard, and the operator replaces it locally. An empty users table no longer accepts a public create. Sign-in stays up when Kraken discovery fails or the saved keys are missing or unreadable.
+- **Exchange keys stay out of the profile file** (#290). Settings stores Kraken and Coinbase keys only in the encrypted account database, and the agent loads them into its own process at start. A key already in the environment is left as it is.
+- **The Python tree is ruff-formatted** (#288). Format and safe lint fixes only, with no trading-logic edits.
+- **Docs**: `docs/INDEX.md` maps where each markdown file lives (#287). `heartbeat/HONEST_FINDINGS.md` moved to `research/ORDER_FLOW_S3_RESULTS.md`, which leads with the leak-fixed heartbeat rescore and the S3 t-stats (#289).
+- **Dependencies**: `openai>=3.59.0,<4.0` (#285), `pyyaml>=6.0.4` (#282), `passlib[bcrypt]>=1.9.5` with `bcrypt<5.0` kept as the tested ceiling (#283), and dashboard `@types/react` 19.3.1 (#284).
+- **WSL-only text now names both hosts.** The `hydra_agent`, `hydra_kraken_cli`, `hydra_derivatives_stream` and `BaseStream` docstrings, the `--paper` help, two derivatives-stream log hints and the dashboard footer no longer say Kraken runs only through WSL.
+
+### Fixed
+
+- **Workspace balances read as gross** (#292). `KrakenCLI.balance()` takes the gross amount from a workspace `total`/`available` row instead of skipping it, and `free_balance()` reads `available` (or `total` minus `reserved`). When rows exist but none is an amount, `balance()` returns a `parse` error, because an empty map would look like an empty account. Equity and the breakers still read gross, and sizing still reads free.
+- **Trade sync runs on Linux and macOS** (#292). `tools/sync_kraken_trades.py` builds its command with `KrakenCLI.wrap_shell` instead of a hardcoded `wsl` argv, and credentials stay off argv.
+- **Grace-window test clock** (#291). The unconfirmed-placement test uses a pinned clock. A young runner had rewound the live monotonic clock through the unset-start sentinel. The reject rule is unchanged.
+
+---
+
 ## [2.34.7] — 2026-11-27
 
 ### Changed

@@ -2,7 +2,8 @@
 """
 HYDRA Agent — Kraken CLI Integration Layer (Live Trading)
 
-Connects the HYDRA engine to live Kraken market data via kraken-cli (WSL).
+Connects the HYDRA engine to live Kraken market data via kraken-cli
+(through WSL on Windows; ``kraken`` on PATH on Linux and macOS).
 Trades BTC/USD, ETH/USD, and ZEC/USD by default (v2.29 — three independent
 stable-quoted pairs, no triangle/coordinator; 90-day real-tape studies
 showed no SOL edge and the SOL/BTC bridge was already proven dead).
@@ -6934,7 +6935,7 @@ class HydraAgent:
 
         results = {
             "agent": "HYDRA",
-            "version": "2.34.7",
+            "version": "2.35.0",
             "mode": self.mode,
             "paper": self.paper,
             "timestamp_start": datetime.fromtimestamp(self.start_time, tz=timezone.utc).isoformat()
@@ -7167,7 +7168,7 @@ def main():
     parser.add_argument(
         "--paper",
         action="store_true",
-        help="Paper trading via kraken-cli paper (no real money; still needs WSL + kraken-cli)",
+        help="Paper trading via kraken-cli paper (no real money; still needs kraken-cli, through WSL on Windows)",
     )
     parser.add_argument(
         "--demo",

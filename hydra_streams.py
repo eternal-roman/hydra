@@ -52,7 +52,7 @@ class BaseStream:
     """Shared infrastructure for all Kraken WS CLI subprocess streams.
 
     Subclasses override:
-        _build_cmd() -> str   — the bash command inside WSL
+        _build_cmd() -> str   — the kraken command body (see wrap_shell)
         _on_message(msg)      — handle one parsed JSON message
         _stream_label() -> str — short label for log lines (e.g. "EXECSTREAM")
     """
@@ -86,7 +86,12 @@ class BaseStream:
         self._restart_count: int = 0
 
     def _build_cmd(self) -> str:
-        """Return the bash command to run inside WSL. Subclasses must override."""
+        """Return the kraken command body to run. Subclasses must override.
+
+        ``KrakenCLI.wrap_shell`` runs it inside WSL on Windows. On Linux
+        and macOS it runs ``kraken`` from PATH as a direct argv, or under
+        ``bash -c`` when the body uses shell operators.
+        """
         raise NotImplementedError
 
     def _on_message(self, msg: Dict[str, Any]) -> None:
