@@ -72,24 +72,9 @@ jobs:
         # (or we migrate off passlib).
         run: pip install -r requirements.txt
 
-      # Product layer: execution, portfolio, auth, companion, research surfaces.
-      # Each step is one category. The CI layer test fails if a new test
-      # file is not named in one of these steps.
+      # Execution, then portfolio, then account and companion, then research.
+      # The CI layer test fails if a new test file is not named in one step.
 
-      - name: Run cross-pair coordinator tests
-        run: python -m pytest tests/test_cross_pair.py -q --tb=line
-      - name: Run order book analyzer tests
-        run: python -m pytest tests/test_order_book.py -q --tb=line
-      - name: Run balance and asset conversion tests
-        run: python -m pytest tests/test_balance.py -q --tb=line
-      - name: Run portfolio covariance tests
-        run: python -m pytest tests/test_covariance.py -q --tb=line
-      - name: Run portfolio-edge tests (bridge drain, auto pairs, relay, trend overlay)
-        run: python -m pytest tests/test_bridge_policy.py tests/test_portfolio_auto.py tests/test_candle_relay.py tests/test_trend_overlay.py -q --tb=line
-      - name: Run trend sleeve and strategy gate tests
-        run: python -m pytest tests/test_trend_sleeve.py tests/test_trend_sleeve_gate.py tests/test_strategy_gate.py -q --tb=line
-      - name: Run pair constants and registry tests
-        run: python -m pytest tests/test_pair_constants.py tests/test_pair_registry.py -q --tb=line
       - name: Run Kraken CLI wrapper tests
         run: python -m pytest tests/test_kraken_cli.py -q --tb=line
       - name: Run ExecutionStream health and restart tests
@@ -114,6 +99,20 @@ jobs:
         run: python -m pytest tests/test_live_execution_default_off.py -q --tb=line
       - name: Run agent tuner fill tests
         run: python -m pytest tests/test_agent_tuner_fill.py -q --tb=line
+      - name: Run cross-pair coordinator tests
+        run: python -m pytest tests/test_cross_pair.py -q --tb=line
+      - name: Run order book analyzer tests
+        run: python -m pytest tests/test_order_book.py -q --tb=line
+      - name: Run balance and asset conversion tests
+        run: python -m pytest tests/test_balance.py -q --tb=line
+      - name: Run portfolio covariance tests
+        run: python -m pytest tests/test_covariance.py -q --tb=line
+      - name: Run portfolio-edge tests (bridge drain, auto pairs, relay, trend overlay)
+        run: python -m pytest tests/test_bridge_policy.py tests/test_portfolio_auto.py tests/test_candle_relay.py tests/test_trend_overlay.py -q --tb=line
+      - name: Run trend sleeve and strategy gate tests
+        run: python -m pytest tests/test_trend_sleeve.py tests/test_trend_sleeve_gate.py tests/test_strategy_gate.py -q --tb=line
+      - name: Run pair constants and registry tests
+        run: python -m pytest tests/test_pair_constants.py tests/test_pair_registry.py -q --tb=line
       - name: Run companion mode-label scrub tests
         run: python -m pytest tests/test_companion_mode_scrub.py -q --tb=line
       - name: Run companion compiler tests
