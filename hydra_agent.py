@@ -7214,7 +7214,7 @@ class HydraAgent:
 
         results = {
             "agent": "HYDRA",
-            "version": "2.37.0",
+            "version": "2.37.1",
             "mode": self.mode,
             "paper": self.paper,
             "timestamp_start": datetime.fromtimestamp(self.start_time, tz=timezone.utc).isoformat()

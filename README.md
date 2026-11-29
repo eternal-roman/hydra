@@ -139,7 +139,9 @@ One map: [`docs/INDEX.md`](docs/INDEX.md). Agent rules are [`CLAUDE.md`](CLAUDE.
 | Dashboard disconnected | The agent hosts `ws://127.0.0.1:8765` (not `localhost`/IPv6) |
 | Dashboard connects, then shows nothing | WS auth failed: the UI must be served from the checkout whose agent wrote `hydra_ws_token_<port>.json` for the port it follows. The LIVE / PAPER / DEMO switch returns to the main engine on :8765. Unauthenticated sockets get no state and close after `HYDRA_WS_AUTH_GRACE_S` (default 10s) |
 | Kraken Account is empty in live or paper | The panel reads the exchange. A rejected key or a Kraken lockout is written on the card, and Hydra reads the account again after the lockout. Demo has no exchange account. The large balance stays on engine books until that read succeeds |
-| Forgot dashboard password | `python hydra_auth.py reset-password <user>` |
+| First launch on this computer | The sign-in screen can continue as the local default until you choose a username and password. That default stops working once the account is saved |
+| Forgot dashboard password | On the sign-in screen, Reset password on this machine. Or `python hydra_auth.py reset-password <user>` on this computer |
+| Add a dashboard user | Create new user on the sign-in screen. The new account is not an admin. Previous profiles are listed there; the password is filled by the browser, not by Hydra |
 
 ## License
 

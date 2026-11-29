@@ -171,11 +171,15 @@ def _mode_of(path: Path) -> Optional[int]:
 
 
 def check_secrets(rep: Report, repo: Path) -> Optional[Path]:
-    """Report which secret files are in use. Returns the users DB path."""
+    """Report which secret files are in use. Returns the users DB path.
+
+    Uses the active profile (an existing file wins over a path that names
+    nothing). Does not create those files.
+    """
     specs = (
-        ("env file", hydra_platform.resolve_env_file(repo=repo)),
-        ("users DB", hydra_platform.resolve_auth_db(repo=repo)),
-        ("auth state", hydra_platform.resolve_auth_state(repo=repo)),
+        ("env file", hydra_platform.active_secret_path("env", repo=repo)),
+        ("users DB", hydra_platform.active_secret_path("db", repo=repo)),
+        ("auth state", hydra_platform.active_secret_path("state", repo=repo)),
     )
     db_path = None
     for label, path in specs:
@@ -199,7 +203,7 @@ def check_encryption_key(rep: Report, repo: Path) -> None:
     value = os.environ.get("HYDRA_ENCRYPTION_KEY")
     source = "HYDRA_ENCRYPTION_KEY"
     if not value:
-        state = hydra_platform.resolve_auth_state(repo=repo)
+        state = hydra_platform.active_secret_path("state", repo=repo)
         if not state.exists():
             rep.add(OK, "secrets", "encryption key: created on first sign-in")
             return
@@ -226,7 +230,10 @@ def check_accounts(rep: Report, db_path: Optional[Path], mode: str) -> None:
         rep.add(WARN, "accounts", "no users DB yet; the first dashboard visit sets up the account")
         return
     try:
-        conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=5)
+        # as_uri() keeps mode=ro on Windows. A raw file:C:\\... URI can
+        # miss the read-only flag and create a second database.
+        uri = Path(db_path).resolve().as_uri() + "?mode=ro"
+        conn = sqlite3.connect(uri, uri=True, timeout=5)
         try:
             rows = conn.execute("SELECT username, role, setup_confirmed FROM users").fetchall()
             keys = conn.execute(
@@ -291,7 +298,7 @@ def check_ports(rep: Report) -> None:
 
 
 def check_ai(rep: Report, repo: Path) -> None:
-    env_file = hydra_platform.resolve_env_file(repo=repo)
+    env_file = hydra_platform.active_secret_path("env", repo=repo)
     from_file = set()
     if env_file.is_file():
         try:

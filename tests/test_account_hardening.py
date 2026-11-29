@@ -86,8 +86,8 @@ class TestImportWritesNothing(unittest.TestCase):
             work = tmp / "cwd"
             work.mkdir()
             env = _env(tmp)
-            # Unset the overrides so the module falls back to CWD paths,
-            # which is what a bare `pytest` in the repo used to hit.
+            # Unset the overrides. Import must not plant a database in the
+            # working directory; that file would hide a runtime profile.
             env.pop("HYDRA_AUTH_DB_PATH")
             env.pop("HYDRA_AUTH_STATE_PATH")
             r = _run(env, "import hydra_auth, hydra_ws_server; print('OK')", cwd=work)

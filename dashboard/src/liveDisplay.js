@@ -54,6 +54,92 @@ export function setupIsPending(msg) {
   return msg?.setup_pending === true;
 }
 
+/** First-run card: enter the unconfirmed local account, then claim it. */
+export function showLocalDefaultEntry(setupPending) {
+  return setupPending === true;
+}
+
+/** Confirmed machine: list profiles, reset, and add a non-admin user. */
+export function showSavedProfiles(setupPending) {
+  return setupPending === false;
+}
+
+/**
+ * Choosing a saved profile fills the username and never a password.
+ * The browser password manager fills the password from autocomplete.
+ */
+export function profileSelection(name) {
+  return {
+    username: typeof name === "string" ? name : "",
+    password: "",
+  };
+}
+
+/** autocomplete tokens. Sign-in is the current password; the others are new. */
+export function loginAutocomplete(card) {
+  if (card === "signin") {
+    return { username: "username", password: "current-password" };
+  }
+  return { username: "username", password: "new-password", confirm: "new-password" };
+}
+
+/** Empty string means the new password can be sent. */
+export function resetPasswordProblem(password, confirm) {
+  if (typeof password !== "string" || typeof confirm !== "string" || !password || !confirm) {
+    return "Enter a new password and confirm it.";
+  }
+  if (password !== confirm) return "Passwords do not match.";
+  if (password.length < 8) return "Password must be at least 8 characters";
+  if (new TextEncoder().encode(password).length > 72) return "Password must be at most 72 bytes";
+  return "";
+}
+
+/** A reset never signs the operator in, even if a token came back. */
+export function resetPasswordAck(msg) {
+  const setupPending = !!(msg && (msg.code === "setup_pending" || msg.setup_pending === true));
+  if (msg && msg.success === true) {
+    const notice = typeof msg.message === "string" && msg.message.trim()
+      ? msg.message.trim()
+      : "Password updated. Sign in with the new password.";
+    return { loggedIn: false, notice, error: "", setupPending: false };
+  }
+  const error = msg && typeof msg.error === "string" && msg.error
+    ? msg.error
+    : "Could not reset the password.";
+  return { loggedIn: false, notice: "", error, setupPending };
+}
+
+/** Creating a user does not sign them in and does not carry a password. */
+export function createUserAck(msg) {
+  const setupPending = !!(msg && (msg.code === "setup_pending" || msg.setup_pending === true));
+  if (msg && msg.success === true && !msg.password && !msg.password_hash) {
+    const notice = typeof msg.message === "string" && msg.message.trim()
+      ? msg.message.trim()
+      : "Account saved. Sign in with that username and password.";
+    return { loggedIn: false, notice, error: "", setupPending: false };
+  }
+  const error = msg && typeof msg.error === "string" && msg.error
+    ? msg.error
+    : "Could not create the account.";
+  return { loggedIn: false, notice: "", error, setupPending };
+}
+
+/**
+ * Page-load or profile pick may reuse the JWT already in the browser.
+ * A password on the message is ignored. No second secret is stored.
+ */
+export function resumeMayUseStoredToken(msg) {
+  if (!msg || msg.success !== true) return false;
+  if (msg.password || msg.password_hash) return false;
+  return true;
+}
+
+/** Usernames only. Drop anything that is not a plain name. */
+export function profileNames(msg) {
+  if (!msg || msg.success !== true || !Array.isArray(msg.profiles)) return [];
+  return msg.profiles.filter((name) => typeof name === "string" && name.trim() === name && name.length > 0);
+}
+
 // ─── Agent WebSocket endpoints (H2, v2.36.0) ───────────────────────────
 //
 // Every agent writes hydra_ws_token_<port>.json; only the default port also

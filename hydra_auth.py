@@ -13,7 +13,12 @@ v2.17.1 hardening:
   sets a username and password. `HYDRA_ADMIN_PASSWORD`, when set on an
   empty table, seeds `admin` already confirmed. A table that already
   has accounts is marked confirmed and is not replaced. A typed login
-  never inserts a user.
+  never inserts a user. The sign-in screen on this machine may enter
+  that unconfirmed account without the random password. A remote
+  socket cannot. `confirm_local_setup` replaces the row; after that,
+  only the chosen password works.
+  Stored passwords are bcrypt hashes. Nothing in this module returns
+  a password, and a hash cannot be turned back into one.
   For manual provisioning use the CLI:
       python hydra_auth.py create-user <username> [--admin]
       python hydra_auth.py reset-password <username>
@@ -64,15 +69,38 @@ import hydra_platform
 JWT_ALGORITHM = "HS256"
 ACCESS_TOKEN_EXPIRE_MINUTES = 60 * 24 * 7  # 7 days
 
-# `python hydra_auth.py` on a new install uses the runtime directory.
-# Importing this module (tests, the agent) does not redirect: the agent
-# and the launchers set HYDRA_AUTH_* before this import when they are
-# the process entry. An existing repo file is left where it is.
+# `python hydra_auth.py` points the path variables at the existing profile
+# before they are bound. Importing this module does not create those files.
+# An explicit HYDRA_AUTH_* value is kept, including one whose file does not
+# exist yet (tests). Unset, the path is the repo file when it exists and
+# otherwise the runtime file, never a working-directory name, which would
+# plant an empty database beside the process and hide the operator profile.
 if __name__ == "__main__":
-    hydra_platform.apply_runtime_secret_env()
+    # Fill only paths the caller left unset. An explicit path is kept even
+    # when that file does not exist yet. apply_runtime_secret_env would
+    # replace a missing path with the repo profile, and this CLI would
+    # then write the operator database.
+    for _key, _kind in (
+        ("HYDRA_ENV_PATH", "env"),
+        ("HYDRA_AUTH_DB_PATH", "db"),
+        ("HYDRA_AUTH_STATE_PATH", "state"),
+    ):
+        if (os.environ.get(_key) or "").strip():
+            continue
+        os.environ[_key] = str(hydra_platform.active_secret_path(_kind))
 
-DB_PATH = os.environ.get("HYDRA_AUTH_DB_PATH", "hydra_users.db")
-AUTH_STATE_PATH = Path(os.environ.get("HYDRA_AUTH_STATE_PATH", "hydra_auth_state.json"))
+
+def _bound_secret_path(env_key: str, resolver) -> str:
+    override = (os.environ.get(env_key) or "").strip()
+    if override:
+        return override
+    return str(resolver())
+
+
+DB_PATH = _bound_secret_path("HYDRA_AUTH_DB_PATH", hydra_platform.resolve_auth_db)
+AUTH_STATE_PATH = Path(
+    _bound_secret_path("HYDRA_AUTH_STATE_PATH", hydra_platform.resolve_auth_state)
+)
 
 
 def _load_state_file() -> dict:
@@ -88,6 +116,7 @@ def _load_state_file() -> dict:
 
 def _persist_state_file(state: dict) -> None:
     try:
+        hydra_platform.ensure_secret_parent(AUTH_STATE_PATH)
         tmp = AUTH_STATE_PATH.with_suffix(AUTH_STATE_PATH.suffix + ".tmp")
         tmp.write_text(json.dumps(state), encoding="utf-8")
         os.replace(tmp, AUTH_STATE_PATH)
@@ -322,6 +351,7 @@ def init_db():
     in place and marked confirmed.
     """
     path = DB_PATH
+    hydra_platform.ensure_secret_parent(path)
     conn = sqlite3.connect(path, timeout=5)
     try:
         _restrict_db_file(path)
@@ -751,6 +781,37 @@ def setup_pending() -> bool:
     finally:
         conn.close()
     return len(rows) == 1 and int(rows[0][0] or 0) == 0
+
+
+def pending_setup_user() -> Optional[Dict]:
+    """The one unconfirmed account, or None. No password and no hash.
+
+    A confirmed profile returns None. This does not insert a row.
+    """
+    conn = _connect()
+    try:
+        rows = conn.execute("SELECT id, username, role, setup_confirmed FROM users").fetchall()
+    finally:
+        conn.close()
+    if len(rows) != 1 or int(rows[0][3] or 0) != 0:
+        return None
+    return {"id": rows[0][0], "username": rows[0][1], "role": rows[0][2] or "admin"}
+
+
+def profile_usernames() -> list:
+    """Confirmed sign-in names. The first-run row is not listed.
+
+    The caller may show these to a local operator. The list has no
+    password, no hash, and no other column.
+    """
+    conn = _connect()
+    try:
+        rows = conn.execute(
+            "SELECT username FROM users WHERE setup_confirmed = 1 ORDER BY username COLLATE NOCASE"
+        ).fetchall()
+    finally:
+        conn.close()
+    return [row[0] for row in rows if row and isinstance(row[0], str) and row[0]]
 
 
 def confirm_local_setup(

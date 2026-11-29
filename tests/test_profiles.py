@@ -16,6 +16,7 @@
 import json
 import os
 import re
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -177,26 +178,27 @@ def test_settings_gives_each_account_its_own_profile(tmp_path):
     assert r.returncode == 0, r.stderr + r.stdout
 
 
-def test_doctor_creates_nothing(tmp_path):
-    env = dict(
-        os.environ,
-        HYDRA_AUTH_DB_PATH=str(tmp_path / "rt" / "users.db"),
-        HYDRA_AUTH_STATE_PATH=str(tmp_path / "rt" / "state.json"),
-        HYDRA_ENV_PATH=str(tmp_path / "rt" / ".env"),
-        PYTHONPATH=str(ROOT),
-    )
-    r = subprocess.run(
-        [sys.executable, str(ROOT / "hydra_cli.py"), "doctor", "--json"],
-        env=env,
-        cwd=str(tmp_path),
-        capture_output=True,
-        text=True,
-        timeout=120,
-    )
-    out = json.loads(r.stdout)
+def test_doctor_creates_nothing(tmp_path, monkeypatch, capsys):
+    """A missing path override is not created, and no repo profile appears."""
+    repo = tmp_path / "repo"
+    (repo / "dashboard").mkdir(parents=True)
+    missing_db = tmp_path / "rt" / "users.db"
+    monkeypatch.setattr(hydra_platform, "repo_root", lambda: repo)
+    monkeypatch.setenv("APPDATA", str(tmp_path / "app"))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+    monkeypatch.setenv("HYDRA_AUTH_DB_PATH", str(missing_db))
+    monkeypatch.setenv("HYDRA_AUTH_STATE_PATH", str(tmp_path / "rt" / "state.json"))
+    monkeypatch.setenv("HYDRA_ENV_PATH", str(tmp_path / "rt" / ".env"))
+    monkeypatch.delenv("HYDRA_HOME", raising=False)
+    code = hydra_cli.main(["doctor", "--json"])
+    out = json.loads(capsys.readouterr().out)
     assert out["mode"] == "demo" and isinstance(out["checks"], list)
-    assert r.returncode == (0 if out["ok"] else 1)
-    assert os.listdir(tmp_path) == []
+    assert code == (0 if out["ok"] else 1)
+    assert not missing_db.exists()
+    assert not (repo / "hydra_users.db").exists()
+    assert not (repo / "hydra_auth_state.json").exists()
+    assert not (repo / ".env").exists()
+    assert not (tmp_path / "app" / "Hydra").exists()
 
 
 def test_pyproject_lists_every_root_module_and_requirement():
@@ -368,16 +370,34 @@ def test_installers_are_well_formed():
         assert "kraken-cli" in text
         assert "shortcuts --apply" in text
         assert text.isascii()
+        for token in ("hydra_users.db", "hydra_auth_state.json", "hydra_preferences.json"):
+            assert token not in text
     assert "sys.version_info >= (3, 11)" in sh and "sys.version_info >= (3, 11)" in ps
+    bat = (ROOT / "start_hydra.bat").read_text(encoding="utf-8")
+    shell = (ROOT / "start_hydra.sh").read_text(encoding="utf-8")
+    assert "--export-cmd" in bat
+    assert "--export-sh" in shell
+    assert "hydra_users.db" not in bat and "hydra_users.db" not in shell
 
 
-def test_setup_without_npm_ends_with_doctor(capsys, monkeypatch):
+def test_setup_without_npm_ends_with_doctor(capsys, monkeypatch, tmp_path):
+    repo = tmp_path / "repo"
+    (repo / "dashboard").mkdir(parents=True)
+    (repo / "start_hydra.bat").write_text("@echo off\r\n", encoding="utf-8")
+    (repo / "start_hydra.sh").write_text("#!/bin/sh\n", encoding="utf-8")
+    monkeypatch.setattr(hydra_platform, "repo_root", lambda: repo)
+    monkeypatch.setenv("APPDATA", str(tmp_path / "app"))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
     monkeypatch.delenv("HYDRA_HOME", raising=False)
+    for key in ("HYDRA_AUTH_DB_PATH", "HYDRA_AUTH_STATE_PATH", "HYDRA_ENV_PATH"):
+        monkeypatch.delenv(key, raising=False)
     code = hydra_cli.main(["setup", "--no-npm"])
     out = capsys.readouterr().out
     assert "hydra doctor - readiness for demo" in out
     assert code in (0, 1)
     assert out.isascii()
+    assert not (repo / "hydra_users.db").exists()
+    assert not (tmp_path / "app" / "Hydra" / "hydra_users.db").exists()
 
 
 def test_migrate_includes_trading_preferences(tmp_path):
@@ -394,6 +414,277 @@ def test_migrate_includes_trading_preferences(tmp_path):
     dest = home / "profiles" / "jon" / "live" / "hydra_preferences.json"
     assert dest.is_file()
     assert not (repo / "hydra_preferences.json").exists()
+
+
+def _tree_bytes(root: Path) -> dict:
+    return {p.relative_to(root).as_posix(): p.read_bytes() for p in root.rglob("*") if p.is_file()}
+
+
+def _plant_sqlite(path: Path, username: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(path)
+    conn.execute(
+        "CREATE TABLE users (id INTEGER PRIMARY KEY, username TEXT, role TEXT, "
+        "password_hash TEXT, setup_confirmed INTEGER)"
+    )
+    conn.execute(
+        "INSERT INTO users (username, role, password_hash, setup_confirmed) "
+        "VALUES (?, 'admin', 'hash', 1)",
+        (username,),
+    )
+    conn.execute(
+        "CREATE TABLE api_keys (user_id INTEGER, exchange TEXT, api_key TEXT, "
+        "api_secret_encrypted TEXT)"
+    )
+    conn.commit()
+    conn.close()
+
+
+def _plant_repo_profile(repo: Path) -> None:
+    _plant_sqlite(repo / "hydra_users.db", "keeper")
+    (repo / "hydra_auth_state.json").write_bytes(b'{"jwt_secret":"kept","encryption_key":"kept"}\n')
+    (repo / ".env").write_bytes(b"EXAMPLE=1\n")
+    (repo / "hydra_preferences.json").write_bytes(b'{"cancel_orders_on_exit": false}\n')
+    (repo / "hydra_session_snapshot.json").write_bytes(b'{"paper": false, "equity": 1}\n')
+    (repo / "hydra_order_journal.json").write_bytes(b"[]\n")
+    paper = repo / ".hydra-paper"
+    paper.mkdir()
+    (paper / "hydra_session_snapshot.json").write_bytes(b'{"paper": true, "equity": 2}\n')
+    (paper / "hydra_order_journal.json").write_bytes(b"[]\n")
+    (paper / "hydra_preferences.json").write_bytes(b'{"cancel_orders_on_exit": false}\n')
+    (repo / "dashboard").mkdir(exist_ok=True)
+    (repo / "start_hydra.bat").write_text("@echo off\r\n", encoding="utf-8")
+    (repo / "start_hydra.sh").write_text("#!/bin/sh\n", encoding="utf-8")
+
+
+def _isolate_runtime(monkeypatch, tmp_path, repo: Path, stale: dict) -> None:
+    monkeypatch.setattr(hydra_platform, "repo_root", lambda: repo)
+    monkeypatch.setenv("APPDATA", stale["APPDATA"])
+    monkeypatch.setenv("XDG_CONFIG_HOME", stale["XDG_CONFIG_HOME"])
+    monkeypatch.delenv("HYDRA_HOME", raising=False)
+    for key in ("HYDRA_AUTH_DB_PATH", "HYDRA_AUTH_STATE_PATH", "HYDRA_ENV_PATH"):
+        monkeypatch.setenv(key, stale[key])
+
+
+def test_reinstall_leaves_a_repo_profile_byte_for_byte(tmp_path, monkeypatch, capsys):
+    """setup, doctor, and launcher export must not replace or shadow a repo profile."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _plant_repo_profile(repo)
+    app = tmp_path / "app"
+    stale = {
+        "APPDATA": str(app),
+        "XDG_CONFIG_HOME": str(tmp_path / "xdg"),
+        "HYDRA_AUTH_DB_PATH": str(tmp_path / "missing" / "hydra_users.db"),
+        "HYDRA_AUTH_STATE_PATH": str(tmp_path / "missing" / "hydra_auth_state.json"),
+        "HYDRA_ENV_PATH": str(tmp_path / "missing" / ".env"),
+    }
+    before = _tree_bytes(repo)
+    text = hydra_platform.export_lines("cmd", repo=repo, environ=stale, host="windows")
+    assert str(repo / "hydra_users.db") in text
+    assert str(repo / "hydra_auth_state.json") in text
+    assert str(repo / ".env") in text
+    assert "missing" not in text
+    fixed = dict(stale)
+    hydra_platform.apply_runtime_secret_env(environ=fixed, repo=repo, host="windows")
+    assert fixed["HYDRA_AUTH_DB_PATH"] == str(repo / "hydra_users.db")
+    assert fixed["HYDRA_AUTH_STATE_PATH"] == str(repo / "hydra_auth_state.json")
+    assert fixed["HYDRA_ENV_PATH"] == str(repo / ".env")
+    assert not (tmp_path / "missing").exists()
+    _isolate_runtime(monkeypatch, tmp_path, repo, stale)
+    code = hydra_cli.main(["setup", "--no-npm"])
+    out = capsys.readouterr().out
+    assert code in (0, 1)
+    assert "1 account(s), 1 admin(s)" in out
+    assert _tree_bytes(repo) == before
+    assert not (app / "Hydra" / "hydra_users.db").exists()
+    assert not (app / "Hydra" / "hydra_auth_state.json").exists()
+    assert not (app / "Hydra" / ".env").exists()
+
+
+def test_reinstall_keeps_a_runtime_only_profile(tmp_path, monkeypatch, capsys):
+    """A profile that lives only in the runtime directory is not shadowed by an empty repo DB.
+
+    The plant sits in this host's runtime directory. CI runs this file on
+    Linux, where that directory is ``$XDG_CONFIG_HOME/hydra``, and on
+    Windows, where it is ``%APPDATA%\\Hydra``.
+    """
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "dashboard").mkdir()
+    (repo / "start_hydra.bat").write_text("@echo off\r\n", encoding="utf-8")
+    (repo / "start_hydra.sh").write_text("#!/bin/sh\n", encoding="utf-8")
+    host = hydra_platform.host_name()
+    stale = {
+        "APPDATA": str(tmp_path / "app"),
+        "XDG_CONFIG_HOME": str(tmp_path / "xdg"),
+        "HYDRA_AUTH_DB_PATH": str(repo / "hydra_users.db"),
+        "HYDRA_AUTH_STATE_PATH": str(repo / "hydra_auth_state.json"),
+        "HYDRA_ENV_PATH": str(repo / ".env"),
+    }
+    runtime = hydra_platform.runtime_dir(host=host, environ=stale)
+    _plant_sqlite(runtime / "hydra_users.db", "runtime-keeper")
+    (runtime / "hydra_auth_state.json").write_bytes(b'{"jwt_secret":"rt","encryption_key":"rt"}\n')
+    (runtime / ".env").write_bytes(b"EXAMPLE=rt\n")
+    before = _tree_bytes(runtime)
+    text = hydra_platform.export_lines("sh", repo=repo, environ=stale, host=host)
+    assert str(runtime / "hydra_users.db") in text
+    assert str(repo / "hydra_users.db") not in text
+    fixed = dict(stale)
+    hydra_platform.apply_runtime_secret_env(environ=fixed, repo=repo, host=host)
+    assert fixed["HYDRA_AUTH_DB_PATH"] == str(runtime / "hydra_users.db")
+    assert fixed["HYDRA_AUTH_STATE_PATH"] == str(runtime / "hydra_auth_state.json")
+    assert fixed["HYDRA_ENV_PATH"] == str(runtime / ".env")
+    _isolate_runtime(monkeypatch, tmp_path, repo, stale)
+    code = hydra_cli.main(["setup", "--no-npm"])
+    out = capsys.readouterr().out
+    assert code in (0, 1)
+    assert "1 account(s), 1 admin(s)" in out
+    assert _tree_bytes(runtime) == before
+    assert not (repo / "hydra_users.db").exists()
+    assert not (repo / "hydra_auth_state.json").exists()
+    assert not (repo / ".env").exists()
+    paper = repo / ".hydra-paper" / "hydra_session_snapshot.json"
+    assert not paper.exists()
+
+
+def test_new_machine_resolution_creates_nothing(tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    app = tmp_path / "app"
+    env = {"APPDATA": str(app), "XDG_CONFIG_HOME": str(tmp_path / "xdg")}
+    db = hydra_platform.active_secret_path("db", repo=repo, environ=env, host="windows")
+    state = hydra_platform.active_secret_path("state", repo=repo, environ=env, host="windows")
+    env_file = hydra_platform.active_secret_path("env", repo=repo, environ=env, host="windows")
+    assert db == app / "Hydra" / "hydra_users.db"
+    assert state == app / "Hydra" / "hydra_auth_state.json"
+    assert env_file == app / "Hydra" / ".env"
+    assert not db.exists() and not state.exists() and not env_file.exists()
+    assert not (repo / "hydra_users.db").exists()
+    held = dict(env)
+    hydra_platform.apply_runtime_secret_env(environ=held, repo=repo, host="windows")
+    assert held["HYDRA_AUTH_DB_PATH"] == str(db)
+    assert not db.exists()
+
+
+def test_existing_override_file_is_kept(tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _plant_sqlite(repo / "hydra_users.db", "repo-keeper")
+    custom = tmp_path / "custom" / "users.db"
+    _plant_sqlite(custom, "custom-keeper")
+    before_repo = (repo / "hydra_users.db").read_bytes()
+    before_custom = custom.read_bytes()
+    env = {
+        "APPDATA": str(tmp_path / "app"),
+        "HYDRA_AUTH_DB_PATH": str(custom),
+    }
+    got = hydra_platform.active_secret_path("db", repo=repo, environ=env, host="windows")
+    assert got == custom
+    assert (repo / "hydra_users.db").read_bytes() == before_repo
+    assert custom.read_bytes() == before_custom
+    assert not (tmp_path / "app" / "Hydra").exists()
+
+
+def test_first_use_creates_the_runtime_profile_not_a_repo_shadow(tmp_path):
+    repo = tmp_path / "repo"
+    work = tmp_path / "cwd"
+    repo.mkdir()
+    work.mkdir()
+    app = tmp_path / "app"
+    env = os.environ.copy()
+    for key in (
+        "HYDRA_AUTH_DB_PATH",
+        "HYDRA_AUTH_STATE_PATH",
+        "HYDRA_ENV_PATH",
+        "HYDRA_HOME",
+        "HYDRA_JWT_SECRET",
+        "HYDRA_ENCRYPTION_KEY",
+        "HYDRA_ADMIN_PASSWORD",
+    ):
+        env.pop(key, None)
+    env["APPDATA"] = str(app)
+    env["XDG_CONFIG_HOME"] = str(tmp_path / "xdg")
+    env["PYTHONPATH"] = str(ROOT)
+    script = (
+        "import hydra_platform\n"
+        "from pathlib import Path\n"
+        f"repo = Path({str(repo)!r})\n"
+        f"work = Path({str(work)!r})\n"
+        "hydra_platform.repo_root = lambda: repo\n"
+        "import hydra_auth\n"
+        "db = Path(hydra_auth.DB_PATH)\n"
+        "runtime = hydra_platform.runtime_dir()\n"
+        "assert db.parent == runtime, str(db)\n"
+        "assert repo not in db.parents, str(db)\n"
+        "assert work not in db.parents, str(db)\n"
+        "hydra_auth.init_db()\n"
+        "_ = hydra_auth.SECRET_KEY\n"
+        "import sqlite3\n"
+        "conn = sqlite3.connect(hydra_auth.DB_PATH)\n"
+        "names = [row[0] for row in conn.execute('SELECT username FROM users')]\n"
+        "conn.close()\n"
+        "assert len(names) == 1 and names[0]\n"
+        "hydra_auth.init_db()\n"
+        "conn = sqlite3.connect(hydra_auth.DB_PATH)\n"
+        "again = [row[0] for row in conn.execute('SELECT username FROM users')]\n"
+        "conn.close()\n"
+        "assert again == names\n"
+        "print('OK')\n"
+    )
+    r = subprocess.run(
+        [sys.executable, "-c", script],
+        env=env,
+        cwd=str(work),
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert r.returncode == 0, r.stderr + r.stdout
+    runtime = hydra_platform.runtime_dir(environ=env)
+    assert (runtime / "hydra_users.db").is_file()
+    assert (runtime / "hydra_auth_state.json").is_file()
+    assert not (repo / "hydra_users.db").exists()
+    assert not (repo / "hydra_auth_state.json").exists()
+    assert not (work / "hydra_users.db").exists()
+    assert not (work / "hydra_auth_state.json").exists()
+
+
+def test_init_db_keeps_an_existing_account(tmp_path):
+    db = tmp_path / "users.db"
+    state = tmp_path / "state.json"
+    _plant_sqlite(db, "keeper")
+    state.write_text('{"jwt_secret":"abc","encryption_key":"abc"}\n', encoding="utf-8")
+    before_state = state.read_bytes()
+    env = os.environ.copy()
+    env["HYDRA_AUTH_DB_PATH"] = str(db)
+    env["HYDRA_AUTH_STATE_PATH"] = str(state)
+    env["PYTHONPATH"] = str(ROOT)
+    env.pop("HYDRA_ADMIN_PASSWORD", None)
+    env.pop("HYDRA_JWT_SECRET", None)
+    env.pop("HYDRA_ENCRYPTION_KEY", None)
+    script = (
+        "import sqlite3, hydra_auth\n"
+        "conn = sqlite3.connect(hydra_auth.DB_PATH)\n"
+        "before = conn.execute('SELECT username, role FROM users').fetchall()\n"
+        "conn.close()\n"
+        "hydra_auth.init_db()\n"
+        "conn = sqlite3.connect(hydra_auth.DB_PATH)\n"
+        "after = conn.execute('SELECT username, role FROM users').fetchall()\n"
+        "conn.close()\n"
+        "assert after == before == [('keeper', 'admin')]\n"
+        "print('OK')\n"
+    )
+    r = subprocess.run(
+        [sys.executable, "-c", script],
+        env=env,
+        cwd=str(tmp_path),
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert r.returncode == 0, r.stderr + r.stdout
+    assert state.read_bytes() == before_state
 
 
 def test_remove_program_only_removes_verified_hydra_shortcuts(tmp_path):
