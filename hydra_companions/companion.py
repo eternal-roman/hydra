@@ -148,6 +148,26 @@ _LEGACY_NUDGE_PREFIXES = (
 )
 
 
+_PROVIDER_LABELS = {"anthropic": "Anthropic", "xai": "xAI"}
+_PROVIDER_KEYS = {"anthropic": "ANTHROPIC_API_KEY", "xai": "XAI_API_KEY"}
+
+
+def provider_error_message(provider: str, err_text: str) -> str:
+    """What the chat shows when no model answered (M5, v2.35.x).
+
+    A new user used to read `(unable to reach xai: RuntimeError: XAI_API_KEY
+    not set)`. The raw text stays in TurnResult.error and the routing log.
+    """
+    label = _PROVIDER_LABELS.get(provider, provider or "the model provider")
+    if isinstance(err_text, str) and "API_KEY not set" in err_text:
+        key = _PROVIDER_KEYS.get(provider, "the provider's API key")
+        return (
+            f"(No {label} key is connected, so I can't answer yet. Put {key} in "
+            "your .env and restart the agent. Trading does not need it.)"
+        )
+    return f"(Couldn't reach {label} just now. Try again in a moment.)"
+
+
 def is_hidden_prompt(turn: dict) -> bool:
     """True for a scheduler instruction that must not appear in the chat."""
     if not isinstance(turn, dict):
@@ -409,7 +429,7 @@ class Companion:
         if resp.error or not resp.text:
             err_text = resp.error or "empty response"
             return TurnResult(
-                message=f"(unable to reach {decision.provider}: {err_text})",
+                message=provider_error_message(decision.provider, err_text),
                 intent=intent_result.intent,
                 model_used=f"{decision.provider}:{decision.model_id}",
                 tokens_in=0,

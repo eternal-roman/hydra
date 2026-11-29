@@ -46,6 +46,19 @@ from hydra_companions.tokens import TokenBroker
 MAX_WORKERS = 3
 
 
+def _home_user(agent) -> str:
+    """The engine owner's username, or DEFAULT_USER_ID for the operator's."""
+    owner = getattr(getattr(agent, "broadcaster", None), "owner", None)
+    try:
+        import hydra_auth
+
+        if isinstance(owner, str) and hydra_auth.username_ok(owner):
+            return owner
+    except Exception:
+        pass
+    return DEFAULT_USER_ID
+
+
 class CompanionCoordinator:
     def __init__(self, agent):
         ensure_runtime_dirs()
@@ -54,17 +67,23 @@ class CompanionCoordinator:
         self.classifier = IntentClassifier()
         self.provider = ProviderClient()
 
+        # H4 (interim): one home account per engine. The operator's engine
+        # keeps "local" (and its existing transcripts); an engine Settings
+        # started for an account uses that account, so its companions read
+        # and write `<account>_<companion>` files, never the operator's. The
+        # client's `user_id` is ignored: a browser could name anyone.
+        self.home_user = _home_user(agent)
         souls = load_all_souls()
         self._companions: dict[tuple[str, str], Companion] = {}
         for sid in COMPANION_IDS:
             if sid in souls:
-                self._companions[(DEFAULT_USER_ID, sid)] = Companion(
+                self._companions[(self.home_user, sid)] = Companion(
                     soul=souls[sid],
                     agent=agent,
                     router=self.router,
                     classifier=self.classifier,
                     provider=self.provider,
-                    user_id=DEFAULT_USER_ID,
+                    user_id=self.home_user,
                 )
 
         # Daily cost tracking per companion
@@ -115,13 +134,18 @@ class CompanionCoordinator:
 
     # ----- public -----
 
-    def get(self, companion_id: str, user_id: str = DEFAULT_USER_ID) -> Optional[Companion]:
-        return self._companions.get((user_id, companion_id))
+    def _uid(self, payload: dict) -> str:
+        """The account a companion request acts for: always this engine's."""
+        return getattr(self, "home_user", DEFAULT_USER_ID)
+
+    def get(self, companion_id: str, user_id: Optional[str] = None) -> Optional[Companion]:
+        uid = user_id if user_id is not None else getattr(self, "home_user", DEFAULT_USER_ID)
+        return self._companions.get((uid, companion_id))
 
     def handle_connect(self, payload: dict) -> Optional[dict]:
         """Reply-style handler for companion.connect \u2014 returns hello payload."""
         cid = (payload.get("companion_id") or "apex").lower()
-        uid = payload.get("user_id") or DEFAULT_USER_ID
+        uid = self._uid(payload)
         comp = self.get(cid, uid)
         if comp is None:
             return {"success": False, "error": f"unknown companion: {cid}"}
@@ -141,7 +165,7 @@ class CompanionCoordinator:
         """Kick off an LLM call in a background thread. No reply here \u2014
         results broadcast asynchronously as companion.message.complete."""
         cid = (payload.get("companion_id") or "apex").lower()
-        uid = payload.get("user_id") or DEFAULT_USER_ID
+        uid = self._uid(payload)
         text = (payload.get("text") or "").strip()
         msg_id = payload.get("message_id") or str(uuid.uuid4())
         print(f"  [COMPANION] inbound message cid={cid} msg_id={msg_id} chars={len(text)}")
@@ -211,7 +235,7 @@ class CompanionCoordinator:
                 "error": "proposals disabled (set HYDRA_COMPANION_PROPOSALS_ENABLED=1)",
             }
         cid = (payload.get("companion_id") or "apex").lower()
-        uid = payload.get("user_id") or DEFAULT_USER_ID
+        uid = self._uid(payload)
         try:
             pair = str(payload["pair"])
             side = str(payload["side"]).lower()
@@ -267,7 +291,7 @@ class CompanionCoordinator:
         if not proposals_enabled():
             return {"success": False, "error": "proposals disabled"}
         cid = (payload.get("companion_id") or "apex").lower()
-        uid = payload.get("user_id") or DEFAULT_USER_ID
+        uid = self._uid(payload)
         try:
             pair = str(payload["pair"])
             side = str(payload["side"]).lower()
@@ -452,7 +476,7 @@ class CompanionCoordinator:
         Other companions ignore the flag \u2014 the router only reads it for
         broski. Returns the new state."""
         cid = (payload.get("companion_id") or "broski").lower()
-        uid = payload.get("user_id") or DEFAULT_USER_ID
+        uid = self._uid(payload)
         comp = self.get(cid, uid)
         if comp is None:
             return {"success": False, "error": f"unknown companion: {cid}"}
@@ -463,7 +487,7 @@ class CompanionCoordinator:
     def handle_clear_transcript(self, payload: dict) -> Optional[dict]:
         """Clear one companion's transcript, or all three with scope=all."""
         scope = (payload.get("scope") or "one").lower()
-        uid = payload.get("user_id") or DEFAULT_USER_ID
+        uid = self._uid(payload)
         if scope == "all":
             totals = {}
             for (u, sid), comp in list(self._companions.items()):
@@ -482,7 +506,7 @@ class CompanionCoordinator:
 
     def handle_remember(self, payload: dict) -> Optional[dict]:
         cid = (payload.get("companion_id") or "apex").lower()
-        uid = payload.get("user_id") or DEFAULT_USER_ID
+        uid = self._uid(payload)
         comp = self.get(cid, uid)
         if comp is None:
             return {"success": False, "error": f"unknown companion: {cid}"}
@@ -495,7 +519,7 @@ class CompanionCoordinator:
 
     def handle_recall(self, payload: dict) -> Optional[dict]:
         cid = (payload.get("companion_id") or "apex").lower()
-        uid = payload.get("user_id") or DEFAULT_USER_ID
+        uid = self._uid(payload)
         comp = self.get(cid, uid)
         if comp is None:
             return {"success": False, "error": f"unknown companion: {cid}"}
@@ -509,7 +533,7 @@ class CompanionCoordinator:
 
     def handle_forget(self, payload: dict) -> Optional[dict]:
         cid = (payload.get("companion_id") or "apex").lower()
-        uid = payload.get("user_id") or DEFAULT_USER_ID
+        uid = self._uid(payload)
         comp = self.get(cid, uid)
         if comp is None:
             return {"success": False, "error": f"unknown companion: {cid}"}
@@ -520,7 +544,7 @@ class CompanionCoordinator:
     def handle_switch(self, payload: dict) -> Optional[dict]:
         """Return the new active companion's meta + history tail."""
         to = (payload.get("to_id") or payload.get("companion_id") or "apex").lower()
-        uid = payload.get("user_id") or DEFAULT_USER_ID
+        uid = self._uid(payload)
         comp = self.get(to, uid)
         if comp is None:
             return {"success": False, "error": f"unknown companion: {to}"}

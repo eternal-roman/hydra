@@ -271,3 +271,13 @@ def test_cli_help_prints_usage_and_writes_nothing(script):
         assert r.returncode == 0, r.stderr
         assert "usage:" in r.stdout
         assert os.listdir(tmp) == []
+
+
+def test_companion_shows_a_connect_hint_not_a_raw_exception():
+    from hydra_companions.companion import provider_error_message
+
+    msg = provider_error_message("xai", "RuntimeError: XAI_API_KEY not set")
+    assert "RuntimeError" not in msg
+    assert "XAI_API_KEY" in msg and ".env" in msg
+    other = provider_error_message("anthropic", "APIConnectionError: timeout")
+    assert "APIConnectionError" not in other and "Anthropic" in other

@@ -3,6 +3,7 @@ import { test } from "node:test";
 import {
   AGENT_SWITCH_MAX_FAILURES,
   DEFAULT_LAB_PAIRS,
+  engineBelongsToOther,
   labHasHistory,
   labPairs,
   labRunSettled,
@@ -119,4 +120,10 @@ test("a refused Lab request clears the in-flight state", () => {
   assert.equal(labRunSettled({ phase: "done" }, null, null), true);
   assert.equal(labRunSettled(null, { phase: "error" }, null), true);
   assert.equal(labRunSettled(null, null, null), false);
+});
+
+test("another account's engine is recognised, not treated as an auth glitch", () => {
+  assert.equal(engineBelongsToOther({ success: false, code: "engine_not_yours" }), true);
+  assert.equal(engineBelongsToOther({ success: false, error: "auth_required" }), false);
+  assert.equal(engineBelongsToOther(null), false);
 });

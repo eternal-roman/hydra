@@ -6,6 +6,7 @@ import {
   deadManCell,
   finitePct,
   launchModesFor,
+  engineBelongsToOther,
   reduceAuthAck,
   sessionUserMissing,
   setupIsPending,
@@ -1425,6 +1426,9 @@ export function HydraDashboard({ jwtToken, onLogout, keysStatus = "", role = "" 
   // status from a live sign-in. The first demo frame moves the key nag's
   // Settings default back to LIVE, once.
   const nagTabRef = useRef(activeTab === "SETTINGS");
+  // H4 (interim): this engine belongs to another account. The socket stays
+  // open for Settings, and no account state ever arrives on it.
+  const [engineNotYours, setEngineNotYours] = useState(false);
   // v2.20.0 Research tab state — populated by ws.onmessage cases below.
   const [researchCoverage, setResearchCoverage] = useState(null);
   const [researchLabResult, setResearchLabResult] = useState(null);
@@ -1658,6 +1662,13 @@ export function HydraDashboard({ jwtToken, onLogout, keysStatus = "", role = "" 
               }
               const decision = reduceAuthAck(msg);
               liveAuthedRef.current = decision.authed;
+              setEngineNotYours(engineBelongsToOther(msg));
+              if (engineBelongsToOther(msg)) {
+                setConnected(false);
+                clearAppliedLiveState();
+                setActiveTab("SETTINGS");
+                return;
+              }
               if (decision.authed) {
                 reconnectAttemptsRef.current = 0;
                 agentSwitchFailuresRef.current = 0;
@@ -2357,6 +2368,16 @@ export function HydraDashboard({ jwtToken, onLogout, keysStatus = "", role = "" 
           )}
         </div>
       </div>
+
+      {engineNotYours && (
+        <div role="status" style={{
+          margin: "12px 24px 0", padding: "10px 14px", borderRadius: 6,
+          border: `1px solid ${COLORS.blue}55`, background: `${COLORS.blue}14`,
+          color: COLORS.text, fontFamily: mono, fontSize: 12,
+        }}>
+          This engine belongs to another account, so its balances, journal and companions stay hidden. Settings can start a demo or paper engine of your own.
+        </div>
+      )}
 
       {keysStatus && keysStatus !== "ready" && !state?.demo && (
         <div style={{

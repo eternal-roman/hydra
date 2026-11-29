@@ -64,6 +64,17 @@ LIVE_CONFIRM_PHRASE = "LIVE"
 AGENT_PORT_RANGE = range(8766, 8800)
 AGENT_SCRIPT = hydra_platform.repo_root() / "hydra_agent.py"
 
+# H4 (interim, v2.35.x): commands a signed-in browser may send to an engine
+# whose state it may not view. Each acts on the caller's own account only and
+# returns no engine state. Everything else (state, companions, research)
+# needs `_view_denied` to pass.
+ACCOUNT_COMMANDS = frozenset(
+    {"save_keys", "change_password", "start_agent", "stop_agent", "add_user"}
+)
+ENGINE_NOT_YOURS = (
+    "This engine belongs to another account. Settings can start a demo or paper engine of your own."
+)
+
 LOGIN_FAILURE_WINDOW_S = 120.0
 LOGIN_FAILURE_LIMIT = 5
 _LOGIN_FAILURE_KEYS_MAX = 1024
@@ -202,7 +213,13 @@ class DashboardBroadcaster:
     # what keeps account state private.
     DEFAULT_HOST = os.environ.get("HYDRA_WS_HOST", "127.0.0.1")
 
-    def __init__(self, host: str = None, port: int = 8765, host_mode: Optional[str] = None):
+    def __init__(
+        self,
+        host: str = None,
+        port: int = 8765,
+        host_mode: Optional[str] = None,
+        owner: Optional[str] = None,
+    ):
         if host is None:
             host = self.DEFAULT_HOST
         self.host = host
@@ -211,6 +228,9 @@ class DashboardBroadcaster:
         # agent; None for the standalone manager. The Settings launcher
         # refuses a second agent on this process's state directory.
         self.host_mode = host_mode if host_mode in AGENT_MODES else None
+        # The account this engine runs for (`hydra_agent.py --user`). None:
+        # the operator's engine, which admins may view (H4).
+        self.owner = owner if hydra_auth.username_ok(owner) else None
         # `clients` receives broadcasts and the state snapshot; a socket only
         # graduates into it after a successful auth handshake. `pending` holds
         # freshly accepted sockets that have not proved anything yet.
@@ -839,6 +859,48 @@ class DashboardBroadcaster:
         provided = msg.get("auth", "")
         return isinstance(provided, str) and secrets.compare_digest(provided, self.auth_token)
 
+    def _view_denied(self, websocket, msg: dict) -> Optional[dict]:
+        """None when this socket may receive this engine's state (H4).
+
+        A non-browser client (no Origin: tests, CLI tools) that holds the
+        per-process token has the same file access as the owner and passes,
+        as before. A browser must also carry a JWT for an account that may
+        view the engine: an admin, the engine's `owner`, or, on an
+        operator engine (no owner) in a database with no confirmed admin,
+        any account (a legacy install whose only account was made with
+        `create-user` and no --admin).
+        """
+        if not self._request_origin(websocket):
+            return None
+        jwt_token = msg.get("jwt")
+        info = (
+            hydra_auth.verify_token(jwt_token) if isinstance(jwt_token, str) and jwt_token else None
+        )
+        if not isinstance(info, dict):
+            return {"error": "Sign in first.", "code": "sign_in_required"}
+        user = hydra_auth.get_user(str(info.get("sub") or ""))
+        if not user:
+            return {
+                "error": "No account for this sign-in. A new account is required.",
+                "code": "account_required",
+            }
+        owner = getattr(self, "owner", None)
+        if user.get("role") == "admin" or (owner and user["username"] == owner):
+            return None
+        if owner is None and not hydra_auth.has_confirmed_admin():
+            return None
+        return {"error": ENGINE_NOT_YOURS, "code": "engine_not_yours"}
+
+    def _hold_signed_in(self, websocket, denied: dict) -> None:
+        """Keep a signed-in non-viewer's socket open, with no state (H4).
+
+        It proved the token and a real account, so the grace reaper (which
+        closes sockets that proved nothing) leaves it alone and Settings can
+        still start that account's own engine. It is never in `clients`.
+        """
+        if denied.get("code") == "engine_not_yours":
+            self.pending.discard(websocket)
+
     def _request_origin(self, websocket) -> str:
         # Version-compat shim: `websockets` 10.x exposes `request_headers`,
         # 11.x+ exposes `request.headers`. Non-Mapping types also exist.
@@ -946,6 +1008,10 @@ class DashboardBroadcaster:
                 if not sub or not hydra_auth.user_exists(str(sub)):
                     user_missing = True
                     ok = False
+            denied = self._view_denied(websocket, msg) if ok else None
+            if denied:
+                ok = False
+                self._hold_signed_in(websocket, denied)
             if ok:
                 await self._promote_client(websocket)
             try:
@@ -953,6 +1019,8 @@ class DashboardBroadcaster:
                 if user_missing:
                     body["code"] = "account_required"
                     body["error"] = "No account for this sign-in. A new account is required."
+                elif denied:
+                    body.update(denied)
                 elif not ok:
                     body["error"] = "auth_required"
                 await websocket.send(json.dumps(body))
@@ -988,9 +1056,23 @@ class DashboardBroadcaster:
         else:
             is_authenticated = self._client_authenticated(msg)
             # A command carrying a valid credential also promotes the socket,
-            # so a client that goes straight to commands still gets state.
+            # so a client that goes straight to commands still gets state,
+            # but only when it may view this engine (H4). Account commands
+            # still run for a signed-in non-viewer, without promotion.
             if is_authenticated:
-                await self._promote_client(websocket)
+                denied = self._view_denied(websocket, msg)
+                if denied is None:
+                    await self._promote_client(websocket)
+                else:
+                    self._hold_signed_in(websocket, denied)
+                if denied is not None and msg_type not in ACCOUNT_COMMANDS:
+                    try:
+                        await websocket.send(
+                            json.dumps({"type": f"{msg_type}_ack", "success": False, **denied})
+                        )
+                    except Exception:
+                        pass
+                    return
 
         if not is_authenticated:
             try:

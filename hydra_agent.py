@@ -7249,7 +7249,7 @@ def main():
             print(f"  [KRAKEN] WARNING: {cli['message']}")
     # Login, account create, and Settings live on this socket. Bind it
     # before any Kraken call so a bad API key cannot take the UI down.
-    login_ws = DashboardBroadcaster(port=args.ws_port, host_mode=run_mode)
+    login_ws = DashboardBroadcaster(port=args.ws_port, host_mode=run_mode, owner=args.user)
     login_ws.start()
     print(f"  [WS] Login server starting on ws://{login_ws.host}:{login_ws.port}")
     if not args.demo:

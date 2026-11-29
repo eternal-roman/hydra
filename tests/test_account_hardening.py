@@ -404,3 +404,111 @@ class TestAgentLock(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestEngineScope(unittest.TestCase):
+    """H4 (interim): a browser sees an engine's state only as an admin,
+    the engine's owner, or on a legacy install with no admin at all."""
+
+    _WS = (
+        "import asyncio\n"
+        "class WS:\n"
+        "    def __init__(self, origin='http://localhost:3000'):\n"
+        "        self.sent = []\n"
+        "        self.request_headers = {'Origin': origin} if origin else {}\n"
+        "    async def send(self, raw):\n"
+        "        self.sent.append(json.loads(raw))\n"
+        "b.auth_token = 'tok'\n"
+        "b.production_mode = False\n"
+        "b.clients = set()\n"
+        "b.pending = set()\n"
+        "b.latest_state = {'pairs': {'BTC/USD': {}}, 'balance_usd': {'total_usd': 999.99}}\n"
+        "b._handlers = {'research_dataset_coverage': lambda p: {'success': True, 'data': []},\n"
+        "               'change_password': lambda p: H._handle_change_password(b, p)}\n"
+        "H = hydra_ws_server.DashboardBroadcaster\n"
+        "assert hydra_auth.create_user('bob', 'bob-pass-01', 'user')\n"
+        "bobt = hydra_auth.create_access_token({'sub': 'bob', 'role': 'admin'})\n"
+        "def run(ws, msg):\n"
+        "    b.pending.add(ws)\n"
+        "    asyncio.run(b._dispatch_inbound(json.dumps(msg), ws))\n"
+        "    return ws.sent[-1]\n"
+    )
+
+    def _go(self, body):
+        with tempfile.TemporaryDirectory() as tmp:
+            r = _run(_env(Path(tmp)), _SETUP + self._WS + body + "print('OK')\n")
+            self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+
+    def test_admin_browser_is_promoted(self):
+        self._go(
+            "ws = WS()\n"
+            "ack = run(ws, {'type': 'auth', 'auth': 'tok', 'jwt': adm})\n"
+            "assert ack['success'] is True, ack\n"
+            "assert ws in b.clients\n"
+            "assert any(m.get('type') == 'state' for m in ws.sent)\n"
+        )
+
+    def test_non_admin_browser_gets_no_state_but_keeps_settings(self):
+        self._go(
+            "ws = WS()\n"
+            "ack = run(ws, {'type': 'auth', 'auth': 'tok', 'jwt': bobt})\n"
+            "assert ack['success'] is False and ack['code'] == 'engine_not_yours', ack\n"
+            "assert ws not in b.clients and ws not in b.pending\n"
+            "assert not any(m.get('type') == 'state' or 'pairs' in m for m in ws.sent), ws.sent\n"
+            "ack = run(ws, {'type': 'research_dataset_coverage', 'auth': 'tok', 'jwt': bobt})\n"
+            "assert ack['success'] is False and ack['code'] == 'engine_not_yours', ack\n"
+            "assert ws not in b.clients\n"
+            "ack = run(ws, {'type': 'change_password', 'auth': 'tok', 'jwt': bobt,\n"
+            "               'current_password': 'bob-pass-01', 'new_password': 'bob-pass-02'})\n"
+            "assert ack['success'] is True, ack\n"
+            "assert ws not in b.clients\n"
+            "assert not any('pairs' in m for m in ws.sent)\n"
+        )
+
+    def test_browser_without_a_sign_in_is_refused(self):
+        self._go(
+            "ws = WS()\n"
+            "ack = run(ws, {'type': 'auth', 'auth': 'tok'})\n"
+            "assert ack['success'] is False and ack['code'] == 'sign_in_required', ack\n"
+            "assert ws not in b.clients and ws in b.pending\n"
+        )
+
+    def test_non_browser_token_client_is_unchanged(self):
+        self._go(
+            "ws = WS(origin=None)\n"
+            "ack = run(ws, {'type': 'auth', 'auth': 'tok'})\n"
+            "assert ack['success'] is True and ws in b.clients, ack\n"
+        )
+
+    def test_owner_sees_their_own_engine(self):
+        self._go(
+            "b.owner = 'bob'\n"
+            "ws = WS()\n"
+            "ack = run(ws, {'type': 'auth', 'auth': 'tok', 'jwt': bobt})\n"
+            "assert ack['success'] is True and ws in b.clients, ack\n"
+        )
+
+    def test_legacy_install_without_an_admin_still_sees_its_engine(self):
+        self._go(
+            "import sqlite3\n"
+            "c = sqlite3.connect(hydra_auth.DB_PATH)\n"
+            "c.execute(\"UPDATE users SET role = 'user' WHERE username = 'auditor'\")\n"
+            "c.commit(); c.close()\n"
+            "ws = WS()\n"
+            "ack = run(ws, {'type': 'auth', 'auth': 'tok', 'jwt': bobt})\n"
+            "assert ack['success'] is True, ack\n"
+        )
+
+    def test_companions_use_the_engine_owner_not_the_payload(self):
+        from types import SimpleNamespace
+
+        from hydra_companions.config import DEFAULT_USER_ID
+        from hydra_companions.coordinator import _home_user
+
+        def agent(owner):
+            return SimpleNamespace(broadcaster=SimpleNamespace(owner=owner))
+
+        self.assertEqual(_home_user(agent("bob")), "bob")
+        self.assertEqual(_home_user(agent(None)), DEFAULT_USER_ID)
+        self.assertEqual(_home_user(agent("../etc")), DEFAULT_USER_ID)
+        self.assertEqual(_home_user(SimpleNamespace()), DEFAULT_USER_ID)

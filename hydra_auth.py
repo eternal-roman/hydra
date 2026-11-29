@@ -687,6 +687,18 @@ def confirm_local_setup(
     return get_user(username)
 
 
+def has_confirmed_admin() -> bool:
+    """True when at least one confirmed account has the admin role."""
+    conn = _connect()
+    try:
+        row = conn.execute(
+            "SELECT 1 FROM users WHERE role = 'admin' AND setup_confirmed = 1 LIMIT 1"
+        ).fetchone()
+    finally:
+        conn.close()
+    return row is not None
+
+
 def count_users() -> int:
     conn = _connect()
     try:

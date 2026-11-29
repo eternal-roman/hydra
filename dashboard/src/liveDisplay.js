@@ -39,6 +39,11 @@ export function reduceAuthAck(msg) {
   return { authed: false, clearLive: true };
 }
 
+/** H4: this engine belongs to another account; show Settings, no state. */
+export function engineBelongsToOther(msg) {
+  return !!(msg && msg.code === "engine_not_yours");
+}
+
 /** The signed-in user is gone from the auth DB. Return to the login screen. */
 export function sessionUserMissing(msg) {
   return !!(msg && msg.code === "account_required");
