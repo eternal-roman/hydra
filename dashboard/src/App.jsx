@@ -276,15 +276,15 @@ function TradePlan({ pair, ps, buyHalt }) {
   let status = null;
   const ddNow = Number(ps.portfolio?.current_drawdown_pct);
   if (ps.halted && held) {
-    status = ["15% breaker halted: selling this pair, no new buys", COLORS.danger];
-  } else if (ps.halted && Number.isFinite(ddNow) && ddNow >= 15) {
-    status = [`15% breaker halted: in cash ${ddNow.toFixed(1)}% under its peak. A reset starts a new drawdown epoch here`, COLORS.danger];
+    status = ["Drawdown limit hit: selling this pair, no new buys", COLORS.danger];
+  } else if (ps.halted && Number.isFinite(ddNow)) {
+    status = [`Drawdown limit halted: in cash ${ddNow.toFixed(1)}% under its peak`, COLORS.danger];
   } else if (ps.halted) {
-    status = ["15% breaker halted: no new buys until HYDRA_RESET_CIRCUIT_BREAKER=1 and a restart", COLORS.danger];
+    status = ["Drawdown limit halted: no new buys until you turn the limit off or reset it", COLORS.danger];
   } else if (due && held) {
     status = ["Exit due: the last daily close took the score under 0.6, selling", COLORS.sell];
   } else if (due && buyHalt) {
-    status = ["Wants long, but the portfolio 15% halt blocks new buys", COLORS.warn];
+    status = ["Wants long, but the drawdown limit blocks new buys", COLORS.warn];
   } else if (due && ps.exit_only) {
     status = ["Wants long, but this pair is exit-only", COLORS.warn];
   } else if (due && ps.tradable === false) {
@@ -1916,6 +1916,24 @@ export function HydraDashboard({ jwtToken, onLogout, keysStatus = "", role = "",
               }].slice(-200));
               return;
             }
+            case "save_trading_prefs_ack":
+              if (msg.success) {
+                setState((prev) =>
+                  prev
+                    ? {
+                        ...prev,
+                        trading_prefs: {
+                          cancel_orders_on_exit: msg.cancel_orders_on_exit === true,
+                          drawdown_limit_pct: msg.drawdown_limit_pct ?? null,
+                        },
+                      }
+                    : prev
+                );
+              }
+              try {
+                window.dispatchEvent(new CustomEvent("hydra_save_trading_prefs_ack", { detail: msg }));
+              } catch { /* ignore */ }
+              return;
             case "save_keys_ack":
               // SettingsSurface listens via window event so it can clear
               // secrets only on real success (not optimistic timers).
@@ -2675,6 +2693,7 @@ export function HydraDashboard({ jwtToken, onLogout, keysStatus = "", role = "",
                   engineMode={engineModeOf(state)}
                   switching={switching}
                   onPickMode={requestMode}
+                  tradingPrefs={state?.trading_prefs}
                 />
               </div>
             )}
@@ -3509,8 +3528,7 @@ export function HydraDashboard({ jwtToken, onLogout, keysStatus = "", role = "",
                 const haltedPairs = pairNames.filter((p) => pairs[p]?.halted);
                 const pddObj = state?.portfolio_drawdown;
                 const pdd = pddObj?.current_pct;
-                const portHalt = pddObj?.buy_halted === true
-                  || (typeof pdd === "number" && pdd >= 15);
+                const portHalt = pddObj?.buy_halted === true;
                 if (!haltedPairs.length && !portHalt) return null;
                 return (
                   <div style={{
@@ -4009,6 +4027,7 @@ function SettingsSurface({
   engineMode = null,
   switching = false,
   onPickMode = () => {},
+  tradingPrefs = null,
 }) {
   const [apiKey, setApiKey] = useState("");
   const [apiSecret, setApiSecret] = useState("");
@@ -4024,6 +4043,10 @@ function SettingsSurface({
   const [newUserPassword, setNewUserPassword] = useState("");
   const [addingUser, setAddingUser] = useState(false);
   const [aiKeys, setAiKeys] = useState({});
+  const [cancelOnExit, setCancelOnExit] = useState(false);
+  const [drawdownLimit, setDrawdownLimit] = useState(0);
+  const [prefsLoaded, setPrefsLoaded] = useState(false);
+  const [savingPrefs, setSavingPrefs] = useState(false);
 
   // v2.27.6: pass objects to wsSend (sendMessage JSON.stringifies + auth).
   // Double-stringify previously produced character-index payloads with no
@@ -4088,15 +4111,69 @@ function SettingsSurface({
         setStatus({ type: "error", msg: msg.error || "Account was not added" });
       }
     };
+    const onPrefs = (ev) => {
+      const msg = ev.detail || {};
+      setSavingPrefs(false);
+      if (msg.success) {
+        setCancelOnExit(msg.cancel_orders_on_exit === true);
+        const n = Number(msg.drawdown_limit_pct);
+        setDrawdownLimit(Number.isFinite(n) && n > 0 ? n : 0);
+        setPrefsLoaded(true);
+        const limit = Number.isFinite(n) && n > 0 ? `${n}%` : "off";
+        const exit = msg.cancel_orders_on_exit ? "on" : "off";
+        setStatus({
+          type: "success",
+          msg: `Trading limits saved. Drawdown limit ${limit}. Cancel on exit ${exit}.`,
+        });
+      } else {
+        setStatus({ type: "error", msg: msg.error || "Trading limits were not saved" });
+      }
+    };
     window.addEventListener("hydra_save_keys_ack", onSave);
+    window.addEventListener("hydra_save_trading_prefs_ack", onPrefs);
     window.addEventListener("hydra_change_password_ack", onPassword);
     window.addEventListener("hydra_add_user_ack", onAddUser);
     return () => {
       window.removeEventListener("hydra_save_keys_ack", onSave);
+      window.removeEventListener("hydra_save_trading_prefs_ack", onPrefs);
       window.removeEventListener("hydra_change_password_ack", onPassword);
       window.removeEventListener("hydra_add_user_ack", onAddUser);
     };
   }, []);
+
+  useEffect(() => {
+    if (prefsLoaded || !tradingPrefs) return;
+    setCancelOnExit(tradingPrefs.cancel_orders_on_exit === true);
+    const n = Number(tradingPrefs.drawdown_limit_pct);
+    setDrawdownLimit(Number.isFinite(n) && n > 0 ? n : 0);
+    setPrefsLoaded(true);
+  }, [tradingPrefs, prefsLoaded]);
+
+  const handleSaveTrading = () => {
+    setSavingPrefs(true);
+    setStatus(null);
+    const ok = wsSend({
+      type: "save_trading_prefs",
+      cancel_orders_on_exit: cancelOnExit,
+      drawdown_limit_pct: drawdownLimit > 0 ? drawdownLimit : null,
+    });
+    if (!ok) {
+      setSavingPrefs(false);
+      setStatus({ type: "error", msg: "WebSocket not connected" });
+      return;
+    }
+    setTimeout(() => {
+      setSavingPrefs((prev) => {
+        if (prev) {
+          setStatus({
+            type: "error",
+            msg: "No save_trading_prefs_ack within 8s — check WS auth/server",
+          });
+        }
+        return false;
+      });
+    }, 8000);
+  };
 
   const handleSave = (exchange) => {
     const coinbase = exchange === "coinbase";
@@ -4216,6 +4293,49 @@ function SettingsSurface({
       <h2 style={{ fontSize: "24px", fontWeight: "bold", color: COLORS.text, marginBottom: "24px" }}>Engine Settings</h2>
       
       <div style={{ display: "flex", flexDirection: "column", gap: "24px" }}>
+        <div style={{ backgroundColor: COLORS.raised, padding: "16px", borderRadius: "6px", border: `1px solid ${COLORS.panelBorder}` }}>
+          <h3 style={{ fontSize: "18px", color: COLORS.accent, fontWeight: "600", marginBottom: "8px" }}>Trading limits</h3>
+          <p style={{ fontSize: "14px", color: COLORS.textDim, marginBottom: "16px", lineHeight: 1.5 }}>
+            Both are off until you turn them on. They apply to this engine as soon as you save.
+          </p>
+          <label style={{ display: "flex", gap: "10px", alignItems: "flex-start", marginBottom: "16px", cursor: "pointer" }}>
+            <input type="checkbox" checked={cancelOnExit} onChange={e => setCancelOnExit(e.target.checked)} style={{ marginTop: 3 }} />
+            <span style={{ fontSize: "14px", color: COLORS.text, lineHeight: 1.5 }}>
+              Cancel resting orders when Hydra exits.
+              <span style={{ display: "block", color: COLORS.textDim, fontSize: "13px" }}>
+                Off leaves those orders working on Kraken after this process stops.
+              </span>
+            </span>
+          </label>
+          <div style={{ marginBottom: "8px", display: "flex", justifyContent: "space-between", gap: "12px" }}>
+            <span style={{ fontSize: "14px", color: COLORS.text }}>Drawdown limit</span>
+            <span style={{ fontSize: "14px", color: drawdownLimit > 0 ? COLORS.warn : COLORS.textDim, fontFamily: mono }}>
+              {drawdownLimit > 0 ? `${drawdownLimit}%` : "Off"}
+            </span>
+          </div>
+          <input
+            type="range"
+            min="0"
+            max="50"
+            step="5"
+            value={drawdownLimit}
+            onChange={e => setDrawdownLimit(Number(e.target.value))}
+            aria-label="Drawdown limit"
+            style={{ width: "100%", marginBottom: "8px" }}
+          />
+          <p style={{ fontSize: "13px", color: COLORS.textDim, margin: "0 0 16px", lineHeight: 1.5 }}>
+            {drawdownLimit > 0
+              ? `At ${drawdownLimit}% under the peak, Hydra sells the open book and blocks new buys. That completes the loss instead of leaving the dip unrealized.`
+              : "Off. A dip stays unrealized, and Hydra does not sell the book or stop buying because of it."}
+          </p>
+          <button onClick={handleSaveTrading} disabled={savingPrefs} style={{
+            width: "100%", padding: "8px 0", backgroundColor: `${COLORS.accent}33`, color: COLORS.accent,
+            borderRadius: "4px", fontWeight: "500", border: "none",
+            cursor: savingPrefs ? "not-allowed" : "pointer", opacity: savingPrefs ? 0.5 : 1
+          }}>
+            {savingPrefs ? "Saving..." : "Save trading limits"}
+          </button>
+        </div>
         <div style={{ backgroundColor: COLORS.raised, padding: "16px", borderRadius: "6px", border: `1px solid ${COLORS.panelBorder}` }}>
           <h3 style={{ fontSize: "18px", color: COLORS.accent, fontWeight: "600", marginBottom: "8px" }}>1. Kraken spot key</h3>
           <p style={{ fontSize: "14px", color: COLORS.textDim, marginBottom: "12px", lineHeight: 1.5 }}>

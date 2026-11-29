@@ -6,7 +6,7 @@
 
 **Regime-adaptive Kraken spot trading agent.** It detects trending, ranging and volatile markets, switches among Momentum, Mean Reversion, Grid and Defensive strategies, and places **limit post-only** orders only. A live React dashboard is included.
 
-> **Not financial advice.** Experimental research software; crypto trading can lose money, and neither backtests nor rails are guarantees. The live engine path is **capital-preservation rails** (hold-through, daily trend overlay, friction, a 15% BUY-only breaker), not a proven growth-alpha claim. Research surfaces (the S3 shadow book, heartbeat P(up)) display and shadow only; they never place orders.
+> **Not financial advice.** Experimental research software; crypto trading can lose money, and neither backtests nor rails are guarantees. The live engine path is **capital-preservation rails** (hold-through, daily trend overlay, friction; a drawdown limit only if you set one in Settings), not a proven growth-alpha claim. Research surfaces (the S3 shadow book, heartbeat P(up)) display and shadow only; they never place orders.
 
 ## Highlights
 
@@ -26,7 +26,7 @@
 | Spot only | No futures, margin or options orders |
 | Limit post-only | `--type limit --oflags post`, never market |
 | Rate limit | ≥ 2s between Kraken REST calls |
-| Drawdown | 15% → **no new BUYs**; inventory SELL still allowed |
+| Drawdown limit | Off until you set one in Settings. A set limit sells that book and blocks new buys |
 | Companion live | `HYDRA_COMPANION_LIVE_EXECUTION` default **off** |
 | Hold-through | `HYDRA_HOLD_THROUGH` default **on** |
 
@@ -110,7 +110,7 @@ Candle/Ticker WS → per pair, one of:
    trend sleeve (gate PASS): completed daily closes → ensemble → long/flat → vol-target size
    1h rails engine:          indicators → regime → strategy signal
         → hold-through + daily trend overlay (default on)
-        → friction (entries) → 15% CB (BUY only)
+        → friction (entries) → drawdown limit, only if Settings set one
         → (optional) AI brain + R1–R11 / QFE
         → Kelly size → limit post-only (kraken-cli / WSL)
         → ExecutionStream / journal / snapshot → dashboard WS :8765

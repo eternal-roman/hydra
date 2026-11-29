@@ -60,7 +60,7 @@ and cut the position when the trend breaks.**
 | Size | `equity × max_position_pct (0.40 in competition) × vm`, capped by the gross-inventory limit |
 | Re-size | Every 30 days back to the target, unless within 10%. The trim is a partial SELL. |
 | Exit | Full close when the score drops below 0.6 |
-| Catastrophe stop | 15% drawdown on an engine: it sells that pair and blocks its BUYs until the operator resets. 15% on the portfolio: new BUYs are blocked until reset; held positions keep their own exits. |
+| Catastrophe stop | Off unless Settings sets a drawdown limit (5–50%). At that percent the engine sells the open book and blocks new buys until reset. The same percent on the portfolio blocks new buys. Off leaves the dip unrealized. |
 | Not part of the plan | Intraday signals, LLM opinions, dip buying, pyramiding, leverage, discretionary entries |
 
 The engine publishes the plan for every sleeve pair in its state,

@@ -1722,8 +1722,13 @@ class HydraEngine:
         self.tick_count = 0
         self.halted = False
         self.halt_reason = ""
+        # None turns the drawdown halt off: no sell of the open book and
+        # no buy block. A bare engine copies the class 15% so backtests
+        # and the existing tests keep that limit. The agent sets this
+        # from Settings, which defaults to off.
+        self.circuit_breaker_pct: Optional[float] = float(self.CIRCUIT_BREAKER_PCT)
         # True only when this halt was armed by an unfilled buy whose
-        # pre-trade book was still under 15%. A real breach stays False.
+        # pre-trade book was still under the limit. A real breach stays False.
         self._halt_from_unfilled_buy = False
         # Set by an operator reset: the breaker's peak is re-based to the
         # equity at the first mark after it (see _rebase_peak_if_pending).
@@ -2308,11 +2313,10 @@ class HydraEngine:
         mark_peak = max(self.peak_equity, mark_equity)
         mark_dd = ((mark_peak - mark_equity) / mark_peak * 100) if mark_peak > 0 else 0.0
         defer_flatten = False
-        if self.tradable and mark_dd >= self.CIRCUIT_BREAKER_PCT:
+        limit = self.breaker_pct()
+        if self.tradable and limit is not None and mark_dd >= limit:
             self.halted = True
-            self.halt_reason = (
-                f"CIRCUIT BREAKER: drawdown {mark_dd:.1f}% >= {self.CIRCUIT_BREAKER_PCT}% limit"
-            )
+            self.halt_reason = f"CIRCUIT BREAKER: drawdown {mark_dd:.1f}% >= {limit:.1f}% limit"
             if self.position.size > 0 and self.prices:
                 defer_flatten = True
 
@@ -2367,11 +2371,9 @@ class HydraEngine:
         # reset clears it), so this does not auto-resume mid-session. The
         # reset also re-bases `peak_equity` (see _rebase_peak_if_pending),
         # so this arms again on a further 15% from the reset point.
-        if self.tradable and drawdown >= self.CIRCUIT_BREAKER_PCT:
+        if self.tradable and limit is not None and drawdown >= limit:
             self.halted = True
-            self.halt_reason = (
-                f"CIRCUIT BREAKER: drawdown {drawdown:.1f}% >= {self.CIRCUIT_BREAKER_PCT}% limit"
-            )
+            self.halt_reason = f"CIRCUIT BREAKER: drawdown {drawdown:.1f}% >= {limit:.1f}% limit"
 
         if defer_flatten and self.halted and self.position.size > 0 and self.prices:
             # Same-tick flatten. Not routed through hold-through: a TREND_UP
@@ -2399,6 +2401,24 @@ class HydraEngine:
             self.volatile_bb_mult,
             self.trend_ema_ratio,
         )
+
+    def breaker_pct(self) -> Optional[float]:
+        """Drawdown percent that sells the book and blocks buys.
+
+        None means the limit is off. A non-positive or non-finite value
+        is off too. The class constant is not read again: the instance
+        copied it at init, and Settings may have replaced it.
+        """
+        raw = getattr(self, "circuit_breaker_pct", None)
+        if raw is None:
+            return None
+        try:
+            pct = float(raw)
+        except (TypeError, ValueError):
+            return None
+        if not math.isfinite(pct) or pct <= 0:
+            return None
+        return pct
 
     def current_drawdown_pct(self) -> float:
         price = self.prices[-1] if self.prices else 0.0
@@ -2457,7 +2477,8 @@ class HydraEngine:
             return False
         if not str(self.halt_reason).startswith("CIRCUIT BREAKER:"):
             return False
-        if self.current_drawdown_pct() >= self.CIRCUIT_BREAKER_PCT:
+        limit = self.breaker_pct()
+        if limit is None or self.current_drawdown_pct() >= limit:
             return False
         self.halted = False
         self.halt_reason = ""
@@ -2470,19 +2491,20 @@ class HydraEngine:
         `pretrade_dd` is the drawdown of the buy's pre-trade snapshot at the
         current price. None means there is no resting buy to blame.
         """
-        if not self.halted:
+        limit = self.breaker_pct()
+        if not self.halted or limit is None:
             self._halt_from_unfilled_buy = False
             return
         phantom = (
             isinstance(pretrade_dd, (int, float))
             and math.isfinite(pretrade_dd)
-            and pretrade_dd < self.CIRCUIT_BREAKER_PCT
+            and pretrade_dd < limit
         )
         # `was_halted` is False on the arming tick. A resumed process is
         # already halted, so the same mark has to be recomputed while the
         # live book is still past 15% and the pre-buy book is not. A
         # recovered real breach (live book back under 15%) is left sticky.
-        if not was_halted or (phantom and self.current_drawdown_pct() >= self.CIRCUIT_BREAKER_PCT):
+        if not was_halted or (phantom and self.current_drawdown_pct() >= limit):
             self._halt_from_unfilled_buy = phantom
         elif not phantom:
             self._halt_from_unfilled_buy = False
@@ -3638,13 +3660,18 @@ class HydraEngine:
             self._peak_epoch = max(0, int(snapshot.get("peak_epoch") or 0))
         except (TypeError, ValueError):
             self._peak_epoch = 0
-        if self.halted and os.environ.get("HYDRA_RESET_CIRCUIT_BREAKER") == "1":
+        limit = self.breaker_pct()
+        if self.halted and limit is None:
+            self.halted = False
+            self.halt_reason = ""
+            self._halt_from_unfilled_buy = False
+        elif self.halted and os.environ.get("HYDRA_RESET_CIRCUIT_BREAKER") == "1":
             print(
                 f"  [ENGINE] {self.asset}: circuit breaker CLEARED by "
                 f"HYDRA_RESET_CIRCUIT_BREAKER=1 (was: {self.halt_reason[:60]}). "
                 f"New drawdown epoch: peak {self.peak_equity:.2f} is re-based to "
                 f"current equity; max drawdown {self.max_drawdown:.2f}% stays on "
-                f"record. The breaker arms again 15% below the new peak."
+                f"record. The breaker arms again {limit:.0f}% below the new peak."
             )
             self.halted = False
             self.halt_reason = ""

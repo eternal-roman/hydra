@@ -552,3 +552,109 @@ def test_snapshot_round_trip_carries_the_halt_flag_and_basis(tmp_path):
     assert saved["portfolio_drawdown"]["buy_halted"] is True
     assert saved["portfolio_drawdown"]["basis"] == "engine_books"
     assert saved["portfolio_drawdown"]["peak_usd"] == pytest.approx(3_000.0)
+
+
+def test_shutdown_leaves_orders_unless_cancel_on_exit_is_on(monkeypatch):
+    calls = []
+    monkeypatch.setattr(
+        "hydra_agent.KrakenCLI.cancel_all",
+        lambda: calls.append("cancel") or {},
+    )
+    agent = object.__new__(HydraAgent)
+    agent.paper = False
+    agent.running = True
+    agent.cancel_orders_on_exit = False
+    for name in (
+        "execution_stream",
+        "candle_stream",
+        "ticker_stream",
+        "balance_stream",
+        "book_stream",
+        "derivatives_stream",
+        "_tape_capture",
+        "backtest_pool",
+        "broadcaster",
+    ):
+        setattr(agent, name, None)
+    agent._save_snapshot = lambda: None
+
+    _quiet(agent._handle_shutdown, None, None)
+    assert calls == []
+
+    agent.cancel_orders_on_exit = True
+    agent.running = True
+    _quiet(agent._handle_shutdown, None, None)
+    assert calls == ["cancel"]
+
+
+def test_drawdown_limit_defaults_off_and_a_set_limit_arms(tmp_path):
+    from hydra_agent import load_trading_prefs, save_trading_prefs
+
+    assert load_trading_prefs(str(tmp_path)) == {
+        "cancel_orders_on_exit": False,
+        "drawdown_limit_pct": None,
+    }
+    saved = save_trading_prefs(
+        str(tmp_path), {"cancel_orders_on_exit": True, "drawdown_limit_pct": 20}
+    )
+    assert saved == {"cancel_orders_on_exit": True, "drawdown_limit_pct": 20.0}
+    assert load_trading_prefs(str(tmp_path)) == saved
+    # Outside the dial is not stored.
+    assert (
+        save_trading_prefs(
+            str(tmp_path), {"cancel_orders_on_exit": False, "drawdown_limit_pct": 80}
+        )["drawdown_limit_pct"]
+        is None
+    )
+
+    agent = _agent(tmp_path, 100.0)
+    eng = agent.engines["BTC/USD"]
+    eng.halted = True
+    eng.halt_reason = "CIRCUIT BREAKER: drawdown 20.0% >= 15.0% limit"
+    agent._portfolio_buy_halted = True
+    agent.drawdown_limit_pct = None
+    _quiet(agent._apply_drawdown_limit)
+    assert eng.halted is False
+    assert eng.circuit_breaker_pct is None
+    assert agent._portfolio_buy_halted is False
+
+    agent.drawdown_limit_pct = 20
+    agent._portfolio_peak_usd = 100.0
+    agent._portfolio_max_drawdown_pct = 0.0
+    agent._portfolio_current_drawdown_pct = 0.0
+    _quiet(agent._apply_drawdown_limit)
+    agent._note_portfolio_equity(70.0)
+    assert agent._portfolio_buy_halted is True
+    assert eng.circuit_breaker_pct == 20.0
+
+
+def test_save_trading_prefs_handler_updates_state_and_skips_disk_in_demo(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    import hydra_auth
+    from hydra_agent import PREFERENCES_FILE, parse_drawdown_limit
+
+    assert parse_drawdown_limit(True) is None
+    assert parse_drawdown_limit(False) is None
+
+    monkeypatch.setattr(
+        hydra_auth, "verify_token", lambda tok: {"sub": "op"} if tok == "t" else None
+    )
+    monkeypatch.setattr(hydra_auth, "get_user", lambda u: {"username": u, "role": "admin"})
+
+    agent = _agent(tmp_path, 100.0)
+    agent.demo = True
+    agent.drawdown_limit_pct = None
+    agent.cancel_orders_on_exit = False
+    agent.broadcaster = SimpleNamespace(latest_state={"tick": 1})
+
+    ack = _quiet(
+        agent._handle_save_trading_prefs,
+        {"jwt": "t", "cancel_orders_on_exit": True, "drawdown_limit_pct": 25},
+    )
+    assert ack == {"success": True, "cancel_orders_on_exit": True, "drawdown_limit_pct": 25.0}
+    assert agent.broadcaster.latest_state["trading_prefs"] == {
+        "cancel_orders_on_exit": True,
+        "drawdown_limit_pct": 25.0,
+    }
+    assert not os.path.exists(os.path.join(str(tmp_path), PREFERENCES_FILE))

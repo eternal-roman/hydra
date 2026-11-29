@@ -267,6 +267,66 @@ def state_dir_for_mode(paper: bool) -> str:
     return path
 
 
+PREFERENCES_FILE = "hydra_preferences.json"
+# The Settings dial. 0 is off. A number in this range sells the open book
+# and blocks new buys once the book is that far under its peak.
+DRAWDOWN_LIMIT_MIN = 5.0
+DRAWDOWN_LIMIT_MAX = 50.0
+
+
+def parse_drawdown_limit(value: Any) -> Optional[float]:
+    """A Settings drawdown limit, or None when it is off.
+
+    Missing, zero, and non-numeric values are off. A number outside
+    5–50 is rejected (None) so a bad payload cannot pick a limit the
+    dial does not offer.
+    """
+    if value is None or isinstance(value, bool) or value == "":
+        return None
+    try:
+        pct = float(value)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(pct) or pct <= 0:
+        return None
+    pct = float(round(pct))
+    if pct < DRAWDOWN_LIMIT_MIN or pct > DRAWDOWN_LIMIT_MAX:
+        return None
+    return pct
+
+
+def load_trading_prefs(directory: str) -> Dict[str, Any]:
+    """Cancel-on-exit and the drawdown limit. Both default off."""
+    prefs: Dict[str, Any] = {"cancel_orders_on_exit": False, "drawdown_limit_pct": None}
+    path = os.path.join(directory, PREFERENCES_FILE)
+    try:
+        with open(path, encoding="utf-8") as f:
+            raw = json.load(f)
+    except (OSError, json.JSONDecodeError, UnicodeError):
+        return prefs
+    if not isinstance(raw, dict):
+        return prefs
+    prefs["cancel_orders_on_exit"] = raw.get("cancel_orders_on_exit") is True
+    prefs["drawdown_limit_pct"] = parse_drawdown_limit(raw.get("drawdown_limit_pct"))
+    return prefs
+
+
+def save_trading_prefs(directory: str, prefs: Dict[str, Any]) -> Dict[str, Any]:
+    """Atomic write of the two trading limits. Returns what was stored."""
+    body = {
+        "cancel_orders_on_exit": prefs.get("cancel_orders_on_exit") is True,
+        "drawdown_limit_pct": parse_drawdown_limit(prefs.get("drawdown_limit_pct")),
+    }
+    os.makedirs(directory, exist_ok=True)
+    path = os.path.join(directory, PREFERENCES_FILE)
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(body, f, indent=2)
+        f.write("\n")
+    os.replace(tmp, path)
+    return body
+
+
 def journal_row_matches_mode(entry: Any, paper: bool) -> bool:
     """True when a persisted journal row belongs to this trading mode.
 
@@ -583,7 +643,12 @@ class HydraAgent:
             label = "daily trend sleeve" if decision.enabled else "1h rails engine"
             print(f"  [STRATEGY] {pair}: {label} — {decision.reason}")
 
-        # One engine per pair — apply tuned params if available
+        # One engine per pair — apply tuned params if available.
+        # Trading limits default off: a missing preferences file does not
+        # sell the book on a dip and does not cancel orders on exit.
+        self._trading_prefs = load_trading_prefs(self._snapshot_dir)
+        self.cancel_orders_on_exit = self._trading_prefs["cancel_orders_on_exit"] is True
+        self.drawdown_limit_pct = self._trading_prefs["drawdown_limit_pct"]
         self.engines: Dict[str, HydraEngine] = {}
         for pair in pairs:
             # Volatility thresholds are now adaptive (multiplier on median
@@ -596,6 +661,7 @@ class HydraAgent:
                 candle_interval=candle_interval,
                 trend_sleeve=self.sleeve_decisions[pair].enabled,
             )
+            self.engines[pair].circuit_breaker_pct = self.drawdown_limit_pct
             # Apply any previously learned tuned params
             tuned = self.trackers[pair].get_tunable_params()
             self.engines[pair].apply_tuned_params(tuned)
@@ -636,6 +702,8 @@ class HydraAgent:
         # Kraken failure during pair discovery cannot take sign-in down.
         host_mode = "demo" if self.demo else ("paper" if self.paper else "live")
         self.broadcaster = broadcaster or DashboardBroadcaster(port=ws_port, host_mode=host_mode)
+        if hasattr(self.broadcaster, "register_handler"):
+            self.broadcaster.register_handler("save_trading_prefs", self._handle_save_trading_prefs)
         if getattr(self.broadcaster, "host_mode", None) is None:
             # Settings refuses a second agent on this agent's state directory.
             try:
@@ -866,6 +934,7 @@ class HydraAgent:
         # Restore from snapshot if requested (never in offline --demo).
         if resume and not self.demo:
             self._load_snapshot()
+        self._announce_trading_prefs()
 
         # Merge the on-disk rolling journal into self.order_journal regardless
         # of --resume. The snapshot only holds the last 200 entries; the
@@ -894,11 +963,129 @@ class HydraAgent:
         if hasattr(sig, "SIGBREAK"):
             sig.signal(sig.SIGBREAK, self._handle_shutdown)
 
+    def _active_drawdown_limit(self) -> Optional[float]:
+        """The operator's drawdown limit, or None when that sell is off.
+
+        A shell that never loaded preferences (the breaker tests) keeps
+        PORTFOLIO_CIRCUIT_BREAKER_PCT. The live agent always sets
+        drawdown_limit_pct, and None there means off.
+        """
+        if "drawdown_limit_pct" in self.__dict__:
+            return parse_drawdown_limit(self.drawdown_limit_pct)
+        raw = getattr(self, "PORTFOLIO_CIRCUIT_BREAKER_PCT", 15.0)
+        parsed = parse_drawdown_limit(raw)
+        if parsed is not None:
+            return parsed
+        try:
+            pct = float(raw)
+        except (TypeError, ValueError):
+            return None
+        if math.isfinite(pct) and pct > 0:
+            return pct
+        return None
+
+    def _apply_drawdown_limit(self) -> None:
+        """Push the saved limit onto every engine.
+
+        Off clears a halt the old 15% rule left behind, so resume does
+        not sell the book after the operator turned the limit off.
+        Test shells that never set drawdown_limit_pct are left alone.
+        """
+        if "drawdown_limit_pct" not in self.__dict__:
+            return
+        limit = self._active_drawdown_limit()
+        self.drawdown_limit_pct = limit
+        cleared = False
+        for eng in self.engines.values():
+            eng.circuit_breaker_pct = limit
+            if limit is None and getattr(eng, "halted", False):
+                eng.halted = False
+                eng.halt_reason = ""
+                eng._halt_from_unfilled_buy = False
+                cleared = True
+        if limit is None:
+            if self._portfolio_buy_halted:
+                cleared = True
+            self._portfolio_buy_halted = False
+        else:
+            self.PORTFOLIO_CIRCUIT_BREAKER_PCT = float(limit)
+        if cleared:
+            print(
+                "  [HYDRA] Drawdown limit is off — saved halt cleared. "
+                "A dip does not sell the book."
+            )
+
+    def _announce_trading_prefs(self) -> None:
+        if "drawdown_limit_pct" not in self.__dict__:
+            return
+        limit = self._active_drawdown_limit()
+        if limit is None:
+            print("  [HYDRA] Drawdown limit off. A dip does not sell the book or block buys.")
+        else:
+            print(
+                f"  [HYDRA] Drawdown limit {limit:.0f}%. At that loss the open book "
+                "is sold and new buys stop."
+            )
+        if getattr(self, "cancel_orders_on_exit", False):
+            print("  [HYDRA] Exit will cancel resting orders.")
+        else:
+            print("  [HYDRA] Exit leaves resting orders working.")
+
+    def _handle_save_trading_prefs(self, payload: dict) -> dict:
+        """Settings write. Takes effect on the next tick and the next exit."""
+        import hydra_auth
+
+        jwt_token = payload.get("jwt")
+        if not jwt_token:
+            return {"success": False, "error": "Unauthorized"}
+        user_info = hydra_auth.verify_token(jwt_token)
+        if not user_info:
+            return {"success": False, "error": "Invalid token"}
+        caller = hydra_auth.get_user(user_info.get("sub") or "")
+        if not caller:
+            return {"success": False, "error": "User not found"}
+        cancel = payload.get("cancel_orders_on_exit") is True
+        raw_limit = payload.get("drawdown_limit_pct")
+        if raw_limit in (None, "", False, 0, 0.0):
+            limit = None
+        else:
+            limit = parse_drawdown_limit(raw_limit)
+            if limit is None:
+                return {
+                    "success": False,
+                    "error": "Drawdown limit must be from 5 to 50, or off",
+                }
+        if getattr(self, "demo", False):
+            # Demo never writes to disk (would touch .hydra-paper/).
+            saved = {
+                "cancel_orders_on_exit": cancel,
+                "drawdown_limit_pct": parse_drawdown_limit(limit),
+            }
+        else:
+            try:
+                saved = save_trading_prefs(
+                    self._snapshot_dir,
+                    {"cancel_orders_on_exit": cancel, "drawdown_limit_pct": limit},
+                )
+            except OSError as e:
+                return {"success": False, "error": f"Could not save trading limits: {e}"}
+        self.cancel_orders_on_exit = saved["cancel_orders_on_exit"]
+        self.drawdown_limit_pct = saved["drawdown_limit_pct"]
+        self._trading_prefs = saved
+        self._apply_drawdown_limit()
+        self._announce_trading_prefs()
+        bc = getattr(self, "broadcaster", None)
+        latest = getattr(bc, "latest_state", None)
+        if isinstance(latest, dict) and latest:
+            latest["trading_prefs"] = dict(saved)
+        return {"success": True, **saved}
+
     def _handle_shutdown(self, signum, frame):
-        print("\n\n  [HYDRA] Shutdown signal received. Cancelling orders, flushing snapshot...\n")
+        print("\n\n  [HYDRA] Shutdown signal received. Flushing snapshot...\n")
         self.running = False
-        # Cancel all resting limit orders on the exchange (live mode only)
-        if not self.paper:
+        # Resting orders stay on the exchange unless Settings turned this on.
+        # Paper and demo never had an exchange book to cancel.
+        if not self.paper and getattr(self, "cancel_orders_on_exit", False):
             try:
                 result = KrakenCLI.cancel_all()
                 if "error" in result:
@@ -907,6 +1094,8 @@ class HydraAgent:
                     print("  [HYDRA] All open orders cancelled.")
             except Exception as e:
                 print(f"  [HYDRA] Cancel-all failed: {e}")
+        elif not self.paper:
+            print("  [HYDRA] Resting orders left working. Cancel on exit is off.")
         # Tear down all WS stream subprocesses
         for stream, label in [
             (self.execution_stream, "ExecutionStream"),
@@ -1796,13 +1985,13 @@ class HydraAgent:
                 return value if math.isfinite(value) and value > 0 else 0.0
 
             reset_asked = os.environ.get("HYDRA_RESET_CIRCUIT_BREAKER") == "1"
+            limit = self._active_drawdown_limit()
             if reset_asked:
                 print(
                     "  [HYDRA] HYDRA_RESET_CIRCUIT_BREAKER=1 is set: every saved "
                     "halt is cleared on this start AND on each later start while "
                     "it stays set. Unset it once this start has cleared the halt."
                 )
-            cb = float(getattr(self, "PORTFOLIO_CIRCUIT_BREAKER_PCT", 15.0))
             self._portfolio_max_drawdown_pct = _pdd_number("max_pct")
             if pdd.get("basis") == PORTFOLIO_DD_BASIS:
                 self._portfolio_peak_usd = _pdd_number("peak_usd")
@@ -1815,7 +2004,9 @@ class HydraAgent:
                 # record, and stays until the operator reset; an upgrade
                 # never clears a halt by itself.
                 self._portfolio_peak_usd = 0.0
-                halted = self._portfolio_max_drawdown_pct >= cb
+                halted = limit is not None and self._portfolio_max_drawdown_pct >= limit
+            if limit is None:
+                halted = False
             # `max_pct` is a record that never falls. Arming resume on it
             # re-halted every later start after a reset, even at a new
             # equity peak; the saved flag is what carries the halt now.
@@ -1825,7 +2016,7 @@ class HydraAgent:
                     f"HYDRA_RESET_CIRCUIT_BREAKER=1 (recorded max DD "
                     f"{self._portfolio_max_drawdown_pct:.2f}%). New drawdown "
                     f"epoch: the peak restarts at current engine-book equity; "
-                    f"the recorded max stays. BUYs are blocked again 15% "
+                    f"the recorded max stays. BUYs are blocked again {limit:.0f}% "
                     f"below the new peak."
                 )
                 halted = False
@@ -1841,6 +2032,7 @@ class HydraAgent:
                     f"clear once reviewed."
                 )
             self._portfolio_buy_halted = halted
+            self._apply_drawdown_limit()
             # Carry the persisted userref floor into _userref_counter. The
             # _reseed_userref_from_history() call in __init__ will raise it
             # further if the journal reveals higher values.
@@ -6353,7 +6545,9 @@ class HydraAgent:
         self._portfolio_current_drawdown_pct = round(cur_dd, 4)
         if cur_dd > self._portfolio_max_drawdown_pct:
             self._portfolio_max_drawdown_pct = cur_dd
-        threshold = float(getattr(self, "PORTFOLIO_CIRCUIT_BREAKER_PCT", 15.0))
+        threshold = self._active_drawdown_limit()
+        if threshold is None:
+            return
         if cur_dd >= threshold:
             if not getattr(self, "_portfolio_buy_halted", False):
                 print(
@@ -6735,6 +6929,12 @@ class HydraAgent:
                 # Sticky. current_pct can recover under 15% while new BUYs
                 # stay blocked until HYDRA_RESET_CIRCUIT_BREAKER=1.
                 "buy_halted": bool(getattr(self, "_portfolio_buy_halted", False)),
+            },
+            "trading_prefs": {
+                "cancel_orders_on_exit": getattr(self, "cancel_orders_on_exit", False) is True,
+                "drawdown_limit_pct": self._active_drawdown_limit()
+                if "drawdown_limit_pct" in self.__dict__
+                else None,
             },
             "fee_tier": self._fee_tier_cache,
             "pairs": pairs_data,
