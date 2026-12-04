@@ -4,7 +4,7 @@
 # Runtime pins stay in requirements.txt (CI installs that file); this list
 # mirrors it, and tests/test_packaging.py keeps both in step.
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=84.2.1"]
 build-backend = "setuptools.build_meta"
 
 [project]
