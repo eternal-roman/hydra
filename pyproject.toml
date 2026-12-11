@@ -15,7 +15,7 @@ readme = "README.md"
 license = { text = "MIT" }
 requires-python = ">=3.11"
 dependencies = [
-    "anthropic>=2.13.0,<3.0",
+    "anthropic>=2.18.0,<3.0",
     "openai>=3.59.0,<4.0",
     "PyJWT>=2.15.1",
     "cryptography>=50.0.2",

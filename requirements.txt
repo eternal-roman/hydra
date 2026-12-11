@@ -5,7 +5,7 @@
 # that probe, but this pin is not raised here. On bcrypt 4.x, passlib logs a
 # trapped "error reading bcrypt version" from the removed __about__ attribute.
 # That log is harmless and is not why the pin exists.
-anthropic>=2.13.0,<3.0
+anthropic>=2.18.0,<3.0
 openai>=3.59.0,<4.0
 pytest>=9.2.0
 PyJWT>=2.15.1
