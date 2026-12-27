@@ -3,23 +3,18 @@
 from __future__ import annotations
 
 import contextlib
+import copy
 import inspect
 import io
-import os
 import re
 import tempfile
-import time
-import unittest
 from unittest import mock
 
 import pytest
 
 import hydra_agent
 from hydra_agent import (
-    UNCONFIRMED_PLACEMENT_GRACE_S,
     HydraAgent,
-    _apply_buy_limit_offset,
-    _buy_limit_offset_bps,
     order_reprice_settings,
     placement_outcome_unknown,
     resting_order_decision,
@@ -272,7 +267,6 @@ def _agent_order_hygiene():
     agent._books_dirty = False
     agent._userref_counter = 1000
     agent._portfolio_max_drawdown_pct = 0.0
-    agent._unconfirmed_since = {}
     agent._requery_ids = set()
     agent.execution_stream = FakeExecutionStream()
     agent.ticker_stream = FakeTickerStream([PAIR])
@@ -344,37 +338,70 @@ def test_placement_outcome_classification():
     assert not placement_outcome_unknown({"txid": ["O1"]})
 
 
-def test_an_accepted_order_survives_a_kill_before_the_tick_ends():
+@pytest.mark.parametrize("reply", ["accepted", "killed while sending"])
+def test_an_order_survives_a_kill_before_the_tick_ends(reply):
     agent = _agent_order_hygiene()
-    accepted = {"txid": ["OID-KILLED"]}
+
+    def send(args, **_kw):
+        if reply == "accepted" or "--validate" in args:
+            return {"txid": ["OID-KILLED"]}
+        raise KeyboardInterrupt
+
     with (
         mock.patch("hydra_agent.time.sleep"),
-        mock.patch.object(KrakenCLI, "_run", return_value=accepted),
+        mock.patch.object(KrakenCLI, "_run", side_effect=send),
         mock.patch.object(agent, "_save_snapshot") as snapshot,
+        contextlib.suppress(KeyboardInterrupt),
     ):
-        assert _place_buy(agent) is True
+        _place_buy(agent)
     snapshot.assert_not_called()  # another pair may hold a trade not placed yet
 
-    # Killed here: no checkpoint ran. The restart has only the journal file.
+    # Killed here: no checkpoint ran. The restart has the journal file, and a
+    # snapshot that may still show the row without its order id.
     restarted = _agent_order_hygiene()
     restarted._snapshot_dir = agent._snapshot_dir
+    older = copy.deepcopy(agent.order_journal[-1])
+    older["order_ref"]["order_id"] = None
+    restarted.order_journal = [older]
     restarted._merge_order_journal()
-    eng = restarted.engines[PAIR]
-    assert restarted._resting_entry(PAIR)["order_ref"]["order_id"] == "OID-KILLED"
-    amount = restarted.order_journal[-1]["intent"]["amount"]
+    (row,) = restarted.order_journal
+    amount, userref = row["intent"]["amount"], row["order_ref"]["order_userref"]
+    fill = {"status": "closed", "vol_exec": str(amount), "price": "179.9", "userref": userref}
 
     def query(args, **_kw):
-        fill = {"status": "closed", "vol_exec": str(amount), "price": "179.9", "fee": "0"}
-        return {"OID-KILLED": fill}
+        return {
+            "open-orders": {"open": {}},
+            "closed-orders": {"closed": {"OID-KILLED": fill}},
+            "query-orders": {"OID-KILLED": fill},
+        }[args[0]]
 
     with (
         mock.patch("hydra_agent.time.sleep"),
+        mock.patch("hydra_agent.UNCONFIRMED_PLACEMENT_GRACE_S", 0),
         mock.patch.object(KrakenCLI, "_run", side_effect=query),
     ):
         restarted._reconcile_stale_placed()
+        restarted._resolve_unconfirmed_placements()
+        restarted._requery_stale_placed(1)
+    eng = restarted.engines[PAIR]
     assert eng.position.size == pytest.approx(amount)  # booked once
     assert eng.position.avg_entry == pytest.approx(179.9)
     assert restarted._resting_entry(PAIR) is None
+
+
+def test_a_refused_order_leaves_no_row_for_a_restart():
+    agent = _agent_order_hygiene()
+    refused = {"error": "EOrder:Insufficient funds", "error_category": "api"}
+    with (
+        mock.patch("hydra_agent.time.sleep"),
+        mock.patch.object(KrakenCLI, "_run", side_effect=[{}, refused]),
+    ):
+        assert _place_buy(agent) is False
+    assert [r["lifecycle"]["state"] for r in agent.order_journal] == ["PLACEMENT_FAILED"]
+    restarted = _agent_order_hygiene()
+    restarted._snapshot_dir = agent._snapshot_dir
+    restarted._merge_order_journal()
+    assert restarted.order_journal == []
 
 
 def test_timeout_keeps_a_blocking_row_and_never_double_places():
@@ -426,6 +453,7 @@ def test_stream_names_the_order_and_its_fill_is_applied():
     agent._resolve_unconfirmed_placements()
     assert row["order_ref"]["order_id"] == "OREAL"
     assert "unconfirmed" not in row["lifecycle"]
+    row["decision"]["strategy"] = "TREND"
     stream.inject_event(
         {
             "order_id": "OREAL",
@@ -441,6 +469,7 @@ def test_stream_names_the_order_and_its_fill_is_applied():
         agent._apply_execution_event(ev)
     assert row["lifecycle"]["state"] == "FILLED"
     assert eng.position.avg_entry == pytest.approx(179.5)
+    assert eng._trend_sized_day == eng._today()  # the fill starts the 30-day clock
 
 
 def test_terminal_event_finds_a_row_that_still_has_no_txid():
@@ -470,74 +499,33 @@ def test_terminal_event_finds_a_row_that_still_has_no_txid():
     assert agent.engines[PAIR].position.size == 0.0
 
 
-def test_silence_through_the_grace_window_means_not_accepted():
-    """A quiet stream that was up for the whole grace window rejects.
-
-    The clock stays above zero. Subtracting the grace window from a live
-    monotonic() is non-positive on a freshly booted CI runner, and a
-    non-positive stream start is the unset-start sentinel, so the row
-    correctly stays PLACED.
-    """
+@pytest.mark.parametrize(
+    "answer, txid, state",
+    [
+        ({"open": {"OREAL": {"userref": 1001}}}, "OREAL", "PLACED"),
+        ({"open": {}, "closed": {}}, None, "REJECTED"),
+        ({"open": {"OTHER": {"userref": 5}}}, None, "PLACED"),
+        ({"error": "network"}, None, "PLACED"),
+    ],
+    ids=["live", "never arrived", "someone else's", "unreachable"],
+)
+def test_a_lost_reply_is_settled_by_asking_kraken(answer, txid, state):
     agent = _agent_order_hygiene()
-    stream = agent.execution_stream
-    clock = {"t": UNCONFIRMED_PLACEMENT_GRACE_S + 1_000.0}
-
-    def monotonic():
-        return clock["t"]
-
-    placed = []
     with (
         mock.patch("hydra_agent.time.sleep"),
-        mock.patch("hydra_agent.time.monotonic", side_effect=monotonic),
-        mock.patch.object(KrakenCLI, "_run", side_effect=_timeout_run(placed)),
+        mock.patch.object(KrakenCLI, "_run", side_effect=_timeout_run([])),
     ):
-        stream._started_at = monotonic() - 10.0
         _place_buy(agent)
-        uref = placed[0]
-        row = agent.order_journal[-1]
-        agent._resolve_unconfirmed_placements()
-        assert row["lifecycle"]["state"] == "PLACED"
-        clock["t"] += UNCONFIRMED_PLACEMENT_GRACE_S + 1.0
-        agent._resolve_unconfirmed_placements()
-    assert row["lifecycle"]["state"] == "REJECTED"
-    assert agent.engines[PAIR].position.size == 0.0
-    assert agent._resting_entry(PAIR) is None
-    assert not stream.is_tracking(userref=uref)
-
-
-def test_a_stream_restart_inside_the_window_keeps_the_row_blocking():
-    agent = _agent_order_hygiene()
-    stream = agent.execution_stream
-    placed = []
+        agent._resolve_unconfirmed_placements()  # too soon: the fake refuses a query
+    row = agent.order_journal[-1]
+    row["placed_at"] = "2026-01-01T00:00:00+00:00"
     with (
         mock.patch("hydra_agent.time.sleep"),
-        mock.patch.object(KrakenCLI, "_run", side_effect=_timeout_run(placed)),
+        mock.patch.object(KrakenCLI, "_run", return_value=answer),
     ):
-        _place_buy(agent)
-    uref = placed[0]
-    agent._unconfirmed_since[uref] -= UNCONFIRMED_PLACEMENT_GRACE_S + 1.0
-    stream._started_at = time.monotonic()  # (re)connected after the send
-    agent._resolve_unconfirmed_placements()
-    assert agent.order_journal[-1]["lifecycle"]["state"] == "PLACED"
-
-
-def test_restored_unconfirmed_row_is_held_and_warned_once(capsys):
-    agent = _agent_order_hygiene()
-    agent.order_journal.append(
-        {
-            "pair": PAIR,
-            "side": "BUY",
-            "placed_at": "2026-10-01T00:00:00+00:00",
-            "intent": {"amount": 0.1, "paper": False},
-            "order_ref": {"order_userref": 4242, "order_id": None},
-            "lifecycle": {"state": "PLACED", "unconfirmed": True},
-        }
-    )
-    agent._resolve_unconfirmed_placements()
-    agent._resolve_unconfirmed_placements()
-    out = capsys.readouterr().out
-    assert out.count("carried over from an earlier session") == 1
-    assert agent.order_journal[-1]["lifecycle"]["state"] == "PLACED"
+        agent._resolve_unconfirmed_placements()
+    assert (row["lifecycle"]["state"], row["order_ref"]["order_id"]) == (state, txid)
+    assert (agent.engines[PAIR].position.size > 0) == (state == "PLACED")
 
 
 def test_duplicate_terminal_event_is_ignored():
@@ -683,76 +671,6 @@ def test_reprice_settings_parse_defensively(monkeypatch):
     monkeypatch.setenv("HYDRA_ORDER_REPRICE_S", "nan")
     monkeypatch.setenv("HYDRA_ORDER_REPRICE_BPS", "-3")
     assert order_reprice_settings() == (900.0, 15.0)
-
-
-def test_txid_less_success_is_adopted_from_the_stream_never_rejected():
-    agent = _agent_order_hygiene()
-    stream = agent.execution_stream
-    stream._started_at = time.monotonic() - 1000.0
-
-    def fake_run(args, timeout=20, retries=None):
-        if args[:2] == ["order", "buy"]:
-            if "--validate" in args:
-                return {"descr": {"order": "validated"}}
-            return {"descr": {"order": "buy"}}  # success, but no txid
-        raise AssertionError(f"unexpected CLI call {args}")
-
-    with (
-        mock.patch("hydra_agent.time.sleep"),
-        mock.patch.object(KrakenCLI, "_run", side_effect=fake_run),
-    ):
-        assert _place_buy(agent) is True
-    row = agent.order_journal[-1]
-    uref = row["order_ref"]["order_userref"]
-    assert row["order_ref"]["order_id"] is None
-    assert row["lifecycle"]["accepted_without_txid"] is True
-    agent._resolve_unconfirmed_placements()  # silent stream: hold, never reject
-    assert row["lifecycle"]["state"] == "PLACED"
-    stream.inject_event({"order_id": "OLATE", "order_userref": uref, "order_status": "new"})
-    stream.drain_events()
-    agent._resolve_unconfirmed_placements()
-    assert row["order_ref"]["order_id"] == "OLATE"
-    assert "accepted_without_txid" not in row["lifecycle"]
-
-
-# ── buy limit offset ──
-# Tests for the regime-gated BUY limit offset (hydra_agent).
-
-
-class BuyLimitOffsetBpsTests(unittest.TestCase):
-    def setUp(self):
-        os.environ.pop("HYDRA_BUY_OFFSET_DISABLED", None)
-
-    # ── Table lookup correctness ─────────────────────────────────
-
-    # ── No-offset regimes (the caveat — avoid missing fills) ─────
-
-    # ── Safe fallbacks ───────────────────────────────────────────
-
-    def test_none_regime_returns_zero(self):
-        self.assertEqual(_buy_limit_offset_bps("SOL/USD", None), 0)
-
-    # ── Env-flag kill switch ─────────────────────────────────────
-
-    def test_env_flag_disables_offset(self):
-        os.environ["HYDRA_BUY_OFFSET_DISABLED"] = "1"
-        try:
-            self.assertEqual(_buy_limit_offset_bps("SOL/USD", "TREND_DOWN"), 0)
-        finally:
-            os.environ.pop("HYDRA_BUY_OFFSET_DISABLED", None)
-
-
-class ApplyBuyLimitOffsetTests(unittest.TestCase):
-    def setUp(self):
-        os.environ.pop("HYDRA_BUY_OFFSET_DISABLED", None)
-
-    def test_sol_usd_trend_down_drops_price_by_20bps(self):
-        # SOL/USD price_decimals=2 -> rounds to 2dp
-        bid = 200.00
-        adj, bps = _apply_buy_limit_offset("SOL/USD", bid, "TREND_DOWN")
-        # 200.00 * (1 - 0.0020) = 199.60
-        self.assertEqual(bps, 20)
-        self.assertAlmostEqual(adj, 199.60, places=2)
 
 
 # ── rest floor spacing ──

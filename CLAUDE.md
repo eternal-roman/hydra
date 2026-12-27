@@ -34,7 +34,7 @@ rest. One fact lives in one place; link to it.
 - kraken-cli is pinned to v0.4.1. Windows runs it through WSL
   (`HYDRA_WSL_DISTRO`), Linux and macOS from PATH.
 - Dashboard WS :8765, Vite :3000 (strict port). Python 3.11+.
-- **Version pin:** v2.38.0
+- **Version pin:** v2.38.1
 
 ## Never break (HIGH severity)
 
@@ -50,8 +50,8 @@ Mechanism and history: `.claude/rules/execution.md`, `derivatives.md`,
 - One resting order per pair. An ambiguous placement stays `PLACED`, never
   `PLACEMENT_FAILED`. Fills replay at the exchange's average price.
 - Never cancel an order Hydra did not place: no cancel-all, no exchange-side
-  timer. Exits and crashes leave resting orders alone; an accepted order is on
-  disk before the next one is placed, so a restart finds it.
+  timer. Exits and crashes leave resting orders alone; an order is on disk
+  before it is sent, so a restart finds it.
 
 **Decisions**
 - A pair with 210 completed daily closes trades the daily trend alone. The AI,

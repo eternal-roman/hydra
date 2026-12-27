@@ -23,11 +23,13 @@ Each line is the rule, then the mechanism or the failure behind it.
   pair.** Its reasons start with `TREND:`. `execute_signal` refuses any other
   signal on such a pair, and `_route_phase2` sends it past the AI, R1–R11 and
   the coordinator (`state["decision_layer"] = "daily_trend"`).
-- **Only completed UTC days count** (`_completed_daily_closes`). The forming
+- **Only completed UTC days count** (`daily_closes`). The forming
   day used to flip a decision and flip it back.
 - **Not warm means no entries, and every exit.** `intraday_entries=False` on
-  live engines keeps hourly signals from opening. Daily closes seed at boot
-  from Kraken 1440m bars and persist in the snapshot.
+  live engines keeps hourly signals from opening.
+- **Daily closes come from Kraken's 1440m bars** at boot and once per UTC day,
+  retried every tick (`_refresh_daily_closes`). Streamed candles alone left a
+  wrong or missing close when the computer slept across midnight.
 - **`_trend_sized_day` moves only when a re-size fills.** A rolled back or
   partial one is still owed.
 - **`is_protected_flatten_reason`** covers `hold_through:force_flatten`,
@@ -43,8 +45,8 @@ Each line is the rule, then the mechanism or the failure behind it.
 - **Entry controls never gate exits.** `tradable=False` comes from the quote
   balance, which a sell does not spend. Gating exits on it stranded coins.
 - **An exit or a crash leaves resting orders on the book.** There is no
-  exchange-side timer. `_place_order` writes the rolling journal as soon as
-  Kraken accepts, and `_reconcile_stale_placed` picks the order up at restart.
+  exchange-side timer. `_place_order` writes the rolling journal before it
+  sends and again on the reply, so a restart always finds the order.
   Do not save the snapshot there: another pair may hold an unplaced trade.
 
 **Rules and the AI (trend switched off only)**
@@ -76,9 +78,11 @@ Each line is the rule, then the mechanism or the failure behind it.
   restore an older snapshot. An opposite signal cancels the resting order and
   places nothing that tick.
 - **An ambiguous placement stays `PLACED`** with `lifecycle.unconfirmed`,
-  tracked by `userref`, until the stream adopts its txid or
-  `UNCONFIRMED_PLACEMENT_GRACE_S` passes on a healthy stream. Rolling back
-  placed the order twice.
+  tracked by `userref`. The stream names it, or after
+  `UNCONFIRMED_PLACEMENT_GRACE_S` Kraken is asked (`KrakenCLI.find_order`).
+  Only Kraken's answer that it has no such order rejects the row. A silent
+  stream proves nothing: kraken-cli reconnects by itself, so it looks healthy
+  offline, and trusting it bought twice.
 - **A left-behind order is re-priced** (`_reprice_stale_resting`): older than
   `HYDRA_ORDER_REPRICE_S` and `HYDRA_ORDER_REPRICE_BPS` from the touch.
 - **Fills replay.** A terminal fill restores `pre_trade_snapshot` and replays

@@ -130,9 +130,8 @@ _AMBIGUOUS_PLACEMENT_CATEGORIES = frozenset(
         "parse",
     }
 )
-# An unconfirmed placement is declared never-accepted only after the
-# execution stream has been connected, without a restart, for this long since
-# the send and has reported nothing for its userref.
+# How long the execution stream has to name an order whose placement reply was
+# lost before Kraken is asked for it.
 UNCONFIRMED_PLACEMENT_GRACE_S = 180.0
 # Working orders whose terminal event never arrived are re-queried by txid.
 STALE_PLACED_REQUERY_S = 1800.0
@@ -345,60 +344,6 @@ _DEMO_SEED_PRICES: Dict[str, float] = {
     "ZEC/USD": 500.0,
 }
 
-# ═══════════════════════════════════════════════════════════════
-# Regime-gated BUY limit offset
-# ═══════════════════════════════════════════════════════════════
-#
-# Empirical analysis of 200 recent fills (15m candles, post-fill min-low
-# over [t, t+1h]) showed that BUYs landed before the local low at
-# materially different rates per (base, quote_class, regime):
-#
-#   pair       median 1h DD    %went_lower
-#   BTC/USD    -0.33%          93%
-#   SOL/BTC    -0.15%          80%
-#   SOL/USD    -0.63%          100%   <-- structural early-fire
-#
-# The fix rests BUY limits below the live bid by a regime-gated offset,
-# so the order waits for the dip rather than filling on first touch.
-# RANGING and TREND_UP keep offset=0 to avoid missing fills in chop or
-# rallies (the "caveat" — calibration sample was a downtrend window).
-#
-# Keys: (base_asset, quote_class, regime). quote_class collapses
-# USD/USDC/USDT -> "STABLE" via STABLE_QUOTES; non-stable BTC quote
-# stays "BTC". Missing key -> 0 bps (safe fallback).
-_BUY_LIMIT_OFFSET_BPS: Dict[tuple, int] = {
-    # PR-C / C5: offsets re-calibrated against post-only fill rate on
-    # 15m tape (audit 2026-07-10). Prior 65–90 bps on SOL/STABLE dropped
-    # realistic fill rate to ~0.5% while the engine still booked full size
-    # at close — capital lock + false inventory. Cap offsets so post-only
-    # fill probability remains material (~15–25 bps).
-    # BTC on stable quote: NO offset (fills already at local floor).
-    ("SOL", "BTC", "VOLATILE"): 10,
-    ("SOL", "BTC", "TREND_DOWN"): 15,
-    ("SOL", "STABLE", "VOLATILE"): 15,
-    ("SOL", "STABLE", "TREND_DOWN"): 20,
-}
-
-
-def _buy_limit_offset_bps(pair: str, regime: Optional[str]) -> int:
-    """Return basis points to drop below the live bid for a BUY limit.
-
-    Returns 0 (no offset) when:
-      - regime is RANGING or TREND_UP (avoid missing fills in chop/rallies)
-      - pair / regime combination is not in the offset table
-      - regime is None or unknown
-
-    Disabled at runtime via env flag HYDRA_BUY_OFFSET_DISABLED=1.
-    """
-    if os.environ.get("HYDRA_BUY_OFFSET_DISABLED") == "1":
-        return 0
-    if not regime or "/" not in pair:
-        return 0
-    base, quote = pair.split("/", 1)
-    base = base.upper()
-    quote_class = "STABLE" if quote.upper() in STABLE_QUOTES else quote.upper()
-    return _BUY_LIMIT_OFFSET_BPS.get((base, quote_class, regime), 0)
-
 
 def resting_order_decision(
     resting_side: Optional[str],
@@ -422,23 +367,6 @@ def resting_order_decision(
     if want not in ("BUY", "SELL") or want == side:
         return "skip"
     return "cancel"
-
-
-def _apply_buy_limit_offset(pair: str, bid: float, regime: Optional[str]) -> tuple:
-    """Apply the regime-gated offset to a live bid.
-
-    Returns (adjusted_price, bps_applied). adjusted_price is rounded to
-    the pair's native price_decimals via KrakenCLI._format_price (which
-    is also the formatter the order endpoint uses).
-    """
-    bps = _buy_limit_offset_bps(pair, regime)
-    if bps <= 0 or bid <= 0:
-        return bid, 0
-    raw = bid * (1.0 - bps / 10000.0)
-    # Round through the registry so we never produce a price the
-    # exchange will reject for over-precision.
-    formatted = KrakenCLI._format_price(pair, raw)
-    return float(formatted), bps
 
 
 def _is_protected_flatten(state: dict) -> bool:
@@ -527,15 +455,14 @@ class HydraAgent:
         # still in flight. A failed attempt is not recorded, so the next
         # tick retries.
         self._cancel_sent_ids: set = set()
-        # userref -> monotonic send time of placements whose CLI reply was
-        # lost (see _track_unconfirmed_placement); txids to re-query because
-        # a cancel came back "Unknown order" (see _requery_stale_placed).
-        self._unconfirmed_since: Dict[int, float] = {}
+        # Txids to re-query because a cancel came back "Unknown order"
+        # (see _requery_stale_placed).
         self._requery_ids: set = set()
         # A fill or cancel rewrites a journal row in place. Length does not
         # change, so the snapshot cadence would keep the pre-fill engine
         # book until the next new order or the periodic save.
         self._books_dirty: bool = False
+        self._daily_loaded: Dict[str, int] = {}  # pair -> UTC day of its daily bars
         # Paper (and demo) state lives in its own directory. The companion
         # launcher runs --paper from the production directory, and paper used
         # to write hydra_session_snapshot.json / hydra_order_journal.json /
@@ -1385,7 +1312,7 @@ class HydraAgent:
         if getattr(self, "demo", False):
             return
         filtered_journal = self._journal_for_persistence(limit=None)
-        if not filtered_journal:
+        if not self.order_journal:
             return
         rolling_file = os.path.join(self._snapshot_dir, "hydra_order_journal.json")
         rolling_tmp = rolling_file + ".tmp"
@@ -1734,9 +1661,9 @@ class HydraAgent:
              for manual trades placed outside Hydra.  Consumed and
              deleted after merge so entries are ingested exactly once.
 
-        Dedup key is (placed_at, order_id) when a Kraken order_id is
-        available, else (placed_at, pair, side, intent.amount) — precise
-        enough because placed_at has microsecond resolution.
+        Dedup key is (placed_at, userref or order_id), else (placed_at, pair,
+        side, intent.amount). The userref comes first because a row gains its
+        order_id later, and would otherwise count as a second order.
 
         Conflict policy: on duplicate key, the on-disk file wins.
         After the merge, the next _save_snapshot rewrites the snapshot
@@ -1746,9 +1673,11 @@ class HydraAgent:
         def _key(entry):
             t = entry.get("placed_at", "")
             ref = entry.get("order_ref") or {}
-            order_id = ref.get("order_id") if isinstance(ref, dict) else None
-            if order_id:
-                return (t, order_id)
+            known = (
+                ref.get("order_userref") or ref.get("order_id") if isinstance(ref, dict) else None
+            )
+            if known:
+                return (t, known)
             intent = entry.get("intent") or {}
             return (
                 t,
@@ -1902,19 +1831,7 @@ class HydraAgent:
         else:
             print("\n  [HYDRA] Warming up with historical candles...")
             for pair in self.pairs:
-                # Daily seed FIRST (trend overlay: ~720 daily bars warm the
-                # sma200 immediately), then intraday bars refine today's
-                # close. Fail-soft: without the seed the overlay reports
-                # None and the rails run exactly as pre-overlay.
-                daily = KrakenCLI.ohlc(pair, interval=1440)
-                if daily:
-                    self.engines[pair].seed_daily_closes(daily)
-                    score = self.engines[pair].daily_trend_score()
-                    print(
-                        f"  [HYDRA] {pair}: {len(daily)} daily bars seeded "
-                        f"(trend score: {score if score is not None else 'warming'})"
-                    )
-                time.sleep(2)  # Respect rate limits
+                self._refresh_daily_closes(pair)
                 candles = KrakenCLI.ohlc(pair, interval=self.candle_interval)
                 if candles:
                     for c in candles[-200:]:
@@ -2706,6 +2623,28 @@ class HydraAgent:
             last = self._demo_prices[pair]
             print(f"  [HYDRA] {pair}: {n} synthetic candles, last price: {last:,.6g}")
 
+    def _refresh_daily_closes(self, pair: str) -> None:
+        """Take Kraken's own daily bars once per UTC day, retrying each tick.
+
+        Streamed candles leave a wrong or missing close when the computer
+        sleeps or the feed drops across midnight, and the trend would carry
+        that hole for months.
+        """
+        today = int(time.time() // 86400)
+        if self._daily_loaded.get(pair) == today:
+            return
+        daily = KrakenCLI.ohlc(pair, interval=1440)
+        time.sleep(KRAKEN_REST_FLOOR_S)
+        if not daily:
+            return
+        self.engines[pair].seed_daily_closes(daily)
+        self._daily_loaded[pair] = today
+        score = self.engines[pair].daily_trend_score()
+        print(
+            f"  [HYDRA] {pair}: {len(daily)} daily bars loaded "
+            f"(trend score: {score if score is not None else 'warming'})"
+        )
+
     def _fetch_and_tick(self, pair: str) -> Optional[dict]:
         """Phase 1: Fetch latest data and run engine tick.
 
@@ -2727,6 +2666,7 @@ class HydraAgent:
             engine.ingest_candle(self._make_synthetic_candle(pair, advance=True))
             candle_ingested = True
         else:
+            self._refresh_daily_closes(pair)
             # Try WS candle stream first (no API call, no rate-limit sleep)
             ws_candle = (
                 self.candle_stream.latest_candle(pair) if self.candle_stream.healthy else None
@@ -3712,6 +3652,7 @@ class HydraAgent:
                 "summary": ai.get("summary"),
             }
         book = state.get("order_book") if isinstance(state, dict) else None
+        closes = self.engines[pair].daily_closes()
         book_mod = book.get("confidence_modifier") if isinstance(book, dict) else None
         return {
             "placed_at": datetime.now(timezone.utc).isoformat(),
@@ -3720,6 +3661,7 @@ class HydraAgent:
             "intent": {
                 "amount": trade["amount"],
                 "limit_price": trade.get("price"),
+                "daily_close": closes[-1] if closes else None,
                 # v2.15.0: paper mode now also records limit+post-only so
                 # harness drift tests can enforce post-only across modes.
                 "post_only": True,
@@ -3948,15 +3890,7 @@ class HydraAgent:
             return False
 
         limit_price = ticker["bid"] if action == "buy" else ticker["ask"]
-        # Regime-gated BUY offset: rest BUY limits below the live bid in
-        # downtrend/volatile regimes to wait for the dip instead of filling
-        # on first touch. SELL stays at raw ask. See _BUY_LIMIT_OFFSET_BPS.
-        offset_bps = 0
-        if action == "buy":
-            regime = state.get("regime") if isinstance(state, dict) else None
-            limit_price, offset_bps = _apply_buy_limit_offset(pair, limit_price, regime)
         entry["intent"]["limit_price"] = limit_price
-        entry["intent"]["buy_offset_bps"] = offset_bps
 
         # ─── Validate ───
         time.sleep(KRAKEN_REST_FLOOR_S)
@@ -3979,10 +3913,6 @@ class HydraAgent:
         fresh_ticker = self.ticker_stream.latest_ticker(pair) or {}
         if "error" not in fresh_ticker and "bid" in fresh_ticker:
             limit_price = fresh_ticker["bid"] if action == "buy" else fresh_ticker["ask"]
-            if action == "buy":
-                regime = state.get("regime") if isinstance(state, dict) else None
-                limit_price, offset_bps = _apply_buy_limit_offset(pair, limit_price, regime)
-                entry["intent"]["buy_offset_bps"] = offset_bps
             entry["intent"]["limit_price"] = limit_price
 
         # ─── Place for real ───
@@ -3992,6 +3922,16 @@ class HydraAgent:
         # (Mock-mode harness patches time.sleep to a no-op, so this is free in CI.)
         time.sleep(KRAKEN_REST_FLOOR_S)
         userref = self._next_userref()
+        # On disk before it is sent: nothing else remembers an order when the
+        # process dies before Kraken's reply, and the restart would buy again.
+        # The snapshot waits for the end of the tick, because another pair's
+        # engine may already have booked a trade that is not placed yet.
+        entry["order_ref"] = {"order_userref": userref, "order_id": None}
+        entry["lifecycle"]["unconfirmed"] = True
+        self.order_journal.append(entry)
+        journal_index = len(self.order_journal) - 1
+        self._books_dirty = True
+        self._persist_rolling_journal()
         print(
             f"  [TRADE] Placing {action_upper} {amount:.8f} {pair} @ {limit_price} "
             f"(limit post-only, userref={userref})..."
@@ -4001,48 +3941,32 @@ class HydraAgent:
         else:
             result = KrakenCLI.order_sell(pair, amount, price=limit_price, userref=userref)
 
-        if "error" in result:
-            if placement_outcome_unknown(result):
-                return self._track_unconfirmed_placement(
-                    pair,
-                    entry,
-                    userref=userref,
-                    amount=amount,
-                    side=action_upper,
-                    pre_trade_snap=pre_trade_snap,
-                    result=result,
-                )
+        order_id = None
+        if "error" not in result:
+            order_id = result.get("txid", result.get("result", {}).get("txid"))
+            if isinstance(order_id, list):
+                order_id = order_id[0] if order_id else None
+            print(f"  [TRADE] PLACED: {action_upper} {amount:.8f} {pair} | order_id: {order_id}")
+        elif placement_outcome_unknown(result):
+            # It may be live. Rolling back here would place it a second time.
+            print(
+                f"  [TRADE] {pair} {action_upper}: placement outcome UNKNOWN "
+                f"({describe_error(result) or result['error']}) — holding {pair} "
+                f"until userref {userref} is resolved"
+            )
+        else:
             print(f"  [TRADE] FAILED: {result['error']}")
             self._finalize_failed_entry(
                 entry,
                 terminal_reason=f"placement_error:{result['error']}",
             )
+            self._persist_rolling_journal()
             return False
 
-        # ─── Accepted: extract order_id, register with stream, append PLACED ───
-        order_id = result.get("txid", result.get("result", {}).get("txid", "unknown"))
-        if isinstance(order_id, list):
-            order_id = order_id[0] if order_id else "unknown"
-        print(f"  [TRADE] PLACED: {action_upper} {amount:.8f} {pair} | order_id: {order_id}")
-
-        no_txid = not order_id or order_id == "unknown"
-        entry["order_ref"] = {"order_userref": userref, "order_id": None if no_txid else order_id}
-        if no_txid:
-            # Accepted, but unaddressable until the execution stream names it
-            # by userref. Never auto-declared "not accepted" — Kraken said yes.
-            lifecycle = entry.setdefault("lifecycle", {})
-            lifecycle["unconfirmed"] = True
-            lifecycle["accepted_without_txid"] = True
-        self.order_journal.append(entry)
-        journal_index = len(self.order_journal) - 1
-        # A new working order changes the book; at the journal cap the length
-        # no longer grows, so mark it rather than rely on the length test.
-        self._books_dirty = True
-        # On disk before anything else runs: nothing cancels an order that a
-        # killed process forgot, and the restart would buy a second time. The
-        # snapshot waits for the end of the tick, because another pair's
-        # engine may already have booked a trade that is not placed yet.
-        self._persist_rolling_journal()
+        if order_id:
+            entry["order_ref"]["order_id"] = order_id
+            entry["lifecycle"].pop("unconfirmed")
+            self._persist_rolling_journal()
 
         # Register with the execution stream so WS events can finalize this
         # order's lifecycle on subsequent ticks. With no txid the stream
@@ -4139,8 +4063,8 @@ class HydraAgent:
         return True
 
     def _finalize_failed_entry(self, entry: Dict[str, Any], *, terminal_reason: str) -> None:
-        """Patch a journal entry to PLACEMENT_FAILED and append it. Used
-        for pre-exchange failures (ticker/validate/placement rejected)."""
+        """Mark a row PLACEMENT_FAILED: it never became an order (no ticker,
+        failed validation, or placement rejected)."""
         entry["lifecycle"] = {
             "state": "PLACEMENT_FAILED",
             "vol_exec": 0.0,
@@ -4150,61 +4074,10 @@ class HydraAgent:
             "terminal_reason": terminal_reason,
             "exec_ids": [],
         }
-        self.order_journal.append(entry)
+        if not (self.order_journal and self.order_journal[-1] is entry):
+            self.order_journal.append(entry)
 
     # ───────── unconfirmed placements, stuck rows, stale working orders ─────────
-
-    def _track_unconfirmed_placement(
-        self,
-        pair: str,
-        entry: Dict[str, Any],
-        *,
-        userref: int,
-        amount: float,
-        side: str,
-        pre_trade_snap: Any,
-        result: dict,
-    ) -> bool:
-        """Keep a placement whose outcome is unknown as a blocking PLACED row.
-
-        The CLI failed after the order may have reached Kraken (timeout,
-        empty or unparseable reply). Marking it PLACEMENT_FAILED rolled the
-        engine back and unblocked the pair, so the next tick placed the same
-        order again — two live orders, double exposure, and a fill the
-        stream dropped as "not ours". Instead the row stays PLACED with no
-        txid, the engine keeps its optimistic book, and the stream tracks
-        the userref until it names the order or the grace window proves
-        Kraken never took it (`_resolve_unconfirmed_placements`).
-        """
-        why = describe_error(result) or str(result.get("error"))
-        print(
-            f"  [TRADE] {pair} {side}: placement outcome UNKNOWN ({why}) — "
-            f"holding {pair} until userref {userref} is resolved"
-        )
-        entry["order_ref"] = {"order_userref": userref, "order_id": None}
-        lifecycle = entry.setdefault("lifecycle", {})
-        lifecycle["state"] = "PLACED"
-        lifecycle["unconfirmed"] = True
-        lifecycle["unconfirmed_reason"] = why
-        self.order_journal.append(entry)
-        journal_index = len(self.order_journal) - 1
-        since = getattr(self, "_unconfirmed_since", None)
-        if since is None:
-            since = self._unconfirmed_since = {}
-        since[int(userref)] = time.monotonic()
-        self._books_dirty = True
-        self._persist_rolling_journal()
-        self.execution_stream.register(
-            order_id=None,
-            userref=userref,
-            journal_index=journal_index,
-            pair=pair,
-            side=side,
-            placed_amount=amount,
-            engine_ref=self.engines[pair],
-            pre_trade_snapshot=pre_trade_snap,
-        )
-        return True
 
     def _terminal_event_for(
         self,
@@ -4246,91 +4119,53 @@ class HydraAgent:
         }
 
     def _resolve_unconfirmed_placements(self) -> None:
-        """Adopt the txid of an unconfirmed placement once the execution
-        stream has seen it; declare it never accepted only when the stream
-        stayed connected through the whole grace window without a word.
+        """Settle placements whose reply never came, this session's or an
+        earlier one's.
 
-        A row restored from an earlier process has no in-memory send time,
-        so the second test cannot be made: it keeps blocking and asks the
-        operator to verify, rather than risk discarding a real fill.
+        The execution stream usually names the order. After the grace window
+        Kraken is asked for the userref instead. The stream's silence proves
+        nothing: kraken-cli reconnects by itself and looks healthy offline.
         """
-        if getattr(self, "paper", False):
-            return
         stream = getattr(self, "execution_stream", None)
-        if stream is None:
+        if getattr(self, "paper", False) or stream is None:
             return
-        since = getattr(self, "_unconfirmed_since", None)
-        if since is None:
-            since = self._unconfirmed_since = {}
-        now = time.monotonic()
         for entry in list(self.order_journal):
-            if not isinstance(entry, dict):
-                continue
             lifecycle = entry.get("lifecycle") or {}
             ref = entry.get("order_ref") or {}
-            # 'unknown' is how a txid-less success was journaled before
-            # rows carried the unconfirmed flag.
-            legacy_unknown = ref.get("order_id") == "unknown"
-            if lifecycle.get("state") != "PLACED" or not (
-                lifecycle.get("unconfirmed") or legacy_unknown
+            userref = ref.get("order_userref")
+            if (
+                lifecycle.get("state") != "PLACED"
+                or ref.get("order_id") not in (None, "", "unknown")
+                or userref is None
             ):
                 continue
-            userref = ref.get("order_userref")
-            if userref is None:
-                continue
             pair, side = entry.get("pair"), entry.get("side")
-            learned = stream.learned_order_id(userref)
-            if learned:
-                ref["order_id"] = learned
-                entry["order_ref"] = ref
-                lifecycle.pop("unconfirmed", None)
-                lifecycle.pop("accepted_without_txid", None)
-                since.pop(int(userref), None)
-                self._books_dirty = True
-                print(
-                    f"  [EXEC] {pair} {side}: unconfirmed placement "
-                    f"userref={userref} is live as {learned}"
-                )
-                continue
-            # Kraken acknowledged it: silence never proves it was not placed.
-            accepted = bool(lifecycle.get("accepted_without_txid")) or legacy_unknown
-            sent_at = None if accepted else since.get(int(userref))
-            if sent_at is None:
-                warned = getattr(self, "_unconfirmed_warned", None)
-                if warned is None:
-                    warned = self._unconfirmed_warned = set()
-                if int(userref) not in warned:
-                    warned.add(int(userref))
-                    why = (
-                        "accepted without a txid"
-                        if accepted
-                        else "carried over from an earlier session"
-                    )
+            txid = stream.learned_order_id(userref)
+            if not txid:
+                age = _iso_age_seconds(entry.get("placed_at"))
+                if age is not None and age < UNCONFIRMED_PLACEMENT_GRACE_S:
+                    continue
+                txid = KrakenCLI.find_order(userref)
+                if txid is None:
                     print(
-                        f"  [WARN] {pair} {side}: working order userref={userref} "
-                        f"is {why} — {pair} stays held until the execution "
-                        f"stream names it; verify on the exchange and clear "
-                        f"the row with journal_maintenance if it is not there"
+                        f"  [WARN] {pair} {side}: Kraken could not be asked about "
+                        f"userref={userref} — {pair} stays held, asking again next tick"
                     )
+                    continue
+                # Known from REST now; the re-query below takes it from here.
+                stream.forget(userref=userref)
+            if txid:
+                ref["order_id"] = txid
+                lifecycle.pop("unconfirmed", None)
+                self._books_dirty = True
+                print(f"  [EXEC] {pair} {side}: userref={userref} is order {txid}")
                 continue
-            started = float(getattr(stream, "_started_at", 0.0) or 0.0)
-            connected_throughout = (
-                bool(getattr(stream, "healthy", False)) and 0.0 < started <= sent_at
-            )
-            if now - sent_at < UNCONFIRMED_PLACEMENT_GRACE_S or not connected_throughout:
-                continue
-            stream.forget(userref=userref)
-            since.pop(int(userref), None)
-            print(
-                f"  [EXEC] {pair} {side}: userref={userref} never appeared on "
-                f"the execution stream in {UNCONFIRMED_PLACEMENT_GRACE_S:.0f}s "
-                f"— treating the placement as not accepted"
-            )
+            print(f"  [EXEC] {pair} {side}: Kraken has no order with userref={userref}")
             self._apply_execution_event(
                 self._terminal_event_for(
                     entry,
                     state="REJECTED",
-                    reason="placement_unconfirmed: no exchange record after grace window",
+                    reason="placement_unconfirmed: Kraken has no such order",
                 )
             )
 
@@ -4625,6 +4460,7 @@ class HydraAgent:
                                     fill_price=avg_price,
                                     pre_trade_snapshot=snap,
                                     reason=f"FILLED true-up on resume ({txid})",
+                                    strategy=(entry.get("decision") or {}).get("strategy"),
                                 )
                                 print(
                                     f"  [HYDRA] {pair} {side} trued up to exchange "
@@ -4776,7 +4612,6 @@ class HydraAgent:
                         ref["order_id"] = order_id
                         e["order_ref"] = ref
                         (e.get("lifecycle") or {}).pop("unconfirmed", None)
-                        (e.get("lifecycle") or {}).pop("accepted_without_txid", None)
                     break
 
         if entry is None:
@@ -4834,6 +4669,7 @@ class HydraAgent:
                         fill_price=fill_price,
                         pre_trade_snapshot=snap,
                         reason=f"FILLED true-up: {event.get('terminal_reason') or ''}",
+                        strategy=(entry.get("decision") or {}).get("strategy"),
                     )
                     if ok:
                         if str(side or "").upper() == "SELL" and pair:
@@ -6690,7 +6526,7 @@ class HydraAgent:
 
         results = {
             "agent": "HYDRA",
-            "version": "2.38.0",
+            "version": "2.38.1",
             "mode": self.mode,
             "paper": self.paper,
             "timestamp_start": datetime.fromtimestamp(self.start_time, tz=timezone.utc).isoformat()

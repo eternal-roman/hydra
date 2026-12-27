@@ -452,6 +452,7 @@ def is_entry_veto(action: str, reason: str) -> bool:
             "[AI OVERRIDE]",
             "[BRAIN CACHE]",
             "[CONFIDENCE]",
+            "TREND:flat",
         )
     )
 
@@ -1764,7 +1765,7 @@ class HydraEngine:
     def _today(self) -> Optional[int]:
         return int(self.candles[-1].timestamp // 86400) if self.candles else None
 
-    def _completed_daily_closes(self) -> List[float]:
+    def daily_closes(self) -> List[float]:
         """Closes of finished UTC days. Scoring the forming day let an
         intraday dip that recovered by the close force an exit."""
         dc = self._daily_closes
@@ -1788,7 +1789,7 @@ class HydraEngine:
         cached = self._trend_cache
         if cached is not None and cached[0] == key:
             return cached[1], cached[2]
-        closes = self._completed_daily_closes()
+        closes = self.daily_closes()
         score = vol = None
         if len(closes) >= self.TREND_SMA_DAYS + 10:
             sma = sum(closes[-self.TREND_SMA_DAYS :]) / float(self.TREND_SMA_DAYS)
@@ -1908,7 +1909,7 @@ class HydraEngine:
         score = self.daily_trend_score()
         if score is None:
             return None
-        closes = self._completed_daily_closes()
+        closes = self.daily_closes()
         n = self.TREND_SMA_DAYS - 1
         sma_level = sum(closes[-n:]) / float(n)
         kf = 2.0 / (self.TREND_EMA_FAST_DAYS + 1)
@@ -2722,7 +2723,7 @@ class HydraEngine:
         fill_price: float,
         pre_trade_snapshot: Optional[Dict[str, Any]] = None,
         reason: str = "fill_true_up",
-        strategy: str = "MOMENTUM",
+        strategy: Optional[str] = None,
         confidence: float = 0.0,
     ) -> bool:
         """PR-C / C1: rewrite engine books to exchange fill price/amount.

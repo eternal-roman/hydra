@@ -1282,6 +1282,22 @@ class KrakenCLI:
         return KrakenCLI._run(args)
 
     @staticmethod
+    def find_order(userref: int) -> Optional[str]:
+        """Txid of the order placed with `userref`, "" when Kraken has none,
+        None when it could not be asked. Open first, then closed, so an order
+        that finishes between the two calls is still found."""
+        for status in ("open", "closed"):
+            time.sleep(KRAKEN_REST_FLOOR_S)
+            resp = KrakenCLI._run([f"{status}-orders", "--userref", str(int(userref))])
+            orders = resp.get(status) if isinstance(resp, dict) else None
+            if not isinstance(orders, dict):
+                return None
+            if orders:
+                mine = [t for t, o in orders.items() if str(o.get("userref")) == str(userref)]
+                return mine[0] if mine else None
+        return ""
+
+    @staticmethod
     def cancel_order(*txids) -> dict:
         """Cancel specific order(s) by txid.
 

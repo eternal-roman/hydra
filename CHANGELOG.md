@@ -6,6 +6,40 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ---
 
+## [2.38.1] — 2026-12-27
+
+### Fixed
+
+- **A lost reply no longer strands an exit or buys twice.** When Kraken's answer
+  to an order never arrives, Hydra now asks Kraken for that order after three
+  minutes. It used to trust a quiet stream, which looks healthy even offline: a
+  long outage could place the order again, and a restart could leave an exit
+  unsent and the coins unsold.
+- **An order is on disk before it is sent**, so a Hydra killed while waiting for
+  the reply still finds it.
+- **Daily closes reload from Kraken once a day**, not only at start. A computer
+  asleep across midnight kept a wrong or missing close until the next restart.
+  On BTC and ETH tape, three days asleep led to a wrong decision within a month
+  14% to 21% of the time.
+- A resting buy is cancelled when the trend is off, also after a crash.
+- A fully filled entry starts its 30-day re-size clock.
+- One order still waiting for its id no longer blocks the restart check on the
+  others.
+- `strategy_lab review` measures slippage from the daily close decided on. It
+  compared each fill with its own limit price, so it always read about zero.
+
+### Changed
+
+- New ideas are also judged on ten coins that Binance has since dropped.
+- The trend rule was re-tested on 286 more coins, 130 of them dropped. It held;
+  `research/EVIDENCE.md` has the numbers and their limits.
+
+### Removed
+
+- The 10 to 20 bps discount on SOL buys and `HYDRA_BUY_OFFSET_DISABLED`. At 20
+  bps it sat beyond the 15 bps re-price limit, so the order was cancelled and
+  placed again every 15 minutes.
+
 ## [2.38.0] — 2026-12-27
 
 **Before you update a live agent.** Hydra traded almost nothing before this

@@ -1147,6 +1147,7 @@ def _agent_candle_finalization(stream):
     agent.candle_interval = 60
     agent.engines = {PAIR: HydraEngine(initial_balance=1000.0, asset=PAIR)}
     agent.candle_stream = stream
+    agent._daily_loaded = {PAIR: int(time.time() // 86400)}
     agent._resting_entry = lambda pair: None
     return agent
 
@@ -1192,3 +1193,23 @@ def test_live_pair_ticks_from_the_cli_when_the_stream_is_dead():
     assert ohlc.call_count == 1
     assert state is not None
     assert agent.engines[PAIR].candles[-1].close == 102.0
+
+
+def test_daily_history_is_reloaded_when_the_day_changes_and_retried_until_it_loads():
+    agent = _agent_candle_finalization(CandleStream([PAIR], interval=60, paper=False))
+    eng = agent.engines[PAIR]
+    today = int(time.time() // 86400)
+    truth = [{"timestamp": (today - k) * 86400, "close": 100.0 + k} for k in range(9, -1, -1)]
+    # Asleep across two midnights: one close is stale and one day is missing.
+    eng.seed_daily_closes(truth[:6])
+    eng.seed_daily_closes([{"timestamp": (today - 3) * 86400, "close": 55.0}])
+    agent._daily_loaded = {PAIR: today - 3}
+    replies = [[], truth]
+    with (
+        mock.patch.object(KrakenCLI, "ohlc", side_effect=replies) as ohlc,
+        mock.patch("hydra_agent.time.sleep"),
+    ):
+        for _ in range(3):  # fails, loads, and is then done for the day
+            agent._refresh_daily_closes(PAIR)
+    assert ohlc.call_count == 2
+    assert eng._daily_closes == [(today - k, 100.0 + k) for k in range(9, -1, -1)]

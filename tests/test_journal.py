@@ -326,12 +326,10 @@ class TestReconcileRestartGap:
         assert events == []
         assert "TX_OPEN" in es._known_orders
 
-    def test_unknown_order_id_skipped(self):
-        """'unknown' order IDs should not be queried."""
+    def test_order_without_a_txid_is_skipped(self):
+        """Its placeholder key is not a txid, and one bad id fails the batch."""
         es = _make_stream()
-        # Manually inject an "unknown" entry
-        with es._lock:
-            es._known_orders["unknown"] = {"placed_amount": 1.0}
+        _register_order(es, None)
 
         stub = _StubRun({"error": "should not be called"})
         stub.install()
@@ -346,7 +344,7 @@ class TestReconcileRestartGap:
             stub.restore()
 
         assert events == []
-        assert stub.calls == [], "'unknown' IDs should not trigger API calls"
+        assert stub.calls == []
 
     def test_batching(self):
         """25 orders should produce 2 API calls (batch of 20 + 5)."""
@@ -1332,6 +1330,7 @@ def test_run_reconciles_before_seeding_balances():
     agent = _agent_with_resting_buy()
     agent.interval = 60
     agent.candle_interval = 60
+    agent._daily_loaded = {}
     agent.broadcaster = SimpleNamespace(start=lambda: None)
     agent._print_banner = lambda: None
     agent._remember_account_balance = lambda _bal: None
