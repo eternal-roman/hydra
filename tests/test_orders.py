@@ -356,15 +356,17 @@ def test_an_order_survives_a_kill_before_the_tick_ends(reply):
         _place_buy(agent)
     snapshot.assert_not_called()  # another pair may hold a trade not placed yet
 
-    # Killed here: no checkpoint ran. The restart has the journal file, and a
-    # snapshot that may still show the row without its order id.
+    # Killed here: no checkpoint ran. The restart has the journal file. An
+    # accepted order may also sit in the snapshot, still without its id.
     restarted = _agent_order_hygiene()
     restarted._snapshot_dir = agent._snapshot_dir
-    older = copy.deepcopy(agent.order_journal[-1])
-    older["order_ref"]["order_id"] = None
-    restarted.order_journal = [older]
+    if reply == "accepted":
+        restarted.order_journal = copy.deepcopy(agent.order_journal)
+        restarted.order_journal[0]["order_ref"]["order_id"] = None
     restarted._merge_order_journal()
     (row,) = restarted.order_journal
+    assert row["intent"]["daily_close"] == agent.engines[PAIR].daily_closes()[-1]
+    row["decision"]["strategy"] = "TREND"
     amount, userref = row["intent"]["amount"], row["order_ref"]["order_userref"]
     fill = {"status": "closed", "vol_exec": str(amount), "price": "179.9", "userref": userref}
 
@@ -386,6 +388,7 @@ def test_an_order_survives_a_kill_before_the_tick_ends(reply):
     eng = restarted.engines[PAIR]
     assert eng.position.size == pytest.approx(amount)  # booked once
     assert eng.position.avg_entry == pytest.approx(179.9)
+    assert eng._trend_sized_day == eng._today()  # the fill starts the 30-day clock
     assert restarted._resting_entry(PAIR) is None
 
 

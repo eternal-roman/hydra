@@ -1204,12 +1204,15 @@ def test_daily_history_is_reloaded_when_the_day_changes_and_retried_until_it_loa
     eng.seed_daily_closes(truth[:6])
     eng.seed_daily_closes([{"timestamp": (today - 3) * 86400, "close": 55.0}])
     agent._daily_loaded = {PAIR: today - 3}
-    replies = [[], truth]
+    replies = iter([[], truth])  # fails, loads, and is then done for the day
     with (
-        mock.patch.object(KrakenCLI, "ohlc", side_effect=replies) as ohlc,
+        mock.patch.object(
+            KrakenCLI,
+            "ohlc",
+            side_effect=lambda _p, interval: next(replies) if interval > 60 else [],
+        ),
         mock.patch("hydra_agent.time.sleep"),
     ):
-        for _ in range(3):  # fails, loads, and is then done for the day
-            agent._refresh_daily_closes(PAIR)
-    assert ohlc.call_count == 2
+        for _ in range(3):
+            agent._fetch_and_tick(PAIR)
     assert eng._daily_closes == [(today - k, 100.0 + k) for k in range(9, -1, -1)]
