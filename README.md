@@ -6,13 +6,13 @@
 
 **A Kraken spot trading agent that follows the daily trend.** It holds BTC and ETH while their trend is up, holds cash while it is not, sizes by volatility, and places **limit post-only** orders only. A live React dashboard is included.
 
-> **Not financial advice.** Crypto trading can lose money, and a backtest is not a promise. On seven coins the rule was not designed on, it returned 8.9% a year after fees with a worst drop of 13.1% (2018–2026, 40% position cap). Holding the same coins at the same size returned 11.7% with a worst drop of 22.3%. 2025 and 2026 were slightly negative. Methods, limits and everything that failed: [`research/EVIDENCE.md`](research/EVIDENCE.md).
+> **Not financial advice.** Crypto trading can lose money, and a backtest is not a promise. On seven coins the rule was not designed on, it returned 9.0% a year after fees with a worst drop of 13.1% (2018–2026, 40% position cap). Holding the same coins at the same size returned 11.7% with a worst drop of 22.5%. T-bills paid about 2.7% a year. 2025 and 2026 were slightly negative. Methods, limits and everything that failed: [`research/EVIDENCE.md`](research/EVIDENCE.md).
 
 ## What it does
 
 - **Decides once a day per pair**, on completed daily closes. The dashboard's Trade plan panel shows the price that flips the next decision.
 - **Sizes by risk.** A position cap (40% in competition mode, which the launchers use, 30% otherwise; 10–95% in Settings) shrinks when volatility is high, and the position is re-sized every 30 days.
-- **Trades BTC/USD and ETH/USD** by default. `--pairs auto` uses your funded stable quote and adds other coins you hold, except ZEC.
+- **Trades BTC/USD and ETH/USD** by default. `--pairs auto` uses your funded stable quote; other coins you hold are traded only if you set `HYDRA_AUTO_SATELLITES=1`.
 - **Learns from failures.** `python -m tools.strategy_lab` judges a new idea on unseen coins, records the verdict and refuses to retry a failed one. `strategy_lab review` compares what your fills cost with what the backtests assume.
 - **Optional:** AI companions that explain and propose trades (paper unless you opt in), a read-only MCP server, backtests in the RESEARCH tab.
 

@@ -6,8 +6,7 @@ Connects the HYDRA engine to live Kraken market data via kraken-cli
 (through WSL on Windows; ``kraken`` on PATH on Linux and macOS).
 Trades BTC/USD and ETH/USD by default (independent stable-quoted pairs,
 no triangle/coordinator). ZEC/USD is not in that set: its order-flow test
-failed. An explicit --pairs ZEC/USD
-still trades it. Explicit SOL pairs remain fully supported, and passing a
+failed. Explicit SOL pairs remain fully supported, and passing a
 SOL/quote + SOL/BTC + BTC/quote trio re-activates the TradingTriangle
 and CrossPairCoordinator unchanged.
 Broadcasts state over WebSocket for the React dashboard.
@@ -34,7 +33,7 @@ import traceback
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Sequence
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -420,6 +419,7 @@ class HydraAgent:
         resume: bool = False,
         demo: bool = False,
         broadcaster: Optional[DashboardBroadcaster] = None,
+        exit_only_pairs: Sequence[str] = (),
     ):
         self.pairs = pairs
         # Derive the active TradingTriangle from the pair list. None when
@@ -525,6 +525,7 @@ class HydraAgent:
             # Hourly entries did not clear fees on 9 years of tape, so a pair
             # waits for its daily trend.
             self.engines[pair].intraday_entries = False
+            self.engines[pair].exit_only = pair in exit_only_pairs
             if reset_params:
                 reset_saved_params(pair, self._snapshot_dir)
             self.engines[pair].apply_tuned_params(load_params(pair, self._snapshot_dir))
@@ -5017,6 +5018,8 @@ class HydraAgent:
 
     def _restored_quote_book(self, pair: str, engine) -> bool:
         """True when resume cash must not be replaced by a free-quote split."""
+        if engine.exit_only:
+            return True  # it cannot buy, so it gets no share of the pool
         try:
             if float(engine.position.size) > 0:
                 return True
@@ -5332,7 +5335,6 @@ class HydraAgent:
                     f"(HYDRA_BRIDGE_TRADING=1 to trade the bridge)"
                 )
                 continue
-            engine.exit_only = False
 
             # Paper mode: keep the legacy USD→quote conversion so strategy
             # simulations are not artificially gated by on-account holdings.
@@ -5417,7 +5419,6 @@ class HydraAgent:
                 elif has_position and not engine.tradable:
                     engine.tradable = True  # resume surfaced inventory: drain it
                 continue
-            engine.exit_only = False
             real_quote = self._get_real_quote_balance(quote) or 0.0
             costmin = PositionSizer.MIN_COST.get(quote, 0.0)
             should_be_tradable = real_quote > costmin
@@ -6526,7 +6527,7 @@ class HydraAgent:
 
         results = {
             "agent": "HYDRA",
-            "version": "2.38.1",
+            "version": "2.39.0",
             "mode": self.mode,
             "paper": self.paper,
             "timestamp_start": datetime.fromtimestamp(self.start_time, tz=timezone.utc).isoformat()
@@ -6561,9 +6562,7 @@ class HydraAgent:
 # ═══════════════════════════════════════════════════════════════
 
 # Live default cores. ZEC is listed on Kraken but stays out of this set:
-# its order-flow test failed. A ZEC holding is not re-added as a satellite.
-# An explicit --pairs
-# ZEC/USD still trades that pair.
+# its order-flow test failed. An explicit --pairs ZEC/USD still trades it.
 _DEFAULT_CORE_BASES = ("BTC", "ETH")
 _AUTO_EXCLUDED_BASES = frozenset({"ZEC"})
 
@@ -6573,18 +6572,47 @@ def default_core_pairs(quote: str = "USD") -> List[str]:
     return [f"{base}/{quote}" for base in _DEFAULT_CORE_BASES]
 
 
-def discover_portfolio_pairs(default_quote: str = "USD") -> List[str]:
-    """Resolve every held Kraken asset into a tradable stable-quoted pair.
+def pairs_left_to_exit(pairs: List[str], state_dir: str) -> List[str]:
+    """Pairs outside `pairs` where Hydra still holds a position or has an order out."""
 
-    Universe = the default cores (BTC/quote, ETH/quote, always seeded)
-    plus one satellite pair per additional held base asset. Held SOL is a
-    satellite like any other asset. ZEC is neither a core nor a satellite.
+    def read(name: str, empty):
+        try:
+            with open(os.path.join(state_dir, name), encoding="utf-8") as f:
+                body = json.load(f)
+            return body if isinstance(body, type(empty)) else empty
+        except (OSError, ValueError):
+            return empty
+
+    busy = [
+        pair
+        for pair, eng in read("hydra_session_snapshot.json", {}).get("engines", {}).items()
+        if ((eng.get("position") or {}).get("size") or 0) > 0
+    ]
+    busy += [
+        row["pair"]
+        for row in read("hydra_order_journal.json", [])
+        if (row.get("lifecycle") or {}).get("state") == "PLACED" and row.get("pair")
+    ]
+    trading = dict.fromkeys(pairs)
+    return [
+        p
+        for p in dict.fromkeys(HydraAgent._normalize_pair_name(p) for p in busy)
+        if HydraAgent._same_base_stable_key(trading, p) is None
+    ]
+
+
+def discover_portfolio_pairs(default_quote: str = "USD") -> List[str]:
+    """BTC and ETH in the stable quote the account can spend.
 
     Core quote: keep `default_quote` when that stable's holding exceeds
     costmin; otherwise switch cores to the largest funded stable (USDC
     typically) so engines are not sized against a $0 USD pool while
     USDC sits idle. A core base that Kraken does not list in that quote
     falls back to BASE/USD.
+
+    Pairs that share a quote split its cash equally, so every extra pair
+    takes dollars from BTC and ETH. Another held coin is therefore traded
+    only with HYDRA_AUTO_SATELLITES=1 (research/EVIDENCE.md), and ZEC never.
 
     Quote selection per satellite:
 
@@ -6662,6 +6690,15 @@ def discover_portfolio_pairs(default_quote: str = "USD") -> List[str]:
                 f"keeping {default_quote}-quoted cores"
             )
 
+    others = sorted(set(holdings) - {*STABLE_QUOTES, *_DEFAULT_CORE_BASES, *_AUTO_EXCLUDED_BASES})
+    if os.environ.get("HYDRA_AUTO_SATELLITES") != "1":
+        if others:
+            print(
+                f"  [AUTO-PAIRS] not trading {', '.join(others)} (HYDRA_AUTO_SATELLITES=1 "
+                f"trades them with an equal share of the cash)"
+            )
+        return cores
+
     forced_quote = (os.environ.get("HYDRA_AUTO_QUOTE") or "").upper().strip()
     if forced_quote and forced_quote not in STABLE_QUOTES:
         print(
@@ -6673,9 +6710,8 @@ def discover_portfolio_pairs(default_quote: str = "USD") -> List[str]:
 
     satellites: List[str] = []
     reg = default_registry()
-    for base, amount in sorted(holdings.items()):
-        if base in STABLE_QUOTES or base in _DEFAULT_CORE_BASES or base in _AUTO_EXCLUDED_BASES:
-            continue  # stables fund quotes; cores are already seeded; ZEC stays out
+    for base in others:
+        amount = holdings[base]
         if forced_quote:
             quote_order = [forced_quote]
         elif usdc_funded:
@@ -6755,9 +6791,8 @@ def main():
         default=_default_pairs,
         help="Comma-separated trading pairs (default: "
         f"{_default_pairs}; pass SOL/USD,SOL/BTC,BTC/USD to restore the "
-        "legacy triangle). Pass 'auto' to seed those cores in the funded "
-        "stable quote and add one satellite per other held asset. ZEC is "
-        "not included — see discover_portfolio_pairs.",
+        "legacy triangle). Pass 'auto' to trade BTC and ETH in the funded "
+        "stable quote. HYDRA_AUTO_SATELLITES=1 adds the other coins you hold.",
     )
     parser.add_argument(
         "--balance",
@@ -6874,6 +6909,7 @@ def main():
                 f"  [AUTH] No Kraken key saved for '{args.user}'. This engine runs "
                 "without exchange credentials."
             )
+    exit_only: List[str] = []
     if args.pairs.strip().lower() == "auto":
         if args.demo:
             print("  [AUTO-PAIRS] --demo has no exchange account; using the default core pairs")
@@ -6892,6 +6928,11 @@ def main():
                     f"— using the default cores. Sign-in stays up."
                 )
                 pairs = default_core_pairs(_dq)
+            if args.resume:
+                exit_only = pairs_left_to_exit(pairs, state_dir_for_mode(args.paper))
+                for p in exit_only:
+                    print(f"  [AUTO-PAIRS] {p}: Hydra has a position or order here; exits only")
+                pairs = pairs + exit_only
     else:
         pairs = [p.strip() for p in args.pairs.split(",")]
     candle_interval = args.candle_interval
@@ -6928,6 +6969,7 @@ def main():
         resume=args.resume and not args.demo,
         demo=args.demo,
         broadcaster=login_ws,
+        exit_only_pairs=exit_only,
     )
     agent.run()
 

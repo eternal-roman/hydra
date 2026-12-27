@@ -79,12 +79,12 @@ ASSET_ALIASES = {
     "ZEUR": "EUR",  # tolerate even though we don't trade EUR
 }
 
-# Suffixes Kraken uses for non-tradable asset variants:
-#   .B = bonded, .S = staked, .M = margin parking, .F = earn-flex
-# v2.16.2 added .F to the suffix set (USDC.F was previously valued at $0
-# in the dashboard balance chart because the .F was not stripped before
-# the USDC→1.0 USD price lookup).
-STAKED_SUFFIXES = (".B", ".S", ".M", ".F")
+# Suffixes Kraken uses for balances that cannot be traded as they are:
+#   .B = bonded, .S = staked, .M = opt-in rewards
+STAKED_SUFFIXES = (".B", ".S", ".M")
+# Kraken Rewards: earning automatically, and spendable as the base asset
+# (docs.kraken.com, Get Account Balance). Not staked.
+REWARDS_SUFFIX = ".F"
 
 
 def _alias_variants(canonical: str) -> set[str]:
@@ -113,7 +113,7 @@ def _alias_variants(canonical: str) -> set[str]:
 def normalize_asset(name: str) -> str:
     """Normalize a Kraken asset code to its canonical form.
 
-    Strips staked suffix first, then applies the Z/X-prefix alias map.
+    Strips the balance suffix first, then applies the Z/X-prefix alias map.
     Examples:
       'XXBT'    → 'BTC'
       'ZUSD'    → 'USD'
@@ -126,7 +126,7 @@ def normalize_asset(name: str) -> str:
     if not name:
         return name
     stripped = name
-    for suf in STAKED_SUFFIXES:
+    for suf in (*STAKED_SUFFIXES, REWARDS_SUFFIX):
         if stripped.endswith(suf):
             stripped = stripped[: -len(suf)]
             break

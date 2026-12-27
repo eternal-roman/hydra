@@ -4,9 +4,11 @@ derivatives-coverage contract that keeps R10 from strangling satellites.
 
 from __future__ import annotations
 
+import json
+
 import pytest
 
-from hydra_agent import HydraAgent, discover_portfolio_pairs
+from hydra_agent import HydraAgent, discover_portfolio_pairs, pairs_left_to_exit
 from hydra_engine import HydraEngine
 from hydra_kraken_cli import KrakenCLI
 from hydra_quant_rules import apply_rules
@@ -16,7 +18,8 @@ from hydra_quant_rules import apply_rules
 CORES = ["BTC/USD", "ETH/USD"]
 
 
-def _stub_kraken(monkeypatch, balance, constants):
+def _stub_kraken(monkeypatch, balance, constants, satellites="1"):
+    monkeypatch.setenv("HYDRA_AUTO_SATELLITES", satellites)
     monkeypatch.setattr(KrakenCLI, "balance", staticmethod(lambda: balance))
     monkeypatch.setattr(
         KrakenCLI,
@@ -65,6 +68,56 @@ def test_held_zec_is_not_traded(monkeypatch):
     assert not any(p.split("/")[0] == "ZEC" for p in pairs)
 
 
+def test_a_held_coin_takes_no_cash_from_the_cores_unless_asked(monkeypatch):
+    _stub_kraken(
+        monkeypatch,
+        {"ZUSD": 9000.0, "SOL": 5.0},
+        {"SOL/USD": {**SOL_USDC, "quote": "USD"}},
+        satellites="",
+    )
+    pairs = discover_portfolio_pairs("USD")
+    assert pairs == CORES
+    agent = _usd_agent(dict.fromkeys(pairs, 0.0), 9000.0, restored=())
+    agent._set_engine_balances(per_pair_usd=4500.0)
+    assert _cash(agent) == {"BTC/USD": 4500.0, "ETH/USD": 4500.0}
+
+
+def test_a_pair_left_out_closes_what_it_opened_and_buys_nothing(tmp_path):
+    """Dropping the pair would strand the coins: only its engine sells them."""
+
+    def held(size):
+        return {"position": {"size": size}}
+
+    (tmp_path / "hydra_session_snapshot.json").write_text(
+        json.dumps(
+            {"engines": {"XBT/USDC": held(1), "SOL/USD": held(9), "ADA/USD": held(0)}},
+        )
+    )
+    rows = [("LTC/USD", "PLACED"), ("XRP/USD", "FILLED"), ("SOL/USD", "PLACED")]
+    (tmp_path / "hydra_order_journal.json").write_text(
+        json.dumps([{"pair": p, "lifecycle": {"state": s}} for p, s in rows])
+    )
+    assert pairs_left_to_exit(CORES, str(tmp_path)) == ["SOL/USD", "LTC/USD"]
+    assert pairs_left_to_exit(CORES, str(tmp_path / "none")) == []
+
+    pairs = [*CORES, "SOL/USD"]
+    agent = _usd_agent({p: 500.0 for p in pairs}, 9500.0, restored=())
+    built = HydraAgent(pairs, 1500.0, demo=True, ws_port=0, exit_only_pairs=["SOL/USD"]).engines
+    for p, engine in agent.engines.items():
+        engine.exit_only = built[p].exit_only
+    sol = agent.engines["SOL/USD"]
+    for size in (9.0, 0.0):  # still holding, then flat: never a share of the pool
+        sol.position.size, sol.position.avg_entry = size, 90.0
+        agent._set_engine_balances(per_pair_usd=3000.0)
+        assert _cash(agent) == {"BTC/USD": 4500.0, "ETH/USD": 4500.0, "SOL/USD": 500.0}
+    for engine in agent.engines.values():
+        engine.hold_through = engine.trend_overlay = False
+        engine.position.size = 1.0
+        buys = engine.execute_signal("BUY", 0.95, "more", "MOMENTUM") is not None
+        assert buys == (engine is not sol)
+        assert engine.execute_signal("SELL", 0.95, "exit", "MOMENTUM").amount >= 1.0
+
+
 def test_balance_error_falls_back_to_cores(monkeypatch):
     monkeypatch.delenv("HYDRA_AUTO_QUOTE", raising=False)
     _stub_kraken(monkeypatch, {"error": "EAPI:Rate limit"}, {})
@@ -111,6 +164,17 @@ def test_cores_follow_funded_stable_when_usd_empty(monkeypatch):
         {"BTC/USDC": BTC_USDC, "ETH/USDC": ETH_USDC},
     )
     assert discover_portfolio_pairs("USD") == USDC_CORES
+
+
+def test_cash_and_coins_earning_kraken_rewards_can_be_spent(monkeypatch):
+    """Kraken lists them as USDC.F and XBT.F. Read as staked, they stopped every
+    buy, and every exit whenever the balance stream was down."""
+    held = {"USDC": 1.0, "USDC.F": 27000.0, "XBT.F": 0.05, "ETH.S": 3.0}
+    _stub_kraken(monkeypatch, held, {"BTC/USDC": BTC_USDC, "ETH/USDC": ETH_USDC}, satellites="")
+    assert discover_portfolio_pairs("USD") == USDC_CORES
+    agent = _spend_agent(_NullBalanceStream())
+    agent._cached_balance = agent._cached_free_balance = held
+    assert [agent._get_real_quote_balance(a) for a in ("USDC", "BTC", "ETH")] == [27001.0, 0.05, 0]
 
 
 def test_auto_quote_env_forces(monkeypatch):

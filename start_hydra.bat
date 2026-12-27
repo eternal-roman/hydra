@@ -18,14 +18,8 @@ echo ========================================
 echo  Python: %HYDRA_PY%
 echo.
 
-REM Pairs: 'auto' seeds BTC/USD and ETH/USD in the funded stable quote and
-REM adds one satellite per additional held asset. ZEC is not seeded, and a
-REM ZEC holding is not added. Held SOL is a normal satellite. This launcher
-REM used to hardcode the legacy SOL/USD,SOL/BTC,BTC/USD triangle, which an
-REM explicit --pairs kept alive long after that set was retired - 90d real
-REM tape found no SOL edge, AUC 0.56 FAIL, and the SOL/BTC bridge only ever
-REM drains exit_only. Production was therefore trading a rejected pair set
-REM with no ETH.
+REM Pairs: 'auto' trades BTC and ETH in the funded stable quote. Other held
+REM coins need HYDRA_AUTO_SATELLITES=1. Do not replace it with a fixed list.
 REM --mode competition --resume are load-bearing: do not remove them.
 :loop
 REM M13 (v2.36.0): a busy :8765 at restart used to end this watchdog for

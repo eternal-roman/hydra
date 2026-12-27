@@ -859,7 +859,9 @@ export default function SettingsTab({
               <div style={{ display: "flex", flexDirection: "column", gap: 18 }}>
                 <div style={{ fontSize: 13, color: COLORS.textDim, lineHeight: 1.5 }}>
                   Size shrinks further when volatility is high. This is the main risk dial: Hydra has no
-                  drawdown kill switch, so a higher cap means larger gains and larger drops.
+                  drawdown kill switch, so a higher cap means larger gains and larger drops. Both are
+                  measured on the money at Kraken: if you keep part of your cash elsewhere, drops here
+                  look larger than those of the whole.
                 </div>
                 <div style={{ opacity: hasEngine ? 1 : 0.55 }}>
                 <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 12 }}>

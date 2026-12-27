@@ -6,6 +6,37 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ---
 
+## [2.39.0] — 2026-12-27
+
+**Before you update a live agent.** `--pairs auto` now trades BTC and ETH only.
+If Hydra holds another coin it bought, that pair stays loaded, sells when its
+own rule says so, and buys nothing. Once it is sold, the next start gives its
+cash to BTC and ETH, or to the one of them that holds no position.
+`HYDRA_AUTO_SATELLITES=1` keeps the old behavior.
+
+### Changed
+
+- **Other coins you hold no longer take cash from BTC and ETH.** Each one used
+  to get an equal share. Tried with 286 coins, one extra pair cost 0.9% a year on
+  average and helped for 28% of them.
+
+### Fixed
+
+- **Cash and coins earning Kraken Rewards can be traded.** Kraken lists them as
+  `USDC.F` or `XBT.F`, and Hydra read them as staked: it saw no cash to buy
+  with, and could refuse to sell.
+- Evidence: 131 of the 286 coins are since delisted, not 130. One was missed,
+  and with it the trend's worst drop on that group is 16.0%, not 10.7%.
+  "Dropped" now reads "delisted", since some of those coins were only renamed.
+
+### Added
+
+- `python -m tools.strategy_lab evidence` prints the evidence tables from public
+  data, now with the Sharpe ratio over T-bills. The position cap history in
+  Settings uses the same numbers.
+- How to earn interest on idle cash, worth 1.4 to 2.6% a year:
+  `docs/REFERENCE.md`.
+
 ## [2.38.1] — 2026-12-27
 
 ### Fixed
