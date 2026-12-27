@@ -36,14 +36,20 @@ returns to the hourly engine.
   most coins, and most of it at a 60% cap.
 - **Cancel all orders on exit**, its Settings switch and
   `KrakenCLI.cancel_all`. The live test harness now cancels only its own orders.
+- **Kraken's crash timer** (`cancel_after`). After a crash it cancelled every
+  open order on the account, yours included. An order Hydra left open now stays
+  open and can fill while Hydra is down; the restart picks it up.
+- **The order-flow heartbeat**: the `heartbeat/` package, its dashboard meter,
+  launchers, AI prompt line, `hydra_research_status` MCP tool and
+  `HYDRA_*HEARTBEAT*` flags. It never showed trading value. Data already in
+  `heartbeat/data/` is left on disk.
 - **The S3 bounce and the paper flywheel**, with `HYDRA_S3_*`. S3 loses money on
   seven unseen coins.
 - **The self-tuning loop.** It moved each setting toward its mean over winning
   trades, but every trade carried the same value, so in 1,000 simulated trades
   nothing changed. Saved `hydra_params_<pair>.json` files still load.
 - `HYDRA_TREND_CONVICTION_SIZING`, UTC session weighting of confidence, and
-  `scripts/go_live_gates.py`. `HYDRA_S3_HEARTBEAT_STATUS_DIR` is now
-  `HYDRA_HEARTBEAT_STATUS_DIR`.
+  `scripts/go_live_gates.py`.
 
 ### Added
 
@@ -53,9 +59,16 @@ returns to the hourly engine.
 - **Trade plan panel** on the dashboard: the price that flips the next
   decision, invested and target share, and the next re-size date.
 
+### Fixed
+
+- **An accepted order is on disk at once.** It used to be saved at the end of
+  the tick, so a Hydra killed in between forgot it and could buy twice.
+- **The live test harness no longer touches live state.** It moved the journal
+  and snapshot aside for each run, and a killed run left them there.
+
 ### Maintenance
 
-- Tests cut from 1,830 to 920. On 710 seeded bugs held back from the choice, the
+- Tests cut from 1,830 to 905. On 710 seeded bugs held back from the choice, the
   smaller suite caught 95% of those the old one caught; the tests that caught
   the rest were put back.
 - Docs cut to one file per subject.

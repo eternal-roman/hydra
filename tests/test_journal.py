@@ -1352,7 +1352,6 @@ def test_run_reconciles_before_seeding_balances():
 
     with (
         mock.patch("hydra_agent.time.sleep"),
-        mock.patch.object(KrakenCLI, "cancel_after", return_value={}),
         mock.patch.object(KrakenCLI, "load_pair_constants", return_value={}),
         mock.patch.object(KrakenCLI, "ohlc", return_value=[]),
         mock.patch.object(KrakenCLI, "balance", return_value={"USD": 900.0}),

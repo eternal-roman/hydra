@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Production watchdog. Same flags as start_hydra.bat:
 #   --pairs auto --mode competition --resume
-# Do not drop those flags. Heartbeat starts only when HYDRA_START_HEARTBEAT=1.
+# Do not drop those flags.
 set -u
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 cd "$ROOT"
@@ -29,12 +29,7 @@ echo " HYDRA - Auto-Restart Launcher"
 echo "========================================"
 echo
 echo " Pairs: auto. Mode: competition. Resume: on."
-echo " Heartbeat P(up) research: set HYDRA_START_HEARTBEAT=1 to start it."
 echo
-
-if [ "${HYDRA_START_HEARTBEAT:-}" = "1" ]; then
-  bash "$ROOT/start_heartbeat.sh"
-fi
 
 port_busy() {
   py -c "import socket,sys; s=socket.socket(); s.settimeout(0.5); r=s.connect_ex(('127.0.0.1',8765)); s.close(); sys.exit(0 if r==0 else 1)"

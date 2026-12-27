@@ -29,7 +29,9 @@ import argparse
 import atexit
 import json
 import os
+import shutil
 import sys
+import tempfile
 import time
 import traceback
 from dataclasses import dataclass
@@ -100,9 +102,9 @@ class Harness:
     # ───────── Isolation ─────────
 
     def isolate_environment(self) -> None:
-        """Unset LLM API keys so HydraBrain is never constructed, and temporarily
-        move aside any real on-disk state files so HydraAgent construction is
-        hermetic (does not pick up the operator's live trade log / snapshot).
+        """Unset LLM API keys so HydraBrain is never constructed, and give every
+        agent an empty state directory so it neither reads nor writes the
+        operator's live journal, snapshot or settings.
 
         In mock mode, also monkey-patches time.sleep to a no-op so the harness
         runs in seconds instead of ~90s (Hydra's rate-limit sleeps are only
@@ -138,32 +140,15 @@ class Harness:
         self._hold_through_prev = os.environ.get("HYDRA_HOLD_THROUGH")
         os.environ["HYDRA_HOLD_THROUGH"] = "0"
 
-        # Stash real on-disk state files so they don't leak into the harness.
-        # HydraAgent.__init__ merges the rolling order journal, which would
-        # otherwise pull production trades into a test agent. Rename ->
-        # restore is atomic and leaves no window where the file is partially
-        # valid.
-        base_dir = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-        # Never follow a `hydra migrate` marker into the operator's live
-        # profile, and never let a profile override redirect harness agents.
+        # Each agent gets its own empty state directory. The order path writes
+        # the rolling journal, and in validate and live modes these agents are
+        # not paper, so the default directory is the operator's live one.
         os.environ["HYDRA_IGNORE_STATE_MARKER"] = "1"
-        os.environ.pop("HYDRA_STATE_DIR", None)
-        os.environ.pop("HYDRA_STATE_MODE", None)
-        self._stashed_state_files: list[tuple[str, str]] = []
-        stash_names = (
-            "hydra_session_snapshot.json",
-            "hydra_order_journal.json",
-            "hydra_preferences.json",
-        )
-        for fname in stash_names:
-            path = os.path.join(base_dir, fname)
-            if os.path.exists(path):
-                stash = path + ".harness_stash"
-                if os.path.exists(stash):
-                    os.remove(stash)
-                os.rename(path, stash)
-                self._stashed_state_files.append((path, stash))
-                self._vprint(f"  [ISOLATE] stashed {fname} -> .harness_stash")
+        import hydra_agent
+
+        self._state_root = tempfile.mkdtemp(prefix="hydra-harness-")
+        self._original_state_dir_for_mode = hydra_agent.state_dir_for_mode
+        hydra_agent.state_dir_for_mode = lambda _paper: tempfile.mkdtemp(dir=self._state_root)
 
         # Fast mock mode: monkey-patch time.sleep to a no-op. Mock mode never
         # makes real Kraken calls, so rate-limit sleeps are pure wall-clock
@@ -178,7 +163,7 @@ class Harness:
             hydra_agent.time.sleep = lambda *_args, **_kwargs: None
 
     def restore_environment(self) -> None:
-        """Restore env vars, time.sleep, and any stashed state files on exit."""
+        """Restore env vars, time.sleep and the state directory on exit."""
         for key, val in self._pre_harness_env.items():
             os.environ[key] = val
         self._pre_harness_env.clear()
@@ -207,27 +192,13 @@ class Harness:
 
             hydra_agent.time.sleep = self._original_time_sleep
             del self._original_time_sleep
-        # Restore stashed state files; remove anything the harness wrote in
-        # their place so the operator's real files come back clean.
-        # MUST be idempotent: this is now called from main()'s finally AND from
-        # an atexit hook, so it can legitimately run twice. Consuming the list
-        # is what makes that safe — a second pass over a non-empty list would
-        # see `path` restored and `stash` gone, and the `os.remove(path)` below
-        # would DELETE the operator's just-restored snapshot.
-        stashed = getattr(self, "_stashed_state_files", [])
-        self._stashed_state_files = []
-        for path, stash in stashed:
-            try:
-                if os.path.exists(path):
-                    os.remove(path)
-                if os.path.exists(stash):
-                    os.rename(stash, path)
-            except OSError as e:
-                print(
-                    f"  [ISOLATE] WARNING: failed to restore {os.path.basename(path)}: {e}",
-                    file=sys.stderr,
-                )
-        self._stashed_state_files = []
+        # Idempotent: called from main()'s finally and from atexit.
+        if hasattr(self, "_original_state_dir_for_mode"):
+            import hydra_agent
+
+            hydra_agent.state_dir_for_mode = self._original_state_dir_for_mode
+            del self._original_state_dir_for_mode
+            shutil.rmtree(self._state_root, ignore_errors=True)
 
     def isolate_broadcaster(self, agent: HydraAgent) -> None:
         """Ensure the dashboard broadcaster never starts. HydraAgent.__init__
@@ -537,16 +508,6 @@ def main() -> int:
         print(f"  [ERROR] {e}", file=sys.stderr)
         return 2
 
-    # isolate_environment() RENAMES the operator's real
-    # hydra_session_snapshot.json / hydra_order_journal.json /
-    # hydra_preferences.json to *.harness_stash. Everything from here to the
-    # final restore must therefore be exception-safe: the mock/validate/live
-    # path previously had no try/finally, so a failure in the `scenarios`
-    # import (syntax error, bad top-level import) or a Ctrl-C during a long
-    # --mode validate run skipped restore_environment() and left live state
-    # stashed. A subsequent `hydra_agent.py --resume` would then start from
-    # nothing — CLAUDE.md Operating Rule 2 ("snapshot + journal must stay in
-    # sync") violated by the test tool itself.
     harness.isolate_environment()
     atexit.register(harness.restore_environment)
     try:

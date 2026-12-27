@@ -42,8 +42,10 @@ Each line is the rule, then the mechanism or the failure behind it.
   never looks like a gain or a loss. An unpriced position skips the tick.
 - **Entry controls never gate exits.** `tradable=False` comes from the quote
   balance, which a sell does not spend. Gating exits on it stranded coins.
-- **Shutdown leaves resting orders on the book.** A live session arms Kraken's
-  dead man's switch; a clean exit disarms it with `cancel_after(0)`.
+- **An exit or a crash leaves resting orders on the book.** There is no
+  exchange-side timer. `_place_order` writes the rolling journal as soon as
+  Kraken accepts, and `_reconcile_stale_placed` picks the order up at restart.
+  Do not save the snapshot there: another pair may hold an unplaced trade.
 
 **Rules and the AI (trend switched off only)**
 - **R1–R11 run without the AI.** `_apply_quant_guardrails` runs when

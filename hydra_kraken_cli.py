@@ -206,8 +206,7 @@ class KrakenCLI:
     per subcommand). Every flag Hydra passes still exists:
       - `order buy|sell PAIR VOLUME --type limit --price P --oflags post
         --userref N [--validate] --yes` — all present, unchanged.
-      - `order cancel TXID --yes`, `order cancel-all --yes`,
-        `order cancel-after --yes` — all present.
+      - `order cancel TXID --yes` — present.
       - `pairs --pair`, `ticker PAIRS...`, `ohlc PAIR --interval --since`,
         `balance`, `extended-balance`, `trades-history --start --end`,
         `volume --pair`, `query-orders TXIDS... --userref --trades` —
@@ -1292,11 +1291,6 @@ class KrakenCLI:
         args.extend([str(t) for t in txids])
         args.append("--yes")
         return KrakenCLI._run(args)
-
-    @staticmethod
-    def cancel_after(seconds: int = 60) -> dict:
-        """Dead man's switch — cancel all orders after timeout."""
-        return KrakenCLI._run(["order", "cancel-after", str(seconds)])
 
     # ─── Paper Trading ───
 

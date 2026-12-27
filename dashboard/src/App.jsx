@@ -11,7 +11,6 @@ import {
   trendPlanLines,
   fmtInd,
   fmtPrice,
-  deadManCell,
   finitePct,
   trendOverlayBadge,
   accountPanelNotice,
@@ -119,15 +118,6 @@ function krakenAccountEmptyCopy({ connected, isLoaded, demo, notice }) {
   if (!isLoaded) return connected ? "Loading..." : "No balances";
   if (demo) return "Offline demo — no exchange account";
   return "No balances";
-}
-
-/** Heartbeat surface label. Missing process → "no heartbeat"; never invent 0.5. */
-function heartbeatDisplayLabel(hb) {
-  if (!hb) return null;
-  const ok = hb.status === "ok" && typeof hb.p_up === "number";
-  if (ok) return `P(up) ${(hb.p_up * 100).toFixed(1)}%`;
-  if (hb.why === "missing") return "no heartbeat";
-  return `P(up) ${hb.why || hb.status || "—"}`;
 }
 
 // ─── Small Components ───
@@ -2389,7 +2379,6 @@ export function HydraDashboard({ jwtToken, onLogout, keysStatus = "", role = "",
   const pairs = state?.pairs || {};
   const pairNames = Object.keys(pairs);
   const isLoaded = state && pairNames.length > 0;
-  const deadMan = deadManCell(state);
 
   useEffect(() => {
     if (isLoaded) {
@@ -2786,90 +2775,6 @@ export function HydraDashboard({ jwtToken, onLogout, keysStatus = "", role = "",
                         <CandleChart candles={ps.candles.slice(-80)} height={254} />
                       </div>
                     )}
-
-                    {/* Research surfaces — display/shadow only; never order path (thesis).
-                        Same meter row as ConfidenceMeter: mono label left, value right. */}
-                    {(() => {
-                      const qi = ps.quant_indicators
-                        || ps.ai_decision?.quant_indicators
-                        || null;
-                      if (!qi) return null;
-                      const hb = qi.heartbeat;
-                      if (!hb) return null;
-                      const ok = hb && hb.status === "ok" && typeof hb.p_up === "number";
-                      const pColor = !hb ? COLORS.textMuted
-                        : !ok ? COLORS.textMuted
-                        : hb.p_up >= 0.6 ? COLORS.buy
-                        : hb.p_up <= 0.4 ? COLORS.sell
-                        : COLORS.warn;
-                      const hbLabel = heartbeatDisplayLabel(hb);
-                      const barPct = ok && hb.candle_progress != null
-                        ? Math.max(0, Math.min(100, Number(hb.candle_progress) * 100))
-                        : null;
-                      const meterPct = ok ? Math.max(5, hb.p_up * 100) : 0;
-                      const featBits = ok && hb.features && typeof hb.features === "object"
-                        ? Object.entries(hb.features).slice(0, 5).map(([k, v]) => {
-                            const z = v && typeof v === "object" ? v.z : v;
-                            const raw = v && typeof v === "object" ? v.raw : null;
-                            const source = (z != null && !Number.isNaN(Number(z)))
-                              ? Number(z)
-                              : (raw != null && !Number.isNaN(Number(raw)) ? Number(raw) : null);
-                            if (source == null) return null;
-                            const n = source;
-                            const c = n > 0.15 ? COLORS.buy : n < -0.15 ? COLORS.sell : COLORS.text;
-                            return { k, n, c };
-                          }).filter(Boolean)
-                        : [];
-                      return (
-                        <div style={{ padding: "9px 0", marginTop: 4 }}>
-                          {hb && (
-                            <>
-                              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", marginBottom: 4, gap: 8 }}>
-                                <span style={{ fontSize: 12, color: COLORS.textDim, fontFamily: mono, textTransform: "uppercase" }}
-                                      title="Signal/display/shadow only — no orders">
-                                  Research HB
-                                  {hb.flow_gate_fail && (
-                                    <span style={{ color: COLORS.warn, marginLeft: 8 }}
-                                          title="Research verdict: the order-flow classifier failed on this asset. Display only, not a runtime crash">
-                                      flow-fail
-                                    </span>
-                                  )}
-                                </span>
-                                <span
-                                  style={{ fontSize: 14, fontWeight: 700, color: pColor, fontFamily: mono, flexShrink: 0 }}
-                                  title={ok ? undefined
-                                    : hb.why === "missing"
-                                      ? "No heartbeat process — P(up) is no_opinion (not a crash; never fabricated)"
-                                      : `Heartbeat ${hb.why || hb.status || "no_opinion"} — display only`}
-                                >{hbLabel}</span>
-                              </div>
-                              <div style={{ height: 5, background: COLORS.panelBorder, borderRadius: 2, overflow: "hidden" }}>
-                                <div style={{
-                                  width: `${meterPct}%`, height: "100%",
-                                  background: pColor, borderRadius: 2,
-                                  boxShadow: `0 0 8px ${pColor}60`,
-                                }} />
-                              </div>
-                              {(barPct != null || featBits.length > 0) && (
-                                <div style={{
-                                  display: "flex", gap: 16, marginTop: 8,
-                                  fontSize: 12, fontFamily: mono, color: COLORS.textDim, flexWrap: "wrap",
-                                }}>
-                                  {barPct != null && (
-                                    <span>Bar <span style={{ color: COLORS.text, fontWeight: 600 }}>{barPct.toFixed(0)}%</span></span>
-                                  )}
-                                  {featBits.map(({ k, n, c }) => (
-                                    <span key={k}>
-                                      {k} <span style={{ color: c, fontWeight: 600 }}>{n >= 0 ? "+" : ""}{n.toFixed(2)}</span>
-                                    </span>
-                                  ))}
-                                </div>
-                              )}
-                            </>
-                          )}
-                        </div>
-                      );
-                    })()}
 
                     {/* Signal + Position + Equity row */}
                     <div className="hydra-signal-row" style={{ display: "flex", gap: 18, marginTop: 14, paddingTop: 12, borderTop: `1px solid ${COLORS.panelBorder}` }}>
@@ -3404,8 +3309,6 @@ export function HydraDashboard({ jwtToken, onLogout, keysStatus = "", role = "",
                       <span style={{ color: COLORS.text, textAlign: "right" }}>{pairNames.length}</span>
                       <span style={{ color: COLORS.textDim }}>Position cap</span>
                       <span style={{ color: COLORS.text, textAlign: "right" }}>{cap}%</span>
-                      <span style={{ color: COLORS.textDim }}>Dead Man</span>
-                      <span style={{ color: deadMan.neutral ? COLORS.textMuted : COLORS.text, textAlign: "right" }}>{deadMan.text}</span>
                       <span style={{ color: COLORS.textDim }}>Sizing</span>
                       <span style={{ color: COLORS.text, textAlign: "right" }}>Volatility target</span>
                     </div>

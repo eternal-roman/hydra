@@ -315,7 +315,7 @@ def test_installers_are_well_formed():
     assert subprocess.run(["bash", "-n"], input=script).returncode == 0
     for text in (sh, ps):
         assert "hydra_cli setup" in text
-        assert '-e ".[dev]" -e heartbeat' in text
+        assert '-e ".[dev]"' in text
         assert "kraken-cli" in text
         assert "shortcuts --apply" in text
         assert text.isascii()

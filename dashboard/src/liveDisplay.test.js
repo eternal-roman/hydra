@@ -19,7 +19,6 @@ import {
   labPairs,
   labRunSettled,
   currentDrawdownPct,
-  deadManCell,
   finitePct,
   accountPanelNotice,
   engineModeOf,
@@ -60,15 +59,6 @@ test("current drawdown uses peak and equity, and does not invent a number", () =
   assert.equal(currentDrawdownPct(null), null);
   assert.equal(finitePct(undefined), null);
   assert.equal(finitePct(1.5), 1.5);
-});
-
-test("dead-man copy is off in paper or demo and refreshed every tick live", () => {
-  assert.deepEqual(deadManCell({ paper: true }), { text: "Off (paper)", neutral: true });
-  assert.deepEqual(deadManCell({ demo: true }), { text: "Off (demo)", neutral: true });
-  assert.equal(deadManCell({ demo: true, paper: true }).text, "Off (demo)");
-  const live = deadManCell({ paper: false, demo: false });
-  assert.equal(live.neutral, false);
-  assert.equal(live.text, "Refreshed every tick");
 });
 
 test("untradable copy says entries are blocked and exits are allowed", () => {

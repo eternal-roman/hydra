@@ -44,12 +44,14 @@ Mechanism and history: `.claude/rules/execution.md`, `derivatives.md`,
 **Orders**
 - Spot only. Limit post-only, never market. At least 2 s between REST calls.
 - Futures data is a signal input; nothing trades derivatives.
-- The heartbeat, the MCP server and the companions have no order path. A
+- The MCP server and the companions have no order path. A
   companion trade needs the user's confirm and is paper unless
   `HYDRA_COMPANION_LIVE_EXECUTION=1` (default off).
 - One resting order per pair. An ambiguous placement stays `PLACED`, never
   `PLACEMENT_FAILED`. Fills replay at the exchange's average price.
-- Never cancel an order Hydra did not place. Exit leaves resting orders alone.
+- Never cancel an order Hydra did not place: no cancel-all, no exchange-side
+  timer. Exits and crashes leave resting orders alone; an accepted order is on
+  disk before the next one is placed, so a restart finds it.
 
 **Decisions**
 - A pair with 210 completed daily closes trades the daily trend alone. The AI,
@@ -87,7 +89,7 @@ Mechanism and history: `.claude/rules/execution.md`, `derivatives.md`,
 ## Test and release
 
 ```bash
-python -m pytest tests heartbeat/tests -q -n 4
+python -m pytest tests -q -n 4
 python tests/live_harness/harness.py --mode mock      # any order-path change
 ruff check . && ruff format --check .
 cd dashboard && npm run lint && node --test src/liveDisplay.test.js && npm run build
@@ -115,7 +117,6 @@ must pass. MINOR for material changes, PATCH for fixes.
 | `start_dashboard` | Dashboard only |
 | `start_demo` | Dashboard and an offline demo |
 | `start_hydra_companion` | Paper mode with companions |
-| `start_heartbeat` | Heartbeat display; `HYDRA_START_HEARTBEAT=1` starts it with `start_hydra` |
 
 `install.sh` / `install.ps1` make `.venv`, install, and write the desktop
 shortcut (`hydra shortcuts --apply`). `hydra doctor` checks a setup without

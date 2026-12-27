@@ -317,7 +317,6 @@ def test_launchers_prefer_the_installed_venv():
         "start_hydra.bat",
         "start_demo.bat",
         "start_hydra_companion.bat",
-        "start_heartbeat.bat",
     )
     for name in windows:
         text = (root / name).read_text(encoding="utf-8")
@@ -327,7 +326,6 @@ def test_launchers_prefer_the_installed_venv():
         "start_hydra.sh",
         "start_demo.sh",
         "start_hydra_companion.sh",
-        "start_heartbeat.sh",
     )
     for name in shells:
         text = (root / name).read_text(encoding="utf-8")

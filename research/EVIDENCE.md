@@ -72,7 +72,7 @@ closes the position.
 | Hourly downtrend exit | BTC 291 round trips instead of 21; +8.8% a year became −1.5% |
 | Trailing stops at 3, 6, 10 sigma | All lower the return |
 | S3 daily bounce | BTC and ETH +1.41% a trade, t = 1.22. Seven unseen coins −0.84%, t = −0.97 |
-| Order flow (heartbeat) | Best decile earns −18 to +8 bps before about 90 bps of cost. After its label leak was fixed, the walk-forward missed its 0.70 bar on all four pairs |
+| Order flow (removed) | Best decile earns −18 to +8 bps before about 90 bps of cost. After its label leak was fixed, the walk-forward missed its 0.70 bar on all four pairs |
 | Funding extremes (R1, R2) | 15,156 prints over seven years stayed within −36 to +38 bps; the rules act at 80 |
 | Dip buying inside an uptrend | −1.6% a year on unseen coins |
 | 30/90/180 day momentum; sizing by trend strength | Close to the live rule, not better |

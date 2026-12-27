@@ -8,9 +8,8 @@ reasoning on its own plan; Hydra stores no provider key for this path.
 
 READ-ONLY AND RESEARCH ONLY. No tool places, cancels or modifies an order,
 starts or stops an engine, or writes a setting: the tool table below is the
-whole surface, and tests/test_mcp.py greps this file for order verbs, as the
-heartbeat surface is guarded. "The LLM may veto or exit, never
-open" and HYDRA_COMPANION_LIVE_EXECUTION default-off are untouched.
+whole surface, and tests/test_mcp.py greps this file for order verbs.
+"The LLM may veto or exit, never open" and HYDRA_COMPANION_LIVE_EXECUTION default-off are untouched.
 
     python hydra_mcp.py                 # stdio server (what the client runs)
     python hydra_mcp.py --print-config  # snippets for Claude Code / Desktop
@@ -173,20 +172,6 @@ def tool_journal(args: dict) -> dict:
     return {"rows": rows[-limit:], "shown": min(limit, len(rows))}
 
 
-def tool_research_status(_args: dict) -> dict:
-    s = _state()
-    out = {}
-    for pair, d in (s.get("pairs") or {}).items():
-        qi = (d or {}).get("quant_indicators") or {}
-        out[pair] = {
-            "heartbeat": qi.get("heartbeat"),
-        }
-    return {
-        "note": "Research surfaces are display only; none of them trades.",
-        "pairs": out,
-    }
-
-
 def tool_trade_plan(_args: dict) -> dict:
     path = hydra_platform.repo_root() / "docs" / "TRADE_PLAN.md"
     try:
@@ -225,11 +210,6 @@ TOOLS: Dict[str, Dict[str, Any]] = {
             "type": "object",
             "properties": {"limit": {"type": "integer", "minimum": 1, "maximum": MAX_JOURNAL_ROWS}},
         },
-    },
-    "hydra_research_status": {
-        "fn": tool_research_status,
-        "description": "Per pair: the strategy gate verdict, heartbeat P(up). Display only.",
-        "schema": {"type": "object", "properties": {}},
     },
     "hydra_trade_plan": {
         "fn": tool_trade_plan,

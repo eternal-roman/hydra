@@ -47,7 +47,7 @@ python hydra_engine.py              # engine synthetic walk (stdlib only)
 python hydra_backtest.py            # backtest on a synthetic series
 ```
 
-The installer creates `.venv`, installs Hydra, the heartbeat package and the dashboard's npm packages, adds a **Hydra Trader** desktop shortcut that starts the live agent after a cancel window, and runs `hydra doctor`. It does not download kraken-cli. `hydra shortcuts --apply` writes the shortcut again.
+The installer creates `.venv`, installs Hydra and the dashboard's npm packages, adds a **Hydra Trader** desktop shortcut that starts the live agent after a cancel window, and runs `hydra doctor`. It does not download kraken-cli. `hydra shortcuts --apply` writes the shortcut again.
 
 `--demo` never calls kraken-cli or loads API keys. Paper and live check for kraken-cli at start and exit with the fix when it is missing.
 
@@ -95,7 +95,7 @@ File-by-file roles: [`docs/REFERENCE.md`](docs/REFERENCE.md#modules).
 CI runs on every PR to `main`: Python 3.11 and 3.12, the dashboard build, and the smoke and mock harness.
 
 ```bash
-python -m pytest tests heartbeat/tests -q -n 4
+python -m pytest tests -q -n 4
 python tests/live_harness/harness.py --mode mock    # mandatory for placement changes
 cd dashboard && npm run build
 ```

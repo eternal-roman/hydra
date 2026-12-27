@@ -5,7 +5,6 @@ paths:
   - "hydra_experiments.py"
   - "tools/**"
   - "research/**"
-  - "heartbeat/**"
 ---
 
 # Backtest and evidence rules (HIGH severity if violated)

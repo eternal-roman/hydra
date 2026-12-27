@@ -46,7 +46,6 @@ py-modules = [
     "hydra_derivatives_stream",
     "hydra_engine",
     "hydra_experiments",
-    "hydra_heartbeat_surface",
     "hydra_history_store",
     "hydra_kraken_cli",
     "hydra_kraken_trades",

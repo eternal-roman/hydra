@@ -27,12 +27,6 @@ REM tape found no SOL edge, AUC 0.56 FAIL, and the SOL/BTC bridge only ever
 REM drains exit_only. Production was therefore trading a rejected pair set
 REM with no ETH.
 REM --mode competition --resume are load-bearing: do not remove them.
-REM The heartbeat P(up) research process is opt-in: set
-REM HYDRA_START_HEARTBEAT=1 to start it once here, before the watchdog loop.
-REM It has no order path, and its committed AUCs predate the 2026-10 label
-REM leak fix, so it informs nothing a trade depends on until re-run.
-REM start_heartbeat.bat is idempotent if heartbeat.exe is already up.
-if "%HYDRA_START_HEARTBEAT%"=="1" call "%~dp0start_heartbeat.bat"
 :loop
 REM M13 (v2.36.0): a busy :8765 at restart used to end this watchdog for
 REM good. Wait and name the PID instead; the agent starts once it is free.

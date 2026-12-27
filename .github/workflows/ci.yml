@@ -105,11 +105,6 @@ jobs:
           python tests/live_harness/harness.py --mode mock
       - name: Engine demo
         run: python hydra_engine.py
-      # Last: the heartbeat brings packages no other step may depend on.
-      - name: Heartbeat package tests
-        run: |
-          pip install -e heartbeat
-          python -m pytest heartbeat/tests -q -n auto --tb=short
 
   logic-tests:
     name: Logic Tests (Python)

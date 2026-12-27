@@ -126,7 +126,7 @@ docs/superpowers/
 # Test runtime scratch (offline demo unit tests)
 tests/_demo_tmp/
 
-# heartbeat research subsystem: local tape/posterior store + generated reports
+# Trade tape left by the order-flow tool that 2.38.0 removed
 heartbeat/data/
 
 # install.sh / install.ps1 virtualenv

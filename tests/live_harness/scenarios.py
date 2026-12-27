@@ -1059,15 +1059,15 @@ def scenario_W1_ws_full_fill(h: Harness):
     assert abs(engine.position.size - engine_size_after_place) < 1e-9
 
 
-def scenario_W2_ws_dms_cancel_rolls_back(h: Harness):
-    """Place, then WS DMS cancel with vol_exec=0 -> CANCELLED_UNFILLED,
+def scenario_W2_ws_cancel_rolls_back(h: Harness):
+    """Place, then WS cancel with vol_exec=0 -> CANCELLED_UNFILLED,
     engine rolled back to pre-trade snapshot."""
     agent, entry, pre_snap, engine = _place_and_get_context(h)
 
     ws = {
         "order_id": "W_TXID",
         "order_status": "canceled",
-        "reason": "CancelAllOrdersAfter Timeout",
+        "reason": "User requested",
         "order_userref": entry["order_ref"]["order_userref"],
         "side": "buy",
         "symbol": "SOL/USDC",
@@ -1077,7 +1077,7 @@ def scenario_W2_ws_dms_cancel_rolls_back(h: Harness):
     assert len(events) == 1
     final = agent.order_journal[-1]
     validate_journal_entry(final, expected_state="CANCELLED_UNFILLED")
-    assert "CancelAllOrdersAfter" in final["lifecycle"]["terminal_reason"]
+    assert "User requested" in final["lifecycle"]["terminal_reason"]
     # Engine should have been restored to pre_snap via restore_position
     assert abs(engine.position.size - pre_snap["position_size"]) < 1e-9
     assert abs(engine.balance - pre_snap["balance"]) < 1e-9
@@ -1320,7 +1320,7 @@ def scenario_W7_journal_pnl_uses_vol_exec(h: Harness):
                 "avg_fill_price": None,
                 "fee_quote": 0,
                 "final_at": "2026-04-11T12:00:01+00:00",
-                "terminal_reason": "dms_timeout",
+                "terminal_reason": "User requested",
                 "exec_ids": [],
             },
         },
@@ -1611,10 +1611,10 @@ ALL_SCENARIOS: list[Scenario] = [
     Scenario("W1", "WS full fill -> FILLED", "W", MOCK, scenario_W1_ws_full_fill),
     Scenario(
         "W2",
-        "WS DMS cancel -> CANCELLED_UNFILLED + engine rollback",
+        "WS cancel -> CANCELLED_UNFILLED + engine rollback",
         "W",
         MOCK,
-        scenario_W2_ws_dms_cancel_rolls_back,
+        scenario_W2_ws_cancel_rolls_back,
     ),
     Scenario(
         "W3",

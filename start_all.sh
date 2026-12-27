@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
 # Dashboard plus the production agent watchdog.
-# Heartbeat starts only inside start_hydra.sh when HYDRA_START_HEARTBEAT=1.
 set -u
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 cd "$ROOT"
@@ -10,7 +9,6 @@ echo " HYDRA - Starting All Services"
 echo "========================================"
 echo
 echo " Trades the daily trend of each pair, long or in cash (docs/TRADE_PLAN.md)."
-echo " Heartbeat P(up) research: set HYDRA_START_HEARTBEAT=1 to start it."
 echo
 # M10 (v2.36.0): this is the production watchdog, not a demo.
 echo " LIVE: this starts the production agent, which places REAL limit orders"

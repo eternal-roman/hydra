@@ -15,16 +15,6 @@ export function finitePct(value) {
   return typeof value === "number" && Number.isFinite(value) ? value : null;
 }
 
-/**
- * Dead-man cell. Paper/demo do not arm cancel_after. Live only claims the
- * agent refreshes the switch every tick — not a per-order ack.
- */
-export function deadManCell(state) {
-  if (state?.demo) return { text: "Off (demo)", neutral: true };
-  if (state?.paper) return { text: "Off (paper)", neutral: true };
-  return { text: "Refreshed every tick", neutral: false };
-}
-
 export const TRADABLE_FALSE_TITLE =
   "Entries blocked: new buys are not placed. Exits (sells) are still allowed. Signals still feed cross-pair confluence.";
 

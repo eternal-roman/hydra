@@ -9,7 +9,7 @@
  },
  {
   "idea": "order_flow",
-  "what": "Predict the next hours from signed taker volume (heartbeat's input).",
+  "what": "Predict the next hours from signed taker volume.",
   "code": null,
   "tested": "2026-12-27",
   "verdict": "FAIL",

@@ -1,7 +1,7 @@
 # One-command install for Windows (audit section 9).
 #   powershell -ExecutionPolicy Bypass -File install.ps1
 # Finds Python 3.11+ (py launcher, then python, then uv), creates .venv,
-# installs Hydra editable with its dev tools and the heartbeat package, then
+# installs Hydra editable with its dev tools, then
 # writes the desktop program Hydra Trader.lnk over any older Hydra shortcut,
 # then runs `hydra setup` (dashboard packages, kraken-cli check, doctor). Paper and
 # live reach kraken-cli through WSL; installing WSL needs an admin prompt and
@@ -45,8 +45,8 @@ if (-not (Test-Path $venvPy)) {
 }
 
 & $venvPy -m pip install --upgrade pip | Out-Null
-Write-Host "install: installing Hydra (editable) and the heartbeat package"
-& $venvPy -m pip install -e ".[dev]" -e heartbeat
+Write-Host "install: installing Hydra (editable)"
+& $venvPy -m pip install -e ".[dev]"
 if ($LASTEXITCODE -ne 0) { throw "install: pip install failed" }
 
 Write-Host "install: desktop shortcut, replacing any that point at an older install"

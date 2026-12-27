@@ -7,6 +7,7 @@ import inspect
 import io
 import os
 import re
+import tempfile
 import time
 import unittest
 from unittest import mock
@@ -253,6 +254,7 @@ def test_run_loop_still_executes_when_nothing_is_resting(action):
 
 
 PAIR = "BTC/USD"
+_STATE = tempfile.TemporaryDirectory(prefix="hydra-orders-")
 
 
 def _agent_order_hygiene():
@@ -280,7 +282,7 @@ def _agent_order_hygiene():
     agent.balance_stream = None
     agent.triangle = None
     agent.coordinator = CrossPairCoordinator([PAIR])
-    agent.trackers = {}
+    agent._snapshot_dir = tempfile.mkdtemp(dir=_STATE.name)
     eng = agent.engines[PAIR]
     for i in range(80):
         px = 100.0 + i
@@ -340,6 +342,39 @@ def test_placement_outcome_classification():
     )
     assert not placement_outcome_unknown({"error": "x", "error_category": "transport_spawn"})
     assert not placement_outcome_unknown({"txid": ["O1"]})
+
+
+def test_an_accepted_order_survives_a_kill_before_the_tick_ends():
+    agent = _agent_order_hygiene()
+    accepted = {"txid": ["OID-KILLED"]}
+    with (
+        mock.patch("hydra_agent.time.sleep"),
+        mock.patch.object(KrakenCLI, "_run", return_value=accepted),
+        mock.patch.object(agent, "_save_snapshot") as snapshot,
+    ):
+        assert _place_buy(agent) is True
+    snapshot.assert_not_called()  # another pair may hold a trade not placed yet
+
+    # Killed here: no checkpoint ran. The restart has only the journal file.
+    restarted = _agent_order_hygiene()
+    restarted._snapshot_dir = agent._snapshot_dir
+    restarted._merge_order_journal()
+    eng = restarted.engines[PAIR]
+    assert restarted._resting_entry(PAIR)["order_ref"]["order_id"] == "OID-KILLED"
+    amount = restarted.order_journal[-1]["intent"]["amount"]
+
+    def query(args, **_kw):
+        fill = {"status": "closed", "vol_exec": str(amount), "price": "179.9", "fee": "0"}
+        return {"OID-KILLED": fill}
+
+    with (
+        mock.patch("hydra_agent.time.sleep"),
+        mock.patch.object(KrakenCLI, "_run", side_effect=query),
+    ):
+        restarted._reconcile_stale_placed()
+    assert eng.position.size == pytest.approx(amount)  # booked once
+    assert eng.position.avg_entry == pytest.approx(179.9)
+    assert restarted._resting_entry(PAIR) is None
 
 
 def test_timeout_keeps_a_blocking_row_and_never_double_places():

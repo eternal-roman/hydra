@@ -4,7 +4,7 @@
 
 ## Checklist
 
-- [ ] Tests: `python -m pytest tests heartbeat/tests -q -n 4` (or targeted suite) pass
+- [ ] Tests: `python -m pytest tests -q -n 4` (or targeted suite) pass
 - [ ] If execution path touched: `python tests/live_harness/harness.py --mode mock`
 - [ ] If dashboard touched: `cd dashboard && npm run build`
 - [ ] If a trading rule changed: the `tools.strategy_lab` verdict is in the ledger

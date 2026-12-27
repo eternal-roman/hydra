@@ -328,13 +328,9 @@ def test_a_saved_kill_switch_is_ignored_out_loud(tmp_path, capsys):
     assert "ignored" in capsys.readouterr().out
 
 
-def test_exit_disarms_the_timer_once_and_cancels_nothing(agent, monkeypatch):
+def test_exit_sends_nothing_to_the_exchange(agent, monkeypatch):
     calls = []
-    cli = types.SimpleNamespace(cancel_after=lambda s: calls.append(s) or {})  # no cancel-all here
-    monkeypatch.setattr(hydra_agent, "KrakenCLI", cli)
-    agent._disarm_dead_mans_switch()
-    assert calls == []  # paper and demo never touch the exchange
+    monkeypatch.setattr(hydra_agent.KrakenCLI, "_run", lambda *a, **k: calls.append(a) or {})
     agent.paper = False
-    agent._disarm_dead_mans_switch()
-    agent._disarm_dead_mans_switch()
-    assert calls == [0]
+    agent._handle_shutdown(None, None)
+    assert calls == [] and agent.running is False

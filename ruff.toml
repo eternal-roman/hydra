@@ -5,7 +5,7 @@
 required-version = "0.17.6"
 line-length = 100
 target-version = "py311"
-src = [".", "heartbeat/src"]
+src = ["."]
 
 extend-exclude = [
     ".env",
@@ -20,7 +20,6 @@ extend-exclude = [
     "credentials.json",
     "dashboard/dist",
     "dashboard/node_modules",
-    "heartbeat/data",
     "hydra_auth_state.json",
     "hydra_users.db",
     "hydra_ws_token.json",
@@ -45,4 +44,4 @@ ignore = ["E402", "E501", "E741"]
 
 [lint.isort]
 combine-as-imports = true
-known-first-party = ["heartbeat", "hydra_companions"]
+known-first-party = ["hydra_companions"]

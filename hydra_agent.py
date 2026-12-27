@@ -5,8 +5,8 @@ HYDRA Agent — Kraken CLI Integration Layer (Live Trading)
 Connects the HYDRA engine to live Kraken market data via kraken-cli
 (through WSL on Windows; ``kraken`` on PATH on Linux and macOS).
 Trades BTC/USD and ETH/USD by default (independent stable-quoted pairs,
-no triangle/coordinator). ZEC/USD is not in that set: the flow gate failed
-and its heartbeat status does not stay up. An explicit --pairs ZEC/USD
+no triangle/coordinator). ZEC/USD is not in that set: its order-flow test
+failed. An explicit --pairs ZEC/USD
 still trades it. Explicit SOL pairs remain fully supported, and passing a
 SOL/quote + SOL/BTC + BTC/quote trio re-activates the TradingTriangle
 and CrossPairCoordinator unchanged.
@@ -604,20 +604,6 @@ class HydraAgent:
 
         self._apply_position_cap()
 
-        # ─── Heartbeat P(up) read-only surface (separate `heartbeat run`) ──
-        # Polls status files; NO order path. Kill: HYDRA_HEARTBEAT_SURFACE=0.
-        self.heartbeat_surface = None
-        try:
-            from hydra_heartbeat_surface import HeartbeatSurface
-
-            self.heartbeat_surface = HeartbeatSurface(list(pairs))
-            print(
-                f"  [HEARTBEAT] status surface on for {list(pairs)} "
-                f"(run `heartbeat run --pair …` for live P(up))"
-            )
-        except Exception as e:
-            print(f"  [WARN] Heartbeat surface unavailable: {e}")
-
         # Dashboard broadcaster. main() may already be listening so a
         # Kraken failure during pair discovery cannot take sign-in down.
         host_mode = "demo" if self.demo else ("paper" if self.paper else "live")
@@ -926,27 +912,11 @@ class HydraAgent:
             "position_cap_custom": cap is not None,
         }
 
-    def _disarm_dead_mans_switch(self) -> None:
-        """Clean exit: stop Kraken's timer so it does not cancel resting orders.
-
-        Hydra never cancels orders because it is exiting. Paper and demo have
-        no exchange book.
-        """
-        if self.paper or getattr(self, "_dms_disarmed", False):
-            return
-        self._dms_disarmed = True
-        try:
-            result = KrakenCLI.cancel_after(0)
-            if isinstance(result, dict) and "error" in result:
-                print(f"  [HYDRA] Dead-man switch disarm error: {result['error']}")
-        except Exception as e:
-            print(f"  [HYDRA] Dead-man switch disarm failed: {e}")
-        print("  [HYDRA] Resting orders left working.")
-
     def _handle_shutdown(self, signum, frame):
         print("\n\n  [HYDRA] Shutdown signal received. Flushing snapshot...\n")
         self.running = False
-        self._disarm_dead_mans_switch()
+        if not self.paper:
+            print("  [HYDRA] Resting orders left working.")
         # Tear down all WS stream subprocesses
         for stream, label in [
             (self.execution_stream, "ExecutionStream"),
@@ -1145,19 +1115,6 @@ class HydraAgent:
         if os.environ.get("HYDRA_RM_FEATURES_DISABLED") != "1":
             self._add_rm_features(pair, engine, quant_indicators)
 
-        # Heartbeat P(up) surface (read-only; nested → R10-safe). Present
-        # even on HOLD ticks so the dashboard can show live probabilities.
-        hb = getattr(self, "heartbeat_surface", None)
-        if hb is not None:
-            try:
-                hb_block = hb.indicator_block(pair)
-                if hb_block:
-                    quant_indicators["heartbeat"] = hb_block
-            except Exception as e:
-                import logging
-
-                logging.warning("heartbeat surface inert: %r", e)
-
         if quant_indicators:
             state["quant_indicators"] = quant_indicators
 
@@ -1352,9 +1309,9 @@ class HydraAgent:
         result = KrakenCLI.cancel_order(oid)
         if isinstance(result, dict) and result.get("error"):
             print(f"  [INFLIGHT] {pair}: cancel {oid} failed: {result.get('error')}")
-            # "Unknown order": Kraken already finalized it (filled, or
-            # cancelled by the dead man's switch) and the terminal event was
-            # missed. Re-query instead of retrying the cancel forever.
+            # "Unknown order": Kraken already finalized it (filled or
+            # cancelled) and the terminal event was missed. Re-query instead of
+            # retrying the cancel forever.
             text = " ".join(
                 str(result.get(k) or "") for k in ("error", "error_message", "message")
             ).lower()
@@ -1918,16 +1875,6 @@ class HydraAgent:
         self.broadcaster.start()
         time.sleep(0.5)
 
-        # Set dead man's switch (live mode only) — timeout must exceed tick interval
-        self._dms_timeout = max(60, self.interval + 30)
-        if not self.paper:
-            print(f"  [HYDRA] Setting dead man's switch ({self._dms_timeout}s)...")
-            result = KrakenCLI.cancel_after(self._dms_timeout)
-            if "error" not in result:
-                print("  [HYDRA] Dead man's switch active")
-            else:
-                print(f"  [WARN] Dead man's switch: {result.get('error', 'unknown')}")
-
         # Load dynamic pair constants from Kraken (overlays the PairRegistry).
         # Hardcoded constants remain as fallbacks for any pair not returned.
         if not self.paper:
@@ -1981,11 +1928,12 @@ class HydraAgent:
                 time.sleep(2)  # Respect rate limits
 
             # Reconcile stale PLACED journal entries from previous sessions
-            # BEFORE seeding balances. The dead man's switch has already released a resting BUY's hold into the free
-            # pool; seeding first kept that engine's post-buy cash as "locked",
-            # split the rest across siblings, and the rollback afterwards
-            # handed the buy's cost back — engines held more quote than the
-            # exchange. register() is safe before the stream starts.
+            # BEFORE seeding balances. A BUY cancelled while Hydra was down has
+            # released its hold into the free pool. Seeding first kept that
+            # engine's post-buy cash as "locked", split the rest across
+            # siblings, and the rollback afterwards handed the buy's cost back:
+            # engines held more quote than the exchange. register() is safe
+            # before the stream starts.
             if not self.paper:
                 self._reconcile_stale_placed()
 
@@ -2126,11 +2074,6 @@ class HydraAgent:
                         continue
                     time.sleep(2)  # Rate limit
 
-                # Refresh dead man's switch every tick (live mode only)
-                if not self.paper:
-                    KrakenCLI.cancel_after(self._dms_timeout)
-                    time.sleep(2)  # Rate limit
-
                 # Phase 0.5: Re-evaluate per-engine `tradable` flags from the
                 # latest balance snapshot. Flips an engine to informational-
                 # only when its quote currency is depleted, or re-activates
@@ -2251,7 +2194,7 @@ class HydraAgent:
                     self._current_portfolio_summary = {}
 
                 # Phase 1.92: Quant surfaces on EVERY pair every tick (HOLD
-                # included) so dashboard shows heartbeat P(up) without
+                # included) so the dashboard shows them without
                 # requiring a brain fire. _apply_brain re-calls this later
                 # for non-HOLD pairs — idempotent. Nested blocks are R10-safe.
                 for pair in self.pairs:
@@ -2602,8 +2545,6 @@ class HydraAgent:
             sleep_time = next_tick_time - time.time()
             if sleep_time > 0 and self.running:
                 time.sleep(sleep_time)
-        # Apply exit order policy on normal loop exit too (idempotent if signal already ran).
-        self._disarm_dead_mans_switch()
 
         # Final report
         self._print_final_report()
@@ -3830,7 +3771,7 @@ class HydraAgent:
         returns False, writes a terminal PLACEMENT_FAILED entry, and the
         caller rolls back the engine's pre-trade snapshot.
 
-        Post-placement failures (post-only reject, DMS cancel, partial
+        Post-placement failures (post-only reject, cancel, partial
         fills) are handled asynchronously by the execution stream — NOT
         here — on subsequent ticks.
         """
@@ -4097,6 +4038,11 @@ class HydraAgent:
         # A new working order changes the book; at the journal cap the length
         # no longer grows, so mark it rather than rely on the length test.
         self._books_dirty = True
+        # On disk before anything else runs: nothing cancels an order that a
+        # killed process forgot, and the restart would buy a second time. The
+        # snapshot waits for the end of the tick, because another pair's
+        # engine may already have booked a trade that is not placed yet.
+        self._persist_rolling_journal()
 
         # Register with the execution stream so WS events can finalize this
         # order's lifecycle on subsequent ticks. With no txid the stream
@@ -4247,6 +4193,7 @@ class HydraAgent:
             since = self._unconfirmed_since = {}
         since[int(userref)] = time.monotonic()
         self._books_dirty = True
+        self._persist_rolling_journal()
         self.execution_stream.register(
             order_id=None,
             userref=userref,
@@ -6506,7 +6453,7 @@ class HydraAgent:
         elif self.paper:
             print("  Paper trading — no real money at risk.")
         else:
-            print("  WARNING: Real trades with real money. Dead man's switch active.")
+            print("  WARNING: Real trades with real money.")
         print("")
 
     def _print_final_report(self):
@@ -6778,8 +6725,8 @@ class HydraAgent:
 # ═══════════════════════════════════════════════════════════════
 
 # Live default cores. ZEC is listed on Kraken but stays out of this set:
-# the flow gate failed, and the heartbeat status for it does not stay up.
-# A ZEC holding is not re-added as a satellite. An explicit --pairs
+# its order-flow test failed. A ZEC holding is not re-added as a satellite.
+# An explicit --pairs
 # ZEC/USD still trades that pair.
 _DEFAULT_CORE_BASES = ("BTC", "ETH")
 _AUTO_EXCLUDED_BASES = frozenset({"ZEC"})
@@ -7129,8 +7076,6 @@ def main():
     print(f"  Mode: {args.mode} | Balance ref: ${args.balance}")
     print(f"  Candles: {candle_interval}m | Tick: {tick_interval}s")
     print(f"  Duration: {args.duration}s")
-    if not args.paper and not args.demo:
-        print("  Dead man's switch will be active.")
     print()
     _hold_agent_lock(run_mode, args.ws_port, args.user)
 

@@ -11,6 +11,6 @@
 | [COMPANION_SPEC.md](COMPANION_SPEC.md) | Chat companions and their limits |
 | [CLAUDE.md](../CLAUDE.md), [.claude/rules/](../.claude/rules/) | Rules for changing the code |
 | [CONTRIBUTING.md](../CONTRIBUTING.md), [SECURITY.md](../SECURITY.md), [CHANGELOG.md](../CHANGELOG.md) | As named |
-| [heartbeat/README.md](../heartbeat/README.md), [tests/live_harness/README.md](../tests/live_harness/README.md) | Next to their code |
+| [tests/live_harness/README.md](../tests/live_harness/README.md) | Next to their code |
 
 One fact lives in one file. Link to it instead of repeating it.
