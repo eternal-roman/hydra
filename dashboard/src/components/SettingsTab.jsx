@@ -3,14 +3,14 @@ import { COLORS, heading, mono } from "../theme.js";
 import {
   SETTINGS_SECTIONS,
   defaultSettingsSection,
-  isTradingPrefsDirty,
   jwtSubject,
   krakenKeyBadge,
   normalizeTradingPrefs,
+  positionCapHistory,
   shouldClearKrakenKeyStatus,
 } from "../liveDisplay.js";
 
-const DRAWDOWN_PRESETS = [10, 15, 20, 25, 35, 50];
+const CAP_PRESETS = [20, 30, 40, 60, 80, 95];
 const MCP_COMMAND = "python hydra_mcp.py --print-config";
 
 const TONE_COLOR = {
@@ -235,13 +235,7 @@ export default function SettingsTab({
 
   // Trading limits
   const [savedPrefs, setSavedPrefs] = useState(() => normalizeTradingPrefs(tradingPrefs));
-  const [cancelOnExit, setCancelOnExit] = useState(() => savedPrefs.cancel_orders_on_exit);
-  const [drawdownEnabled, setDrawdownEnabled] = useState(
-    () => savedPrefs.drawdown_limit_pct !== null,
-  );
-  const [drawdownValue, setDrawdownValue] = useState(
-    () => savedPrefs.drawdown_limit_pct ?? 15,
-  );
+  const [capValue, setCapValue] = useState(() => savedPrefs.position_cap_pct);
   const [savingPrefs, setSavingPrefs] = useState(false);
 
   // Exchange keys
@@ -300,11 +294,9 @@ export default function SettingsTab({
 
   const prevSyncRef = useRef({
     engineMode,
-    cancel: savedPrefs.cancel_orders_on_exit,
-    drawdown: savedPrefs.drawdown_limit_pct,
+    cap: savedPrefs.position_cap_pct,
   });
-  const serverCancel = tradingPrefs?.cancel_orders_on_exit;
-  const serverDrawdown = tradingPrefs?.drawdown_limit_pct;
+  const serverCap = tradingPrefs?.position_cap_pct;
   useEffect(() => {
     const prev = prevSyncRef.current;
     const modeChanged = prev.engineMode !== engineMode;
@@ -313,20 +305,12 @@ export default function SettingsTab({
       return;
     }
     const norm = normalizeTradingPrefs(tradingPrefs);
-    const prefsChanged =
-      prev.cancel !== norm.cancel_orders_on_exit ||
-      prev.drawdown !== norm.drawdown_limit_pct;
-    prevSyncRef.current = {
-      engineMode,
-      cancel: norm.cancel_orders_on_exit,
-      drawdown: norm.drawdown_limit_pct,
-    };
+    const prefsChanged = prev.cap !== norm.position_cap_pct;
+    prevSyncRef.current = { engineMode, cap: norm.position_cap_pct };
     if (!prefsChanged && !modeChanged) return;
     setSavedPrefs(norm);
-    setCancelOnExit(norm.cancel_orders_on_exit);
-    setDrawdownEnabled(norm.drawdown_limit_pct !== null);
-    if (norm.drawdown_limit_pct !== null) setDrawdownValue(norm.drawdown_limit_pct);
-  }, [tradingPrefs, serverCancel, serverDrawdown, engineMode]);
+    setCapValue(norm.position_cap_pct);
+  }, [tradingPrefs, serverCap, engineMode]);
 
   useEffect(() => {
     const onSave = (ev) => {
@@ -432,23 +416,12 @@ export default function SettingsTab({
       setSavingPrefs(false);
       if (msg.success) {
         const norm = normalizeTradingPrefs(msg);
-        prevSyncRef.current = {
-          ...prevSyncRef.current,
-          cancel: norm.cancel_orders_on_exit,
-          drawdown: norm.drawdown_limit_pct,
-        };
+        prevSyncRef.current = { ...prevSyncRef.current, cap: norm.position_cap_pct };
         setSavedPrefs(norm);
-        setCancelOnExit(norm.cancel_orders_on_exit);
-        setDrawdownEnabled(norm.drawdown_limit_pct !== null);
-        if (norm.drawdown_limit_pct !== null) setDrawdownValue(norm.drawdown_limit_pct);
-        const limitLabel = norm.drawdown_limit_pct ? `${norm.drawdown_limit_pct}%` : "off";
-        const exitLabel = norm.cancel_orders_on_exit ? "on" : "off";
-        setStatus({
-          type: "success",
-          msg: `Trading limits saved. Drawdown limit ${limitLabel}. Cancel on exit ${exitLabel}.`,
-        });
+        setCapValue(norm.position_cap_pct);
+        setStatus({ type: "success", msg: `Position cap saved at ${norm.position_cap_pct}%.` });
       } else {
-        setStatus({ type: "error", msg: msg.error || "Trading limits were not saved" });
+        setStatus({ type: "error", msg: msg.error || "The position cap was not saved" });
       }
     };
 
@@ -465,18 +438,11 @@ export default function SettingsTab({
   }, []);
 
   const hasEngine = Boolean(engineMode);
-  const draftDrawdown = drawdownEnabled ? drawdownValue : null;
-  const prefsDirty = isTradingPrefsDirty(
-    savedPrefs,
-    cancelOnExit,
-    drawdownEnabled,
-    drawdownValue,
-  );
+  const prefsDirty = capValue !== savedPrefs.position_cap_pct;
+  const capHistory = positionCapHistory(capValue);
 
   const handleResetTrading = () => {
-    setCancelOnExit(savedPrefs.cancel_orders_on_exit);
-    setDrawdownEnabled(savedPrefs.drawdown_limit_pct !== null);
-    if (savedPrefs.drawdown_limit_pct !== null) setDrawdownValue(savedPrefs.drawdown_limit_pct);
+    setCapValue(savedPrefs.position_cap_pct);
     setStatus(null);
   };
 
@@ -486,8 +452,7 @@ export default function SettingsTab({
     setStatus(null);
     const ok = wsSend({
       type: "save_trading_prefs",
-      cancel_orders_on_exit: cancelOnExit,
-      drawdown_limit_pct: draftDrawdown,
+      position_cap_pct: capValue,
     });
     if (!ok) {
       setSavingPrefs(false);
@@ -660,8 +625,8 @@ export default function SettingsTab({
     {
       id: "trading",
       label: "Trading & Engine",
-      meta: `${(engineMode || "—").toUpperCase()} · DD ${savedPrefs.drawdown_limit_pct ? `${savedPrefs.drawdown_limit_pct}%` : "Off"}`,
-      tone: savedPrefs.drawdown_limit_pct ? "warn" : "muted",
+      meta: `${(engineMode || "—").toUpperCase()} · cap ${savedPrefs.position_cap_pct}%`,
+      tone: "muted",
     },
     {
       id: "exchanges",
@@ -686,7 +651,7 @@ export default function SettingsTab({
   const sectionMeta = {
     trading: {
       title: "Trading & Engine",
-      desc: "Runtime mode, exit order behavior, and optional drawdown stop.",
+      desc: "Runtime mode and how much of the book is at risk.",
       scope: { label: "Applies immediately", tone: "accent" },
     },
     exchanges: {
@@ -875,11 +840,11 @@ export default function SettingsTab({
             </Card>
 
             <Card
-              title="Trading limits"
+              title="Position cap"
               subtitle={
                 hasEngine
-                  ? "Both controls default to off. Changes apply to the running engine on save."
-                  : "Start a live, paper, or demo engine above to view and save trading limits."
+                  ? "How much of each pair's book the trend may commit. Applies to the next entry or 30-day re-size."
+                  : "Start a live, paper, or demo engine above to view and save the position cap."
               }
               badge={
                 !hasEngine ? (
@@ -892,134 +857,52 @@ export default function SettingsTab({
               }
             >
               <div style={{ display: "flex", flexDirection: "column", gap: 18 }}>
-                <div className="hydra-settings-row">
-                  <div>
-                    <div style={{ fontSize: 14, fontWeight: 600, color: COLORS.text }}>
-                      Cancel resting orders on exit
-                    </div>
-                    <div style={{ fontSize: 13, color: COLORS.textDim, marginTop: 3, lineHeight: 1.45 }}>
-                      {cancelOnExit
-                        ? "On. Stopping Hydra sends cancel-all for open Kraken orders before exit."
-                        : "Off. Working limit orders stay open on Kraken after Hydra stops."}
-                    </div>
-                  </div>
-                  <ToggleSwitch
-                    checked={cancelOnExit}
-                    onChange={setCancelOnExit}
-                    label="Cancel resting orders on exit"
-                    disabled={!hasEngine}
-                  />
+                <div style={{ fontSize: 13, color: COLORS.textDim, lineHeight: 1.5 }}>
+                  Size shrinks further when volatility is high. This is the main risk dial: Hydra has no
+                  drawdown kill switch, so a higher cap means larger gains and larger drops.
                 </div>
-
-                <div
-                  style={{
-                    borderTop: `1px solid ${COLORS.panelBorder}`,
-                    paddingTop: 18,
-                  }}
-                >
-                  <div className="hydra-settings-row">
-                    <div>
-                      <div
-                        style={{
-                          display: "flex",
-                          alignItems: "center",
-                          gap: 8,
-                          flexWrap: "wrap",
-                        }}
-                      >
-                        <span style={{ fontSize: 14, fontWeight: 600, color: COLORS.text }}>
-                          Drawdown limit
-                        </span>
-                        <Pill
-                          label={drawdownEnabled ? `${drawdownValue}%` : "Off"}
-                          tone={drawdownEnabled ? "warn" : "muted"}
-                        />
-                      </div>
-                      <div style={{ fontSize: 13, color: COLORS.textDim, marginTop: 3, lineHeight: 1.45 }}>
-                        {drawdownEnabled
-                          ? `At ${drawdownValue}% below peak, Hydra sells the open book and blocks new buys — locking the dip in as a realized loss.`
-                          : "Off. Unrealized dips stay open, and Hydra does not sell the book or stop buying because of them."}
-                      </div>
-                    </div>
-                    <ToggleSwitch
-                      checked={drawdownEnabled}
-                      onChange={setDrawdownEnabled}
-                      label="Enable drawdown limit"
+                <div style={{ opacity: hasEngine ? 1 : 0.55 }}>
+                <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 12 }}>
+                {CAP_PRESETS.map((pct) => {
+                  const selected = capValue === pct;
+                  return (
+                    <button
+                      key={pct}
+                      type="button"
                       disabled={!hasEngine}
-                    />
-                  </div>
-
-                  {drawdownEnabled && (
-                    <div
+                      onClick={() => setCapValue(pct)}
                       style={{
-                        marginTop: 14,
-                        padding: 14,
-                        borderRadius: 6,
-                        background: COLORS.raised,
-                        border: `1px solid ${COLORS.panelBorder}`,
-                        opacity: hasEngine ? 1 : 0.55,
+                        padding: "5px 11px",
+                        borderRadius: 4,
+                        fontFamily: mono,
+                        fontSize: 12,
+                        fontWeight: 600,
+                        cursor: hasEngine ? "pointer" : "not-allowed",
+                        background: selected ? `${COLORS.accent}26` : COLORS.panel,
+                        color: selected ? COLORS.accent : COLORS.textDim,
+                        border: `1px solid ${selected ? COLORS.accent : COLORS.panelBorder}`,
                       }}
                     >
-                      <div
-                        style={{
-                          display: "flex",
-                          gap: 6,
-                          flexWrap: "wrap",
-                          marginBottom: 12,
-                        }}
-                      >
-                        {DRAWDOWN_PRESETS.map((pct) => {
-                          const selected = drawdownValue === pct;
-                          return (
-                            <button
-                              key={pct}
-                              type="button"
-                              disabled={!hasEngine}
-                              onClick={() => setDrawdownValue(pct)}
-                              style={{
-                                padding: "5px 11px",
-                                borderRadius: 4,
-                                fontFamily: mono,
-                                fontSize: 12,
-                                fontWeight: 600,
-                                cursor: hasEngine ? "pointer" : "not-allowed",
-                                background: selected ? `${COLORS.warn}26` : COLORS.panel,
-                                color: selected ? COLORS.warn : COLORS.textDim,
-                                border: `1px solid ${selected ? COLORS.warn : COLORS.panelBorder}`,
-                              }}
-                            >
-                              {pct}%
-                            </button>
-                          );
-                        })}
-                      </div>
-                      <input
-                        type="range"
-                        min="5"
-                        max="50"
-                        step="1"
-                        disabled={!hasEngine}
-                        value={drawdownValue}
-                        onChange={(e) => setDrawdownValue(Number(e.target.value))}
-                        aria-label="Drawdown limit"
-                        className="hydra-range"
-                      />
-                      <div
-                        style={{
-                          display: "flex",
-                          justifyContent: "space-between",
-                          fontSize: 11,
-                          fontFamily: mono,
-                          color: COLORS.textMuted,
-                          marginTop: 4,
-                        }}
-                      >
-                        <span>5% (tight)</span>
-                        <span>25%</span>
-                        <span>50% (wide)</span>
-                      </div>
-                    </div>
-                  )}
+                      {pct}%
+                    </button>
+                  );
+                })}
+              </div>
+              <input
+                type="range"
+                min="10"
+                max="95"
+                step="1"
+                disabled={!hasEngine}
+                value={capValue}
+                onChange={(e) => setCapValue(Number(e.target.value))}
+                aria-label="Position cap"
+                className="hydra-range"
+              />
+                <div style={{ fontSize: 12, fontFamily: mono, color: COLORS.textDim, marginTop: 8, lineHeight: 1.5 }}>
+                  {capValue}% cap · 2018–2026 backtest after fees, BTC + ETH: about{" "}
+                  {capHistory.cagr}% a year, worst drop {capHistory.drawdown}%. Past results, not a forecast.
+                </div>
                 </div>
 
                 <div
@@ -1043,7 +926,7 @@ export default function SettingsTab({
                     disabled={!hasEngine || savingPrefs || !prefsDirty}
                     tone="accent"
                   >
-                    {savingPrefs ? "Saving..." : "Save trading limits"}
+                    {savingPrefs ? "Saving..." : "Save position cap"}
                   </ActionButton>
                 </div>
               </div>

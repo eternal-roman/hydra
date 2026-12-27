@@ -13,10 +13,7 @@ from __future__ import annotations
 
 import math
 import os
-import sys
 import unittest
-
-sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
 from hydra_backtest import (  # noqa: E402
     BacktestRunner,
@@ -24,18 +21,6 @@ from hydra_backtest import (  # noqa: E402
     make_quick_config,
 )
 from hydra_engine import SIZING_CONSERVATIVE, HydraEngine  # noqa: E402
-
-
-def _neutralize_circuit_breaker():
-    """Drift test invariant is signal-layer equivalence, not halt-state
-    equivalence. With Fix 5/6, the direct path (no execute_signal) and the
-    backtester path (execute_signal + filler rollback) produce different
-    peak_equity/max_drawdown trajectories — either path can halt while the
-    other doesn't, producing spurious 'drift' at the halt transition.
-    Disabling the circuit breaker at the class level ensures the halt branch
-    is never taken in either path. Both use the same class; this neutralizes
-    both uniformly."""
-    HydraEngine.CIRCUIT_BREAKER_PCT = 10_000.0
 
 
 class TestZeroDrift(unittest.TestCase):
@@ -50,17 +35,14 @@ class TestZeroDrift(unittest.TestCase):
     """
 
     def setUp(self):
-        _neutralize_circuit_breaker()
-        self._original_cb = HydraEngine.CIRCUIT_BREAKER_PCT
         # Hold-through force-flatten is position-dependent (long + TREND_DOWN
         # → SELL). Direct path uses generate_only (never opens positions) so
         # it would HOLD while the backtester SELLs — false I7 drift. Kill
-        # rails for signal-layer parity only (same pattern as CB neutralize).
+        # rails for signal-layer parity only.
         self._hold_through_prev = os.environ.get("HYDRA_HOLD_THROUGH")
         os.environ["HYDRA_HOLD_THROUGH"] = "0"
 
     def tearDown(self):
-        HydraEngine.CIRCUIT_BREAKER_PCT = 15.0  # repo default; see hydra_engine.py
         prev = getattr(self, "_hold_through_prev", None)
         if prev is None:
             os.environ.pop("HYDRA_HOLD_THROUGH", None)
@@ -73,13 +55,8 @@ class TestZeroDrift(unittest.TestCase):
         Uses tick(generate_only=True) — no execute_signal. Under Fix 5/6
         (signal-semantic changes), the backtester's execute_signal +
         SimulatedFiller-rejection path and the direct path's no-execute path
-        produce different balance/position trajectories. setUp()
-        neutralizes HydraEngine.CIRCUIT_BREAKER_PCT at the class level so
-        the halt branch is never taken in either path. The drift invariant
-        we actually care about is: same engine code produces same
-        signal-layer outputs given same candle inputs — halt-state
-        divergence from different execute_signal trajectories is out of
-        scope.
+        produce different balance/position trajectories. The invariant:
+        the same engine code gives the same signals for the same candles.
         """
         engine = HydraEngine(
             initial_balance=100.0,
@@ -104,21 +81,6 @@ class TestZeroDrift(unittest.TestCase):
             sig = s.get("signal", {})
             action = sig.get("action")
             conf = float(sig.get("confidence", 0.0))
-            # The replay applies the same UTC session weight and execution
-            # floor as the live tick. The direct path has to as well, or
-            # the comparison is two different decision surfaces.
-            if c.timestamp:
-                from datetime import datetime, timezone
-
-                from hydra_engine import session_confidence_delta
-
-                mod = session_confidence_delta(
-                    datetime.fromtimestamp(c.timestamp, tz=timezone.utc).hour
-                )
-                if mod and action != "HOLD":
-                    conf = max(0.0, min(1.0, conf + mod))
-            if action == "BUY" and conf < engine.sizer.min_confidence:
-                action = "HOLD"
             states.append(
                 {
                     "regime": s.get("regime"),
@@ -239,7 +201,3 @@ class TestZeroDrift(unittest.TestCase):
                 )
             )
             self.assertEqual(direct, captured, f"drift on seed={seed}")
-
-
-if __name__ == "__main__":
-    unittest.main()

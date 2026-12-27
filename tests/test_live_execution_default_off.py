@@ -8,11 +8,6 @@ read as OFF, and it must also be gated behind proposals being enabled.
 """
 
 import os
-import pathlib
-import sys
-
-ROOT = pathlib.Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT))
 
 from hydra_companions.config import live_execution_enabled  # noqa: E402
 
@@ -65,11 +60,3 @@ def test_exact_one_enables():
 def test_disabled_when_proposals_off_even_if_live_one():
     # Live execution rides on proposals; if proposals are off, live is off.
     assert _with_env(live="1", proposals="0", fn=live_execution_enabled) is False
-
-
-if __name__ == "__main__":
-    for name, fn in list(globals().items()):
-        if name.startswith("test_") and callable(fn):
-            fn()
-            print(f"  ok {name}")
-    print("all live-execution default-off tests passed")

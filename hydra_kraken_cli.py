@@ -206,8 +206,7 @@ class KrakenCLI:
     per subcommand). Every flag Hydra passes still exists:
       - `order buy|sell PAIR VOLUME --type limit --price P --oflags post
         --userref N [--validate] --yes` — all present, unchanged.
-      - `order cancel TXID --yes`, `order cancel-all --yes`,
-        `order cancel-after --yes` — all present.
+      - `order cancel TXID --yes` — present.
       - `pairs --pair`, `ticker PAIRS...`, `ohlc PAIR --interval --since`,
         `balance`, `extended-balance`, `trades-history --start --end`,
         `volume --pair`, `query-orders TXIDS... --userref --trades` —
@@ -965,7 +964,7 @@ class KrakenCLI:
             if k in ("error", "result", "balances"):
                 continue
             # Gross, not free. Holds stay in this map so equity and the
-            # drawdown breaker still count resting-order funds as ours.
+            # drawdown still count resting-order funds as ours.
             # free_balance() is the spendable view.
             amount = KrakenCLI._extract_gross(v)
             if amount is None:
@@ -1292,16 +1291,6 @@ class KrakenCLI:
         args.extend([str(t) for t in txids])
         args.append("--yes")
         return KrakenCLI._run(args)
-
-    @staticmethod
-    def cancel_after(seconds: int = 60) -> dict:
-        """Dead man's switch — cancel all orders after timeout."""
-        return KrakenCLI._run(["order", "cancel-after", str(seconds)])
-
-    @staticmethod
-    def cancel_all() -> dict:
-        """Cancel all open orders."""
-        return KrakenCLI._run(["order", "cancel-all", "--yes"])
 
     # ─── Paper Trading ───
 

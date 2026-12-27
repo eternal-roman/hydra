@@ -8,9 +8,8 @@ reasoning on its own plan; Hydra stores no provider key for this path.
 
 READ-ONLY AND RESEARCH ONLY. No tool places, cancels or modifies an order,
 starts or stops an engine, or writes a setting: the tool table below is the
-whole surface, and tests/test_mcp.py greps this file for order verbs, as the
-S3 and heartbeat surfaces are guarded. "The LLM may veto or exit, never
-open" and HYDRA_COMPANION_LIVE_EXECUTION default-off are untouched.
+whole surface, and tests/test_mcp.py greps this file for order verbs.
+"The LLM may veto or exit, never open" and HYDRA_COMPANION_LIVE_EXECUTION default-off are untouched.
 
     python hydra_mcp.py                 # stdio server (what the client runs)
     python hydra_mcp.py --print-config  # snippets for Claude Code / Desktop
@@ -173,21 +172,6 @@ def tool_journal(args: dict) -> dict:
     return {"rows": rows[-limit:], "shown": min(limit, len(rows))}
 
 
-def tool_research_status(_args: dict) -> dict:
-    s = _state()
-    out = {}
-    for pair, d in (s.get("pairs") or {}).items():
-        qi = (d or {}).get("quant_indicators") or {}
-        out[pair] = {
-            "heartbeat": qi.get("heartbeat"),
-            "s3": (d or {}).get("s3") or qi.get("s3"),
-        }
-    return {
-        "note": "Research surfaces are shadow and display only; none of them trades.",
-        "pairs": out,
-    }
-
-
 def tool_trade_plan(_args: dict) -> dict:
     path = hydra_platform.repo_root() / "docs" / "TRADE_PLAN.md"
     try:
@@ -207,7 +191,7 @@ def tool_dataset_coverage(_args: dict) -> dict:
 TOOLS: Dict[str, Dict[str, Any]] = {
     "hydra_status": {
         "fn": tool_status,
-        "description": "Mode (demo/paper/live), balance, portfolio drawdown and breaker, and per-pair price, regime, strategy, signal, position and equity.",
+        "description": "Mode (demo/paper/live), balance, portfolio drawdown, and per-pair price, regime, strategy, signal, position and equity.",
         "schema": {"type": "object", "properties": {}},
     },
     "hydra_pair": {
@@ -226,11 +210,6 @@ TOOLS: Dict[str, Dict[str, Any]] = {
             "type": "object",
             "properties": {"limit": {"type": "integer", "minimum": 1, "maximum": MAX_JOURNAL_ROWS}},
         },
-    },
-    "hydra_research_status": {
-        "fn": tool_research_status,
-        "description": "Per pair: the strategy gate verdict, heartbeat P(up) and S3 shadow status. Display only.",
-        "schema": {"type": "object", "properties": {}},
     },
     "hydra_trade_plan": {
         "fn": tool_trade_plan,

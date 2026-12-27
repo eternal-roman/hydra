@@ -10,13 +10,7 @@ deleted is worse than no test.
 
 from __future__ import annotations
 
-import pathlib
-import sys
-
 import pytest
-
-ROOT = pathlib.Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT))
 
 from hydra_agent import HydraAgent
 from hydra_engine import HydraEngine
@@ -83,83 +77,6 @@ class TestPortfolioReviewNoneState:
 # ═══════════════════════════════════════════════════════════════
 # 2. Circuit-breaker ratchet across --resume
 # ═══════════════════════════════════════════════════════════════
-
-
-class TestCircuitBreakerResumeReset:
-    """`halted` is restored from the snapshot and nothing outside __init__ ever
-    cleared it. Production runs `--mode competition --resume`, so one 15%
-    drawdown disabled new BUYs across every future session forever.
-    """
-
-    def test_halt_survives_resume_by_default(self, monkeypatch):
-        monkeypatch.delenv("HYDRA_RESET_CIRCUIT_BREAKER", raising=False)
-        eng = HydraEngine(initial_balance=1000, asset="BTC/USD")
-        snap = {"halted": True, "halt_reason": "drawdown 15.2% >= 15.0%"}
-        eng.restore_runtime(snap)
-        assert eng.halted is True, "a breach must not be erased by a restart"
-
-    def test_explicit_env_clears_halt(self, monkeypatch):
-        monkeypatch.setenv("HYDRA_RESET_CIRCUIT_BREAKER", "1")
-        eng = HydraEngine(initial_balance=1000, asset="BTC/USD")
-        snap = {"halted": True, "halt_reason": "drawdown 15.2% >= 15.0%"}
-        eng.restore_runtime(snap)
-        assert eng.halted is False
-        assert eng.halt_reason == ""
-
-    def test_reset_does_not_erase_drawdown_record(self, monkeypatch):
-        """The escape hatch keeps max drawdown as the record and starts a new
-        epoch at the current equity.
-
-        It used to keep the peak as well, "so the breaker re-arms
-        immediately if still underwater". A halt flattens the book, so the
-        book is always cash still underwater: the reset re-armed on the
-        next tick every time and could not take effect."""
-        monkeypatch.setenv("HYDRA_RESET_CIRCUIT_BREAKER", "1")
-        eng = HydraEngine(initial_balance=1000, asset="BTC/USD")
-        snap = {
-            "halted": True,
-            "halt_reason": "drawdown 15.2% >= 15.0%",
-            "balance": 1272.0,
-            "peak_equity": 1500.0,
-            "max_drawdown": 15.2,
-        }
-        eng.restore_runtime(snap)
-        assert eng.halted is False
-        assert eng.max_drawdown == 15.2
-        assert eng.peak_equity == 1272.0
-
-    def test_resume_without_reset_keeps_the_peak(self, monkeypatch):
-        """Negative control: only the operator reset moves the peak."""
-        monkeypatch.delenv("HYDRA_RESET_CIRCUIT_BREAKER", raising=False)
-        eng = HydraEngine(initial_balance=1000, asset="BTC/USD")
-        eng.restore_runtime(
-            {
-                "halted": True,
-                "halt_reason": "x",
-                "balance": 1272.0,
-                "peak_equity": 1500.0,
-                "max_drawdown": 15.2,
-            }
-        )
-        assert eng.halted is True
-        assert eng.peak_equity == 1500.0
-
-    def test_reset_leaves_an_engine_that_is_not_halted_alone(self, monkeypatch):
-        """The env var clears a halt. It does not forgive a drawdown that
-        never reached the breaker."""
-        monkeypatch.setenv("HYDRA_RESET_CIRCUIT_BREAKER", "1")
-        eng = HydraEngine(initial_balance=1000, asset="BTC/USD")
-        eng.restore_runtime(
-            {"halted": False, "balance": 1350.0, "peak_equity": 1500.0, "max_drawdown": 10.0}
-        )
-        assert eng.peak_equity == 1500.0
-
-    def test_env_set_to_other_value_does_not_clear(self, monkeypatch):
-        """Negative control: only the exact opt-in string clears the halt."""
-        monkeypatch.setenv("HYDRA_RESET_CIRCUIT_BREAKER", "0")
-        eng = HydraEngine(initial_balance=1000, asset="BTC/USD")
-        eng.restore_runtime({"halted": True, "halt_reason": "x"})
-        assert eng.halted is True
 
 
 # ═══════════════════════════════════════════════════════════════
@@ -326,31 +243,6 @@ class TestGuardrailsWithoutBrain:
         assert state["signal"]["action"] != "BUY"
         assert state["ai_decision"]["qfe_active"] is False
 
-    def test_halt_flatten_survives_r10(self, monkeypatch):
-        """A 15% flatten is usually underwater, so QFE will not restore it.
-        R10 must not rewrite the SELL into HOLD."""
-        monkeypatch.delenv("HYDRA_QUANT_INDICATORS_DISABLED", raising=False)
-        agent = self._agent()
-        state = {
-            "signal": {
-                "action": "SELL",
-                "confidence": 1.0,
-                "reason": "HALT FLATTEN: CIRCUIT BREAKER: drawdown 18.0% >= 15% limit",
-            },
-            "price": 80.0,
-            "position": {"size": 0.5, "avg_entry": 100.0},
-            "quant_indicators": {
-                "funding_bps_8h": None,
-                "oi_price_regime": None,
-                "cvd_divergence_sigma": None,
-                "basis_apr_pct": None,
-                "staleness_s": 900.0,
-            },
-        }
-        agent._apply_quant_guardrails("BTC/USD", state)
-        assert state["signal"]["action"] == "SELL"
-        assert state["signal"]["reason"].startswith("HALT FLATTEN")
-
     def test_r10_still_holds_a_normal_sell(self, monkeypatch):
         """Negative control: a discretionary SELL still waits out a dark feed.
         QFE is what releases a profitable one."""
@@ -403,57 +295,6 @@ class TestGuardrailsWithoutBrain:
         assert state["signal"]["action"] == "HOLD"
         assert state["ai_decision"]["rules_force_hold"] is True
 
-    def test_brain_override_cannot_drop_halt_flatten(self, monkeypatch):
-        from hydra_brain import BrainDecision
-
-        monkeypatch.delenv("HYDRA_QUANT_INDICATORS_DISABLED", raising=False)
-        agent = self._agent()
-        decision = BrainDecision(
-            action="OVERRIDE",
-            final_signal="HOLD",
-            confidence_adj=0.0,
-            size_multiplier=0.0,
-            analyst_reasoning="",
-            risk_reasoning="",
-            combined_summary="stay long",
-            fallback=False,
-        )
-
-        class _Brain:
-            api_available = True
-
-            def deliberate(self, state):
-                return decision
-
-        agent.brain = _Brain()
-        agent._last_ai_decision = {}
-        agent._last_brain_candle_ts = {}
-        agent._current_portfolio_summary = ""
-        agent._portfolio_guidance = None
-        agent.ticker_stream = type("T", (), {"latest_ticker": lambda self, pair: {}})()
-        agent._build_quant_indicators = lambda pair, state: None
-        agent._build_triangle_context = lambda *a, **k: {}
-        state = {
-            "signal": {
-                "action": "SELL",
-                "confidence": 1.0,
-                "reason": "HALT FLATTEN: CIRCUIT BREAKER: drawdown 18.0% >= 15% limit",
-            },
-            "price": 80.0,
-            "position": {"size": 0.5, "avg_entry": 100.0},
-            "quant_indicators": {
-                "funding_bps_8h": 5.0,
-                "oi_price_regime": "neutral",
-                "cvd_divergence_sigma": 0.1,
-                "basis_apr_pct": 5.0,
-                "oi_delta_1h_pct": 0.0,
-                "staleness_s": 10.0,
-            },
-        }
-        agent._apply_brain("BTC/USD", state, {})
-        assert state["signal"]["action"] == "SELL"
-        assert state["signal"]["reason"].startswith("HALT FLATTEN")
-
 
 def test_never_updated_derivatives_feed_is_stale(monkeypatch):
     """staleness inf used to become None, so R10 did not see a dead feed
@@ -479,7 +320,6 @@ def test_never_updated_derivatives_feed_is_stale(monkeypatch):
 
     agent.derivatives_stream = _Stream()
     agent.engines = {"BTC/USD": HydraEngine(initial_balance=1000, asset="BTC/USD")}
-    agent.s3 = None
     state = {"signal": {"action": "BUY", "confidence": 0.8, "reason": "entry"}}
     agent._build_quant_indicators("BTC/USD", state)
     age = state["quant_indicators"]["staleness_s"]

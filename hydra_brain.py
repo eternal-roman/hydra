@@ -144,12 +144,6 @@ treat null as "data stale" and weight conviction down accordingly):
       negative = distribution (CVD leading price down). |σ| > 2 against
       the engine direction is a warning that smart money disagrees.
 
-Research surfaces (may appear nested in QUANT INDICATORS — ADVISORY ONLY):
-  - heartbeat p_up / s3 stage: display + shadow context for bounce research.
-      NEVER set force_hold=true or size_multiplier=0 from these fields.
-      NEVER authorize or block live spot orders from them. They are not
-      bakeoff-cleared live gates. Fail-open when missing/stale/tainted;
-      do not invent p_up=0.5.
 
 ────────────────────────────────────────────────────────────────────
 YOUR TASK
@@ -232,20 +226,14 @@ HARD MANDATES (non-negotiable — violation = bug)
 ────────────────────────────────────────────────────────────────────
   1. If the Quant set force_hold=true, you CANNOT unblock it.
      Return decision=OVERRIDE, final_action=HOLD, size_multiplier=0.0.
-  2. CURRENT drawdown > 10% of peak equity: new BUY entries forbidden.
-     Only HOLD or SELL decisions allowed. (Max DD is a historical record;
-     it never falls, so it is not a reason to block anything.)
-  3. CURRENT drawdown >= 15%, or the engine is halted = circuit breaker:
-     no BUY entries. Exits stay allowed — never block a SELL that closes
-     inventory.
-  4. If the proposed trade pushes single-asset exposure > 30% of NAV,
+  2. If the proposed trade pushes single-asset exposure > 30% of NAV,
      ADJUST downward enough to land at or below 30%.
-  5. If cross_pair_corr_24h > 0.8 AND trade increases SOL/BTC cluster
+  3. If cross_pair_corr_24h > 0.8 AND trade increases SOL/BTC cluster
      concentration (per correlation_cluster rule), tighten by 0.5x.
      This replaces the prior "> 50% of NAV" heuristic with a
      correlation-aware check.
-  6. stress_loss_10pct_pct > 15% of NAV ⇒ force HOLD via OVERRIDE.
-  7. liquidity_score = "BROKEN" (spread > 50 bps on required pair)
+  4. stress_loss_10pct_pct > 15% of NAV ⇒ force HOLD via OVERRIDE.
+  5. liquidity_score = "BROKEN" (spread > 50 bps on required pair)
      ⇒ HOLD, regardless of engine enthusiasm.
 
 ────────────────────────────────────────────────────────────────────
@@ -1376,60 +1364,6 @@ class HydraBrain:
         return f"\nSPREAD: bid={spread['bid']} | ask={spread['ask']} | spread={spread['spread_bps']} bps"
 
     @staticmethod
-    def _format_heartbeat_s3_advisory(qi: Dict) -> str:
-        """Read-only research surfaces for Quant/RM prompts.
-
-        ADVISORY ONLY — never a force_hold or order path. Missing/stale
-        heartbeat → no_opinion (do not invent 0.5). S3 is shadow/signal;
-        live S3 trading is blocked until bakeoff. Thesis: heartbeat is a
-        BTC/ETH confirmer, not a 1h P&L engine.
-        """
-        lines: list[str] = []
-        hb = qi.get("heartbeat") if isinstance(qi.get("heartbeat"), dict) else None
-        if hb:
-            st = hb.get("status") or "unknown"
-            why = hb.get("why")
-            p_up = hb.get("p_up")
-            fail = (
-                " flow_gate_fail=true (SOL/ZEC — do not treat as edge)"
-                if hb.get("flow_gate_fail")
-                else ""
-            )
-            if st == "ok" and p_up is not None:
-                lines.append(
-                    f"\n  heartbeat: status=ok p_up={p_up} L={hb.get('L')}"
-                    f" candle_progress={hb.get('candle_progress')}{fail}"
-                    "\n    (ADVISORY only — confirmer display/shadow context; "
-                    "NEVER set force_hold or size_multiplier=0 from heartbeat; "
-                    "NEVER authorize or block live orders from p_up; "
-                    "fail-open when stale/tainted; do not invent p_up=0.5)"
-                )
-            else:
-                lines.append(
-                    f"\n  heartbeat: status={st}"
-                    + (f" why={why}" if why else "")
-                    + fail
-                    + "\n    (no_opinion — do not invent p_up=0.5; never force_hold "
-                    "from heartbeat)"
-                )
-        s3 = qi.get("s3") if isinstance(qi.get("s3"), dict) else None
-        if s3:
-            if s3.get("active"):
-                lines.append(
-                    f"\n  s3: active stage={s3.get('stage')} score={s3.get('score')} "
-                    f"gated={s3.get('gated')} degraded={s3.get('degraded')}"
-                    "\n    (shadow/signal only — NO order path; NEVER force_hold or "
-                    "size=0 from S3; paper arms only until bakeoff; do not put "
-                    "trend overlay on S3 shadow proposals)"
-                )
-            else:
-                lines.append(
-                    f"\n  s3: inactive reason={s3.get('reason', 'unknown')} "
-                    "(still no order path / no force_hold from S3)"
-                )
-        return "".join(lines)
-
-    @staticmethod
     def _format_quant_indicators(state: Dict) -> str:
         """v2.14: surface derivatives + CVD signal block to the Quant.
         Absent → empty string (Quant sees no block and handles null in
@@ -1442,7 +1376,6 @@ class HydraBrain:
         def fmt(v, sfx=""):
             return "null" if v is None else f"{v}{sfx}"
 
-        advisory = HydraBrain._format_heartbeat_s3_advisory(qi)
         if qi.get("derivatives_covered") is False:
             # Portfolio satellite with no Kraken Futures mapping: rendering
             # a wall of null funding/OI lines reads as a data OUTAGE to the
@@ -1456,7 +1389,6 @@ class HydraBrain:
                 "this pair — funding/OI/basis structurally unavailable, not stale; "
                 "R10 tracks CVD only)"
                 f"\n  cvd_divergence_sigma: {_f(qi.get('cvd_divergence_sigma'))}"
-                f"{advisory}"
             )
         synthetic = qi.get("synthetic_pair")
         synthetic_note = ""
@@ -1475,7 +1407,6 @@ class HydraBrain:
             f"\n  staleness_s: {fmt(qi.get('staleness_s'))} "
             f"(>300s on 2+ fields → Python R10 rule may force_hold)"
             f"{synthetic_note}"
-            f"{advisory}"
         )
 
     @staticmethod

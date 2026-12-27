@@ -4,19 +4,17 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue.svg)](https://www.python.org/downloads/)
 
-**Regime-adaptive Kraken spot trading agent.** It detects trending, ranging and volatile markets, switches among Momentum, Mean Reversion, Grid and Defensive strategies, and places **limit post-only** orders only. A live React dashboard is included.
+**A Kraken spot trading agent that follows the daily trend.** It holds BTC and ETH while their trend is up, holds cash while it is not, sizes by volatility, and places **limit post-only** orders only. A live React dashboard is included.
 
-> **Not financial advice.** Experimental research software; crypto trading can lose money, and neither backtests nor rails are guarantees. The live engine path is **capital-preservation rails** (hold-through, daily trend overlay, friction; a drawdown limit only if you set one in Settings), not a proven growth-alpha claim. Research surfaces (the S3 shadow book, heartbeat P(up)) display and shadow only; they never place orders.
+> **Not financial advice.** Crypto trading can lose money, and a backtest is not a promise. On seven coins the rule was not designed on, it returned 8.9% a year after fees with a worst drop of 13.1% (2018–2026, 40% position cap). Holding the same coins at the same size returned 11.7% with a worst drop of 22.3%. 2025 and 2026 were slightly negative. Methods, limits and everything that failed: [`research/EVIDENCE.md`](research/EVIDENCE.md).
 
-## Highlights
+## What it does
 
-- **Regime switching** on pure-Python indicators (Wilder RSI/ATR, Bollinger, MACD, EMAs).
-- **Pairs:** `BTC/USD` and `ETH/USD` by default, each independent. `--pairs auto` seeds those cores in your funded stable quote and adds a satellite per other held Kraken asset. ZEC is not included, even when held. Explicit SOL pairs restore the legacy triangle, with the bridge signal-only. An explicit `ZEC/USD` still trades that pair.
-- **Hold-through rails** (default on, `HYDRA_HOLD_THROUGH=0` off): TREND_UP entries at ≥0.65 confidence, flatten downs, ride mid-trends. Defense and capture discipline, not a profit claim.
-- **Daily trend-ensemble overlay** (default on; `HYDRA_TREND_OVERLAY=0` off): SMA200, EMA20×100 and Donchian 55 on daily closes gate entries, flatten on a regime flip and size by volatility target. Gated on real tape (`.hydra-flywheel/trend_overlay_gate.json`).
-- **AI quant pipeline** (optional): Market Quant, Risk Manager, Grok, and the deterministic R1–R11 rules.
-- **Research stack:** backtests, walk-forward, a paper flywheel (never live orders), the S3 bounce surface (shadow with `HYDRA_S3_STRATEGY=1`) and the heartbeat P(up) sparkline (`HYDRA_HEARTBEAT_SURFACE=0` off). None of them places orders.
-- **Companions:** chat and proposals; live execution is opt-in.
+- **Decides once a day per pair**, on completed daily closes. The dashboard's Trade plan panel shows the price that flips the next decision.
+- **Sizes by risk.** A position cap (40% in competition mode, which the launchers use, 30% otherwise; 10–95% in Settings) shrinks when volatility is high, and the position is re-sized every 30 days.
+- **Trades BTC/USD and ETH/USD** by default. `--pairs auto` uses your funded stable quote and adds other coins you hold, except ZEC.
+- **Learns from failures.** `python -m tools.strategy_lab` judges a new idea on unseen coins, records the verdict and refuses to retry a failed one. `strategy_lab review` compares what your fills cost with what the backtests assume.
+- **Optional:** AI companions that explain and propose trades (paper unless you opt in), a read-only MCP server, backtests in the RESEARCH tab.
 
 ## Safety (non-negotiable)
 
@@ -25,11 +23,11 @@
 | Spot only | No futures, margin or options orders |
 | Limit post-only | `--type limit --oflags post`, never market |
 | Rate limit | ≥ 2s between Kraken REST calls |
-| Drawdown limit | Off until you set one in Settings. A set limit sells that book and blocks new buys |
+| Risk | Set by the position cap and volatility. There is no drawdown kill switch |
+| Your orders | Exit leaves resting orders alone; Hydra cancels only its own |
 | Companion live | `HYDRA_COMPANION_LIVE_EXECUTION` default **off** |
-| Hold-through | `HYDRA_HOLD_THROUGH` default **on** |
 
-Binding text, including the failure behind each rule: [`CLAUDE.md`](CLAUDE.md).
+Full rules: [`CLAUDE.md`](CLAUDE.md).
 
 ## Quick start
 
@@ -47,16 +45,13 @@ bash start_demo.sh                      # Windows: start_demo.bat
 python hydra_agent.py --demo --duration 30 --balance 1000
 python hydra_engine.py              # engine synthetic walk (stdlib only)
 python hydra_backtest.py            # backtest on a synthetic series
-python hydra_flywheel.py --report   # paper flywheel report
 ```
 
-The installer creates `.venv`, installs Hydra editable with the heartbeat package and the dashboard's npm packages, and runs `hydra doctor`. It never downloads kraken-cli; it says how to get it. The manual route still works: `pip install -r requirements.txt` and `cd dashboard && npm install`.
-
-The installer also installs **Hydra Trader** for this checkout and replaces any older Hydra shortcut that still points somewhere else. Windows writes a desktop shortcut and a Start Menu shortcut, using `dashboard/public/favicon.ico`. Linux writes a Freedesktop entry on the desktop (when that folder exists) and in `~/.local/share/applications`, using `favicon.png`, and opens a terminal because the launcher is a console program. macOS writes `~/Applications/Hydra Trader.app` and the same app on the desktop; a double-click opens Terminal. Every launcher prefers `.venv` when it is present. `hydra shortcuts` checks this; `hydra shortcuts --apply` writes it again. A machine with no Desktop folder still gets the menu entry. The desktop program starts the live agent after the cancel window.
+The installer creates `.venv`, installs Hydra and the dashboard's npm packages, adds a **Hydra Trader** desktop shortcut that starts the live agent after a cancel window, and runs `hydra doctor`. It does not download kraken-cli. `hydra shortcuts --apply` writes the shortcut again.
 
 `--demo` never calls kraken-cli or loads API keys. Paper and live check for kraken-cli at start and exit with the fix when it is missing.
 
-**Paper and live** need [kraken-cli](https://github.com/krakenfx/kraken-cli) 0.4.1+. Windows calls it through WSL Ubuntu. Linux and macOS call `kraken` on PATH. Paper uses public OHLC and `kraken paper`, no keys. Live also needs Kraken API keys with spot trade and **no withdraw**. A Coinbase Advanced Trade view key can be saved on the same machine; Hydra does not place Coinbase orders. The dashboard needs Node.js 18+.
+**Paper and live** need [kraken-cli](https://github.com/krakenfx/kraken-cli) 0.4.1+. Windows calls it through WSL Ubuntu. Linux and macOS call `kraken` on PATH. Paper uses public OHLC and `kraken paper`, no keys. Live also needs Kraken API keys with spot trade and **no withdraw**. A Coinbase Advanced Trade view key can be saved on the same machine; Hydra does not place Coinbase orders. The dashboard needs Node.js 20.19+.
 
 A new install keeps `hydra_users.db` and `hydra_auth_state.json` outside the repo: Windows `%APPDATA%\Hydra`, Linux and macOS `$XDG_CONFIG_HOME/hydra` or `~/.config/hydra`. A file that is already in the repo stays there. The first sign-in sets the local username and password. Kraken and Coinbase keys saved from Settings are encrypted in that database and loaded into the process on start. They are not written to a file.
 
@@ -74,40 +69,33 @@ bash start_all.sh                       # Linux and macOS: dashboard + the LIVE 
 bash start_hydra.sh                     # Linux and macOS production, same flags
 ```
 
-### What Hydra trades
-
-Every pair runs the 1h rails engine: regime switching, hold-through, the daily trend overlay, and the friction hurdle. The overlay filters that engine. It blocks an entry, flattens an open book, and scales size. It does not replace the 1h signal. The rules and the evidence behind them are in [`docs/TRADE_PLAN.md`](docs/TRADE_PLAN.md).
-
 ### Config
 
 | Source | Purpose |
 |--------|---------|
 | `.env` / `.env.example` | API keys and `HYDRA_*` kill switches ([`docs/REFERENCE.md`](docs/REFERENCE.md#env-flags-kill-switches-and-opt-ins)) |
 | `--pairs` / `--quote` / `HYDRA_QUOTE` | Pairs. `--quote` only changes the `--pairs auto` fallback quote |
-| `--demo` / `--paper` / `--resume` / `--mode` | Offline demo, paper, snapshot resume, Kelly mode |
+| `--demo` / `--paper` / `--resume` / `--mode` | Offline demo, paper, snapshot resume, position cap preset (30% or 40%) |
 | `python hydra_auth.py create-user` / `reset-password` | Dashboard login (create never overwrites) |
 
 ## Architecture
 
 ```
-Candle/Ticker WS → per pair, one HydraEngine:
-   indicators → regime → strategy signal
-        → hold-through + daily trend overlay (default on)
-        → friction (entries) → drawdown limit, only if Settings set one
-        → (optional) AI brain + R1–R11 / QFE
-        → Kelly size → limit post-only (kraken-cli / WSL)
-        → ExecutionStream / journal / snapshot → dashboard WS :8765
-        ↳ parallel: S3 QI ± shadow | heartbeat P(up) surface  (never orders)
+Kraken WS → per pair, one HydraEngine:
+   completed daily closes → trend score → enter / hold / re-size / exit
+        → size: equity × cap × volatility scale
+        → limit post-only (kraken-cli) → fills, journal, snapshot → dashboard :8765
+   HYDRA_TREND_OVERLAY=0: hourly signals → R1–R11 and optional AI instead (no measured edge)
 ```
 
-Backtests replay `HydraEngine` (and the coordinator); the AI brain is not on the backtest path. File-by-file roles: [`docs/REFERENCE.md`](docs/REFERENCE.md#modules).
+File-by-file roles: [`docs/REFERENCE.md`](docs/REFERENCE.md#modules).
 
 ## Testing
 
 CI runs on every PR to `main`: Python 3.11 and 3.12, the dashboard build, and the smoke and mock harness.
 
 ```bash
-python -m pytest tests/ -q
+python -m pytest tests -q -n 4
 python tests/live_harness/harness.py --mode mock    # mandatory for placement changes
 cd dashboard && npm run build
 ```
@@ -123,14 +111,13 @@ Harness modes are `smoke`, `mock`, `validate` and `live` (explicit flag); see [`
 
 ## Docs
 
-One map: [`docs/INDEX.md`](docs/INDEX.md). Agent rules are [`CLAUDE.md`](CLAUDE.md). Formulas and risk rules are [`SKILL.md`](SKILL.md).
+[`docs/INDEX.md`](docs/INDEX.md) lists them all.
 
 ## Troubleshooting
 
 | Issue | Fix |
 |-------|-----|
-| A pair never trades | Hold-through blocks non-TREND_UP BUYs; min confidence is 0.65; the daily overlay can block an entry or flatten; friction may skip a thin entry |
-| No trades on the rails engine | Hold-through blocks non-TREND_UP BUYs; min confidence is 0.65; friction may skip thin entries. `HYDRA_HOLD_THROUGH=0` gives the raw engine |
+| A pair never trades | Look at its Trade plan. In cash means the daily trend is down; it lists the close that would buy. A pair needs 210 daily closes, and a book large enough for the exchange minimum |
 | `kraken: command not found` | Windows: install kraken-cli in WSL and `source ~/.cargo/env`. Linux and macOS: install it on PATH. Or use `--demo` |
 | Wrong WSL distro | `wsl -l -v`, then set `HYDRA_WSL_DISTRO` |
 | Paper mode idle, 0 ticks | Needs working kraken-cli OHLC; use `--demo` without WSL |

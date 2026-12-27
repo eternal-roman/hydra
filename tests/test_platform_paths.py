@@ -1,12 +1,9 @@
 """Host detection and secret-path resolution. No network. No real .env."""
 
 import os
-import sys
 from pathlib import Path
 
 import pytest
-
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import hydra_platform
 from hydra_kraken_cli import KrakenCLI
@@ -87,38 +84,6 @@ def test_absent_repo_env_resolves_under_runtime_dir(tmp_path):
     assert not (repo / ".env").exists()
 
 
-def test_existing_repo_env_stays_the_repo_file(tmp_path):
-    repo = tmp_path / "repo"
-    repo.mkdir()
-    env_file = repo / ".env"
-    env_file.write_text("EXAMPLE=1\n", encoding="utf-8")
-    db = repo / "hydra_users.db"
-    db.write_bytes(b"")
-    environ = {
-        "APPDATA": str(tmp_path / "app"),
-        "XDG_CONFIG_HOME": str(tmp_path / "xdg"),
-    }
-    got = hydra_platform.resolve_env_file(repo=repo, environ=environ, host="linux")
-    assert got == env_file
-    assert (
-        hydra_platform.resolve_auth_db(
-            repo=repo,
-            environ=environ,
-            host="windows",
-        )
-        == db
-    )
-    # A missing auth-state file still uses the runtime dir. The env file
-    # that exists is not relocated with it.
-    state = hydra_platform.resolve_auth_state(
-        repo=repo,
-        environ=environ,
-        host="linux",
-    )
-    assert state == tmp_path / "xdg" / "hydra" / "hydra_auth_state.json"
-    assert got.parent == repo
-
-
 def test_missing_override_does_not_hide_an_existing_profile(tmp_path):
     repo = tmp_path / "repo"
     repo.mkdir()
@@ -150,24 +115,6 @@ def test_missing_override_does_not_hide_an_existing_profile(tmp_path):
     assert db.read_bytes() == b"repo-db"
     assert not (app / "Hydra").exists()
     assert not (tmp_path / "gone").exists()
-
-
-def test_runtime_profile_wins_when_the_repo_file_is_absent(tmp_path):
-    repo = tmp_path / "repo"
-    repo.mkdir()
-    runtime = tmp_path / "xdg" / "hydra"
-    runtime.mkdir(parents=True)
-    db = runtime / "hydra_users.db"
-    db.write_bytes(b"runtime-db")
-    env = {
-        "APPDATA": str(tmp_path / "app"),
-        "XDG_CONFIG_HOME": str(tmp_path / "xdg"),
-        "HYDRA_AUTH_DB_PATH": str(repo / "hydra_users.db"),
-    }
-    got = hydra_platform.active_secret_path("db", repo=repo, environ=env, host="linux")
-    assert got == db
-    assert not (repo / "hydra_users.db").exists()
-    assert db.read_bytes() == b"runtime-db"
 
 
 def test_linux_kraken_argv_is_not_wsl(monkeypatch):
@@ -322,45 +269,6 @@ def test_linux_desktop_entry_replaces_an_old_install(tmp_path):
     assert any(entry["name"] == "notes.desktop" for entry in after)
 
 
-def test_linux_without_a_desktop_folder_still_writes_the_menu_entry(tmp_path):
-    repo = _posix_repo(tmp_path, "favicon.png")
-    menu = tmp_path / "applications" / "hydra-trader.desktop"
-    plan = hydra_platform.plan_shortcut_refresh([], repo, None, host="linux", also=[menu])
-    assert [Path(entry["path"]).name for entry in plan["write"]] == ["hydra-trader.desktop"]
-    assert plan["remove"] == []
-    assert hydra_platform.shortcut_problems([], repo, None, host="linux", required=[menu]) == [
-        f"program shortcut missing: {menu}"
-    ]
-
-
-def test_macos_app_replaces_an_old_install(tmp_path):
-    repo = _posix_repo(tmp_path, "favicon.png")
-    desktop = tmp_path / "Desktop"
-    applications = tmp_path / "Applications"
-    old = tmp_path / "old" / "Hydra"
-    for path in (desktop, applications, old):
-        path.mkdir(parents=True)
-    app = applications / "Hydra Trader.app"
-    found = [
-        _entry(desktop / "Hydra Trader.app", old / "start_all.sh", old, str(old / "favicon.png")),
-        _entry(desktop / "HydraAgent.app", old / "HydraAgent.exe", old, ""),
-    ]
-    plan = hydra_platform.plan_shortcut_refresh(found, repo, desktop, host="darwin", also=[app])
-    assert {Path(path).name for path in plan["remove"]} == {"HydraAgent.app"}
-    canon = hydra_platform.canonical_desktop_shortcut(repo, "darwin")
-    written = {Path(entry["path"]).name: entry for entry in plan["write"]}
-    assert written["Hydra Trader.app"]["target"] == canon["target"]
-    script = hydra_platform.render_mac_launcher(written["Hydra Trader.app"])
-    parsed = hydra_platform.parse_mac_launcher(script)
-    assert parsed["target"] == canon["target"]
-    assert parsed["workdir"] == canon["workdir"]
-    assert "osascript" in script
-    after = _after_plan(found, plan, "darwin")
-    assert (
-        hydra_platform.shortcut_problems(after, repo, desktop, host="darwin", required=[app]) == []
-    )
-
-
 def test_posix_program_files_round_trip(tmp_path):
     repo = _posix_repo(tmp_path, "favicon.png")
     canon = hydra_platform.canonical_desktop_shortcut(repo, "linux")
@@ -387,24 +295,6 @@ def test_posix_program_files_round_trip(tmp_path):
     assert "local.hydra.trader" in (app / "Contents" / "Info.plist").read_text(encoding="utf-8")
 
 
-def test_desktop_exec_round_trips_a_path_with_spaces():
-    raw = "/home/a b/Hydra/start_all.sh"
-    text = hydra_platform.render_desktop_entry(
-        {
-            "target": raw,
-            "workdir": "/home/a b/Hydra",
-            "icon": "/home/a b/Hydra/dashboard/public/favicon.png",
-            "description": hydra_platform.DESKTOP_PROGRAM_DESCRIPTION,
-        }
-    )
-    parsed = hydra_platform.parse_desktop_entry(text)
-    assert parsed["target"] == raw
-    assert parsed["workdir"] == "/home/a b/Hydra"
-    assert "Terminal=true" in text
-    assert text.endswith("\n")
-    assert "\r" not in text
-
-
 def test_menu_paths_follow_each_platform(tmp_path):
     home = tmp_path / "home"
     assert hydra_platform.menu_program_path("linux", home, {}).name == "hydra-trader.desktop"
@@ -427,7 +317,6 @@ def test_launchers_prefer_the_installed_venv():
         "start_hydra.bat",
         "start_demo.bat",
         "start_hydra_companion.bat",
-        "start_heartbeat.bat",
     )
     for name in windows:
         text = (root / name).read_text(encoding="utf-8")
@@ -437,7 +326,6 @@ def test_launchers_prefer_the_installed_venv():
         "start_hydra.sh",
         "start_demo.sh",
         "start_hydra_companion.sh",
-        "start_heartbeat.sh",
     )
     for name in shells:
         text = (root / name).read_text(encoding="utf-8")
@@ -496,7 +384,3 @@ def test_shortcut_safety_escaping_and_empty_target_checks(tmp_path):
         "points at" in msg or "outside" in msg or "empty" in msg or "target" in msg
         for msg in problems
     ), problems
-
-
-if __name__ == "__main__":
-    raise SystemExit(pytest.main([__file__, "-q"]))

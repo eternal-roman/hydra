@@ -103,7 +103,7 @@ def _render_condition_plain(cond) -> str:
 
 
 def compile_soul(soul: dict) -> CompiledSoul:
-    """Deterministic soul -> prompt. Tested in tests/test_companion_compiler.py."""
+    """Deterministic soul -> prompt. Tested in tests/test_companions.py."""
     sid = soul["id"]
     name = soul["display_name"]
     archetype = soul["archetype"]

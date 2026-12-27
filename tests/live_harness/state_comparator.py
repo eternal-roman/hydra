@@ -5,9 +5,7 @@ fields that are supposed to be rolled back exactly match their pre-trade
 snapshot. Used by every Category F (failure) scenario.
 
 The 13 fields are a rollback-relevant subset of hydra_engine.py:1320-1359
-(snapshot_position and restore_position), plus engine.halted as a sanity
-check (halt is not part of rollback but should not have toggled during a
-failed order). Note: gross_profit/gross_loss are in snapshot_position but
+(snapshot_position and restore_position). Note: gross_profit/gross_loss are in snapshot_position but
 not checked here — they are not part of the rollback contract.
 
 Field list comes from commit 4effbea which added equity_history_len,
@@ -29,7 +27,7 @@ def capture_engine_state(engine) -> dict[str, Any]:
     """Capture the 13 rollback-relevant fields that must be identical before/after a failed order.
 
     This captures a subset of `snapshot_position()` — it omits gross_profit/gross_loss
-    (which are not part of the rollback contract) and adds halted as a sanity check.
+    (which are not part of the rollback contract).
     """
     return {
         "balance": engine.balance,
@@ -44,7 +42,7 @@ def capture_engine_state(engine) -> dict[str, Any]:
         "equity_history_len": len(engine.equity_history),
         "peak_equity": engine.peak_equity,
         "max_drawdown": engine.max_drawdown,
-        "halted": engine.halted,
+        "trend_sized_day": engine._trend_sized_day,
     }
 
 

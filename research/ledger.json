@@ -1,0 +1,180 @@
+[
+ {
+  "idea": "s3_bounce",
+  "what": "Buy a sharp daily flush after it turns up, exit on day one.",
+  "code": null,
+  "tested": "2026-12-27",
+  "verdict": "FAIL",
+  "note": "100 bps round trip. BTC+ETH: 67 trades, +1.41% each, t=1.22. Seven unseen coins: 221 trades, -0.84% each, t=-0.97. Without the volume gate: -1.64%, t=-3.57."
+ },
+ {
+  "idea": "order_flow",
+  "what": "Predict the next hours from signed taker volume.",
+  "code": null,
+  "tested": "2026-12-27",
+  "verdict": "FAIL",
+  "note": "Nine coins. Rank correlation -0.005 to -0.029; best decile earns -18 to +8 bps before about 90 bps of cost."
+ },
+ {
+  "idea": "hourly_signals",
+  "what": "The momentum, mean-reversion and grid signals at any confidence.",
+  "code": null,
+  "tested": "2026-12-27",
+  "verdict": "FAIL",
+  "note": "No signal clears 90 bps within 24 hours. Mean-reversion buys lose 36 bps in 24 hours (t=-3.8). Confidence does not rank outcomes (correlation -0.05 to +0.02)."
+ },
+ {
+  "idea": "hourly_flatten",
+  "what": "Hold the daily trend but sell on an hourly downtrend.",
+  "code": null,
+  "tested": "2026-12-27",
+  "verdict": "FAIL",
+  "note": "Seven unseen coins: 0.7% a year against 8.9% without it. BTC made 291 round trips instead of 21."
+ },
+ {
+  "idea": "trailing_stop",
+  "what": "Hold the daily trend with a 3, 6 or 10 sigma trailing stop.",
+  "code": null,
+  "tested": "2026-12-27",
+  "verdict": "FAIL",
+  "note": "All three lowered the return on BTC and ETH."
+ },
+ {
+  "idea": "funding_extremes",
+  "what": "Block entries when funding is beyond 80 bps per 8 hours.",
+  "code": null,
+  "tested": "2026-12-27",
+  "verdict": "FAIL",
+  "note": "15,156 prints over seven years ranged from -35.6 to +37.5 bps. The rule never fires."
+ },
+ {
+  "idea": "momentum_quarters",
+  "what": "One third each for a positive 30, 90 and 180 day return.",
+  "code": "5c87500ef0f1",
+  "tested": "2026-12-27",
+  "verdict": "FAIL",
+  "checks": {
+   "uses only past bars": true,
+   "makes money on most held-out coins": true,
+   "its opposite does worse": true,
+   "Sharpe beats the live rule on the design coins": false,
+   "beats the live rule on held-out coins, not by luck": false
+  },
+  "held_out": {
+   "cagr_pct": 8.4,
+   "sharpe": 1.0,
+   "max_dd_pct": 11.9
+  },
+  "live_rule": {
+   "cagr_pct": 9.04,
+   "sharpe": 1.01,
+   "max_dd_pct": 13.1
+  },
+  "yearly_gap_low_pct": -3.84,
+  "alpha": 0.0071
+ },
+ {
+  "idea": "breakout_only",
+  "what": "The 55-day in, 20-day out channel alone.",
+  "code": "f312f4bf37a2",
+  "tested": "2026-12-27",
+  "verdict": "FAIL",
+  "checks": {
+   "uses only past bars": true,
+   "makes money on most held-out coins": true,
+   "its opposite does worse": true,
+   "Sharpe beats the live rule on the design coins": true,
+   "beats the live rule on held-out coins, not by luck": false
+  },
+  "held_out": {
+   "cagr_pct": 9.39,
+   "sharpe": 1.19,
+   "max_dd_pct": 12.8
+  },
+  "live_rule": {
+   "cagr_pct": 9.04,
+   "sharpe": 1.01,
+   "max_dd_pct": 13.1
+  },
+  "yearly_gap_low_pct": -4.06,
+  "alpha": 0.0063
+ },
+ {
+  "idea": "trend_strength",
+  "what": "The live vote, but sized by how many of its three parts agree.",
+  "code": "6ade9ec7ac4f",
+  "tested": "2026-12-27",
+  "verdict": "FAIL",
+  "checks": {
+   "uses only past bars": true,
+   "makes money on most held-out coins": true,
+   "its opposite does worse": true,
+   "Sharpe beats the live rule on the design coins": false,
+   "beats the live rule on held-out coins, not by luck": false
+  },
+  "held_out": {
+   "cagr_pct": 7.98,
+   "sharpe": 1.02,
+   "max_dd_pct": 10.0
+  },
+  "live_rule": {
+   "cagr_pct": 9.04,
+   "sharpe": 1.01,
+   "max_dd_pct": 13.1
+  },
+  "yearly_gap_low_pct": -2.82,
+  "alpha": 0.0056
+ },
+ {
+  "idea": "dip_in_uptrend",
+  "what": "Hold only while the trend is up and price is under its 10-day mean.",
+  "code": "89f9fa919551",
+  "tested": "2026-12-27",
+  "verdict": "FAIL",
+  "checks": {
+   "uses only past bars": true,
+   "makes money on most held-out coins": false,
+   "its opposite does worse": false,
+   "Sharpe beats the live rule on the design coins": false,
+   "beats the live rule on held-out coins, not by luck": false
+  },
+  "held_out": {
+   "cagr_pct": -1.64,
+   "sharpe": -0.35,
+   "max_dd_pct": 15.8
+  },
+  "live_rule": {
+   "cagr_pct": 9.04,
+   "sharpe": 1.01,
+   "max_dd_pct": 13.1
+  },
+  "yearly_gap_low_pct": -19.1,
+  "alpha": 0.005
+ },
+ {
+  "idea": "hold",
+  "what": "Always in. What vol-scaled sizing earns with no timing.",
+  "code": "38d2c25fd2a9",
+  "tested": "2026-12-27",
+  "verdict": "FAIL",
+  "checks": {
+   "uses only past bars": true,
+   "makes money on most held-out coins": true,
+   "its opposite does worse": true,
+   "Sharpe beats the live rule on the design coins": false,
+   "beats the live rule on held-out coins, not by luck": false
+  },
+  "held_out": {
+   "cagr_pct": 11.65,
+   "sharpe": 0.86,
+   "max_dd_pct": 22.5
+  },
+  "live_rule": {
+   "cagr_pct": 9.04,
+   "sharpe": 1.01,
+   "max_dd_pct": 13.1
+  },
+  "yearly_gap_low_pct": -5.98,
+  "alpha": 0.0045
+ }
+]

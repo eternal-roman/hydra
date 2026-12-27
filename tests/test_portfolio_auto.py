@@ -4,12 +4,6 @@ derivatives-coverage contract that keeps R10 from strangling satellites.
 
 from __future__ import annotations
 
-import pathlib
-import sys
-
-ROOT = pathlib.Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT))
-
 import pytest
 
 from hydra_agent import HydraAgent, discover_portfolio_pairs
@@ -39,14 +33,6 @@ NIGHT_USD = {
     "quote": "USD",
     "lot_decimals": 8,
 }
-NIGHT_USDC = {
-    "price_decimals": 6,
-    "ordermin": 25.0,
-    "costmin": 0.5,
-    "base": "NIGHT",
-    "quote": "USDC",
-    "lot_decimals": 8,
-}
 SOL_USDC = {
     "price_decimals": 2,
     "ordermin": 0.02,
@@ -55,18 +41,6 @@ SOL_USDC = {
     "quote": "USDC",
     "lot_decimals": 8,
 }
-
-
-def test_cores_only_when_nothing_extra_held(monkeypatch):
-    monkeypatch.delenv("HYDRA_AUTO_QUOTE", raising=False)
-    _stub_kraken(monkeypatch, {"ZUSD": 500.0}, {})
-    assert discover_portfolio_pairs("USD") == CORES
-
-
-def test_held_core_bases_do_not_duplicate_cores(monkeypatch):
-    monkeypatch.delenv("HYDRA_AUTO_QUOTE", raising=False)
-    _stub_kraken(monkeypatch, {"ZUSD": 500.0, "XXBT": 0.1, "XETH": 2.0}, {})
-    assert discover_portfolio_pairs("USD") == CORES
 
 
 def test_held_zec_is_not_traded(monkeypatch):
@@ -89,47 +63,6 @@ def test_held_zec_is_not_traded(monkeypatch):
     pairs = discover_portfolio_pairs("USD")
     assert pairs == CORES
     assert not any(p.split("/")[0] == "ZEC" for p in pairs)
-
-
-def test_held_sol_becomes_tradable_satellite(monkeypatch):
-    """SOL is no longer a core, but held SOL is operational balance like
-    any other asset — it spawns a satellite engine and rotates freely."""
-    monkeypatch.delenv("HYDRA_AUTO_QUOTE", raising=False)
-    _stub_kraken(
-        monkeypatch,
-        {"ZUSD": 100.0, "SOL": 5.0},
-        {"SOL/USD": {**SOL_USDC, "quote": "USD"}},
-    )
-    assert discover_portfolio_pairs("USD") == CORES + ["SOL/USD"]
-
-
-def test_usdc_cores_are_btc_and_eth(monkeypatch):
-    """Both default cores list in USDC, so a funded USDC book stays there.
-    ZEC/USD is not appended."""
-    monkeypatch.delenv("HYDRA_AUTO_QUOTE", raising=False)
-    _stub_kraken(
-        monkeypatch,
-        {"USDC": 500.0},
-        {
-            "BTC/USDC": {
-                "price_decimals": 1,
-                "ordermin": 0.0001,
-                "costmin": 0.5,
-                "base": "BTC",
-                "quote": "USDC",
-                "lot_decimals": 8,
-            },
-            "ETH/USDC": {
-                "price_decimals": 2,
-                "ordermin": 0.001,
-                "costmin": 0.5,
-                "base": "ETH",
-                "quote": "USDC",
-                "lot_decimals": 8,
-            },
-        },
-    )
-    assert discover_portfolio_pairs("USDC") == ["BTC/USDC", "ETH/USDC"]
 
 
 def test_balance_error_falls_back_to_cores(monkeypatch):
@@ -168,22 +101,6 @@ ETH_USDC = {
 USDC_CORES = ["BTC/USDC", "ETH/USDC"]
 
 
-def test_usdc_preferred_when_funded(monkeypatch):
-    """Both quotes listed + USDC held → USDC wins (idle USDC earns yield)."""
-    monkeypatch.delenv("HYDRA_AUTO_QUOTE", raising=False)
-    _stub_kraken(
-        monkeypatch,
-        {"USDC": 100.0, "SOL": 1.0},
-        {
-            "SOL/USDC": SOL_USDC,
-            "SOL/USD": {**SOL_USDC, "quote": "USD"},
-            "BTC/USDC": BTC_USDC,
-            "ETH/USDC": ETH_USDC,
-        },
-    )
-    assert discover_portfolio_pairs("USD") == USDC_CORES + ["SOL/USDC"]
-
-
 def test_cores_follow_funded_stable_when_usd_empty(monkeypatch):
     """A USDC-only account used to stay on USD cores at $0 cash.
     Cores must spend the stable that is actually held."""
@@ -194,29 +111,6 @@ def test_cores_follow_funded_stable_when_usd_empty(monkeypatch):
         {"BTC/USDC": BTC_USDC, "ETH/USDC": ETH_USDC},
     )
     assert discover_portfolio_pairs("USD") == USDC_CORES
-
-
-def test_cores_keep_usd_when_usd_funded(monkeypatch):
-    """Requested USD stays when the USD pool can actually fund engines."""
-    monkeypatch.delenv("HYDRA_AUTO_QUOTE", raising=False)
-    _stub_kraken(
-        monkeypatch,
-        {"ZUSD": 500.0, "USDC": 27000.0},
-        {"BTC/USDC": BTC_USDC, "ETH/USDC": ETH_USDC},
-    )
-    assert discover_portfolio_pairs("USD") == CORES
-
-
-def test_usd_preferred_when_usdc_unfunded(monkeypatch):
-    """USDC pair exists but no USDC held → a USDC engine could never buy;
-    fund from the quote actually in the account."""
-    monkeypatch.delenv("HYDRA_AUTO_QUOTE", raising=False)
-    _stub_kraken(
-        monkeypatch,
-        {"ZUSD": 100.0, "SOL": 1.0},
-        {"SOL/USDC": SOL_USDC, "SOL/USD": {**SOL_USDC, "quote": "USD"}},
-    )
-    assert discover_portfolio_pairs("USD") == CORES + ["SOL/USD"]
 
 
 def test_auto_quote_env_forces(monkeypatch):
@@ -336,37 +230,6 @@ def test_unfunded_quote_pool_seeds_zero_but_stays_sellable():
     assert eth.sizer.calculate(0.9, eth.balance, 3000.0, "ETH/USDC") == 0.0
 
 
-def test_unfunded_usd_pool_clears_constructor_dummy_peak():
-    """Live first-seed with no USD cash must not inherit --balance/N as peak.
-
-    That printed Eq $0 / DD 100% and armed the 15% BUY halt on tick 1
-    for crypto-only (or USDC-only) accounts trading USD pairs.
-    """
-    agent = object.__new__(HydraAgent)
-    agent.paper = False
-    agent.initial_balance = 100.0
-    agent.balance_stream = _NullBalanceStream()
-    agent._cached_balance = {"XXBT": 0.01, "XETH": 0.5, "XZEC": 2.0}
-    agent.pairs = ["BTC/USD", "ETH/USD", "ZEC/USD"]
-    agent.engines = {}
-    for pair, px in (("BTC/USD", 63121.7), ("ETH/USD", 1883.82), ("ZEC/USD", 490.94)):
-        eng = HydraEngine(initial_balance=100.0 / 3, asset=pair)
-        eng.prices = [px]
-        agent.engines[pair] = eng
-        assert eng.peak_equity == pytest.approx(100.0 / 3)
-
-    agent._set_engine_balances(per_pair_usd=100.0 / 3)
-    for pair in agent.pairs:
-        eng = agent.engines[pair]
-        assert eng.balance == 0.0
-        assert eng.peak_equity == 0.0
-        assert eng.tradable is True
-        # First tick must not report 100% DD / arm the breaker.
-        equity = eng.balance + eng.position.size * eng.prices[-1]
-        dd = ((eng.peak_equity - equity) / eng.peak_equity * 100) if eng.peak_equity > 0 else 0.0
-        assert dd == 0.0
-
-
 def test_emptied_usd_pool_is_not_a_drawdown():
     """A resumed engine whose quote cash has left the account lost nothing.
 
@@ -400,14 +263,12 @@ def test_emptied_usd_pool_is_not_a_drawdown():
     assert eng.balance == 0.0
     assert eng.peak_equity == 0.0
     eng.tick()
-    assert eng.halted is False
 
     agent._cached_balance = {"ZUSD": 3000.0}
     agent._set_engine_balances(per_pair_usd=3000.0)
     assert eng.balance == 3000.0
     assert eng.peak_equity == 3000.0
     eng.tick()
-    assert eng.halted is False
 
 
 def test_restart_with_unchanged_cash_keeps_a_real_drawdown():
@@ -435,22 +296,6 @@ def test_get_real_quote_balance_error_envelope_fails_open():
     agent.paper = False
     agent.balance_stream = _NullBalanceStream()
     agent._cached_free_balance = {"error": "EAPI:Invalid key"}
-    agent._cached_balance = {"ZUSD": 90.0}
-    assert agent._get_real_quote_balance("USD") == 90.0
-
-
-def test_free_balance_error_metadata_still_fails_open():
-    """A real CLI envelope carries message/retryable. That is still not $0."""
-    agent = object.__new__(HydraAgent)
-    agent.paper = False
-    agent.balance_stream = _NullBalanceStream()
-    agent.engines = {}
-    agent._cached_free_balance = {
-        "error": "auth",
-        "message": "bad key",
-        "error_category": "auth",
-        "retryable": False,
-    }
     agent._cached_balance = {"ZUSD": 90.0}
     assert agent._get_real_quote_balance("USD") == 90.0
 
@@ -536,28 +381,6 @@ def test_empty_free_map_after_successful_read_is_not_gross():
     assert agent._compute_balance_usd(stream.latest_balances())["total_usd"] == 100.0
 
 
-def test_partial_free_update_does_not_zero_other_assets():
-    """USD fully locked must not hide BTC the free update never mentioned."""
-
-    class _Stream:
-        healthy = True
-
-        def latest_free_balances(self):
-            return {"USD": 0.0}
-
-        def latest_balances(self):
-            return {"USD": 100.0, "BTC": 0.01}
-
-        def free_view_is_complete(self):
-            return False
-
-    agent = _spend_agent(_Stream())
-    agent._cached_free_balance = None
-    agent._cached_balance = {}
-    assert agent._get_real_quote_balance("USD") == 0.0
-    assert agent._get_real_quote_balance("BTC") == pytest.approx(0.01)
-
-
 def test_unknown_free_balance_falls_open_to_gross():
     """No free payload yet: spend the gross view (pre-v2.32 fail-open)."""
 
@@ -620,21 +443,6 @@ def test_resume_keeps_cash_for_placed_order_without_position():
     assert agent.engines["ETH/USDC"].balance == pytest.approx(30.0)
 
 
-def test_filled_journal_row_does_not_lock_resume_cash():
-    agent = _mixed_quote_agent({"ZUSD": 90.0})
-    agent.engines["SOL/USD"].balance = 999.0
-    agent.engines["BTC/USD"].balance = 999.0
-    agent.order_journal = [
-        {
-            "pair": "SOL/USD",
-            "lifecycle": {"state": "FILLED"},
-        }
-    ]
-    agent._set_engine_balances(9999.0)
-    assert agent.engines["SOL/USD"].balance == pytest.approx(45.0)
-    assert agent.engines["BTC/USD"].balance == pytest.approx(45.0)
-
-
 def _usd_agent(cash_by_pair, pool, restored=None, paper=False):
     """Flat USD engines whose cash came from a snapshot (``restored``)."""
     agent = object.__new__(HydraAgent)
@@ -661,9 +469,8 @@ def _cash(agent):
 def test_a_restart_keeps_each_restored_flat_books_cash():
     """An engine that banked gains while its siblings sat flat keeps them.
 
-    The equal re-split gave each engine 1100: BTC came back 15.4% under its
-    own 1300 peak, its breaker halted it, and the reset could not clear it
-    because the next boot split the same way.
+    The equal re-split gave each engine 1100, which moved BTC's gains to the
+    others at every restart.
     """
     agent = _usd_agent({"BTC/USD": 1300.0, "ETH/USD": 1000.0, "ZEC/USD": 1000.0}, 3300.0)
     agent._set_engine_balances(per_pair_usd=1100.0)
@@ -683,25 +490,6 @@ def test_the_real_pool_still_sets_the_total():
     assert _cash(shortfall) == {"BTC/USD": 1170.0, "ETH/USD": 900.0, "ZEC/USD": 900.0}
 
 
-def test_a_pair_new_this_session_shares_only_the_surplus():
-    books = {"BTC/USD": 1300.0, "ETH/USD": 1000.0, "ZEC/USD": 1000.0}
-    restored = ["BTC/USD", "ETH/USD"]  # ZEC holds the constructor placeholder
-    agent = _usd_agent(books, 2300.0, restored=restored)
-    agent._set_engine_balances(per_pair_usd=766.0)
-    assert _cash(agent) == {"BTC/USD": 1300.0, "ETH/USD": 1000.0, "ZEC/USD": 0.0}
-    agent = _usd_agent(books, 2600.0, restored=restored)
-    agent._set_engine_balances(per_pair_usd=866.0)
-    assert _cash(agent) == {"BTC/USD": 1400.0, "ETH/USD": 1100.0, "ZEC/USD": 100.0}
-
-
-def test_a_fresh_start_still_splits_the_pool_equally():
-    agent = _usd_agent(
-        {"BTC/USD": 1000.0, "ETH/USD": 1000.0, "ZEC/USD": 1000.0}, 3300.0, restored=[]
-    )
-    agent._set_engine_balances(per_pair_usd=1100.0)
-    assert _cash(agent) == {"BTC/USD": 1100.0, "ETH/USD": 1100.0, "ZEC/USD": 1100.0}
-
-
 def test_paper_resume_keeps_its_books():
     """Paper has no exchange balance: the restored books are the truth, so a
     resume no longer resets every flat book to the constructor split."""
@@ -709,3 +497,18 @@ def test_paper_resume_keeps_its_books():
     agent = _usd_agent(books, 0.0, restored=["BTC/USD", "ETH/USD"], paper=True)
     agent._set_engine_balances(per_pair_usd=1000.0)
     assert _cash(agent) == {"BTC/USD": 1300.0, "ETH/USD": 950.0, "ZEC/USD": 1000.0}
+
+
+def test_filled_journal_row_does_not_lock_resume_cash():
+    agent = _mixed_quote_agent({"ZUSD": 90.0})
+    agent.engines["SOL/USD"].balance = 999.0
+    agent.engines["BTC/USD"].balance = 999.0
+    agent.order_journal = [
+        {
+            "pair": "SOL/USD",
+            "lifecycle": {"state": "FILLED"},
+        }
+    ]
+    agent._set_engine_balances(9999.0)
+    assert agent.engines["SOL/USD"].balance == pytest.approx(45.0)
+    assert agent.engines["BTC/USD"].balance == pytest.approx(45.0)

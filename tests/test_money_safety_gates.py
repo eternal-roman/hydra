@@ -5,15 +5,10 @@ and tape non-blocking stop."""
 
 from __future__ import annotations
 
-import pathlib
-import sys
 from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
-
-ROOT = pathlib.Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT))
 
 from hydra_brain import HydraBrain
 from hydra_companions.executor import TradeProposal
@@ -125,46 +120,6 @@ def test_live_executor_rechecks_live_flag(monkeypatch):
 
 
 # ─── M-CB inclusive ────────────────────────────────────────────
-
-
-def _flat_candles(eng, px: float, n: int = 55, start: int = 0):
-    for i in range(start, start + n):
-        eng.ingest_candle(
-            {
-                "open": px,
-                "high": px * 1.001,
-                "low": px * 0.999,
-                "close": px,
-                "volume": 10.0,
-                "timestamp": 1700000000 + i * 900,
-            }
-        )
-
-
-def test_circuit_breaker_at_exactly_15_halts():
-    """Drive the REAL tick() path at exactly 15.0% drawdown and assert the
-    inclusive (>=) comparison halts (an earlier version re-implemented the
-    halt branch inline and could never fail)."""
-    eng = HydraEngine(initial_balance=10000.0, asset="SOL/USD", hold_through=False)
-    _flat_candles(eng, 100.0)
-    eng.peak_equity = 10000.0
-    eng.balance = 8500.0  # flat position → equity 8500 → exactly 15.0% DD
-    eng.tick(generate_only=True)
-    assert eng.max_drawdown == pytest.approx(15.0)
-    assert eng.halted is True
-    assert "CIRCUIT BREAKER" in eng.halt_reason
-
-
-def test_circuit_breaker_below_15_does_not_halt():
-    """Negative boundary: 14.99% drawdown must NOT halt (regression guard
-    against >= being tightened to > or the threshold drifting)."""
-    eng = HydraEngine(initial_balance=10000.0, asset="SOL/USD", hold_through=False)
-    _flat_candles(eng, 100.0)
-    eng.peak_equity = 10000.0
-    eng.balance = 8501.0  # 14.99% DD
-    eng.tick(generate_only=True)
-    assert eng.max_drawdown < 15.0
-    assert eng.halted is False
 
 
 # ─── M-HT fail-closed BUY without history ──────────────────────
@@ -481,7 +436,3 @@ def test_coerce_bool_does_not_treat_false_string_as_true():
     assert _coerce_bool("true") is True
     assert _coerce_bool(False) is False
     assert _coerce_bool(True) is True
-
-
-if __name__ == "__main__":
-    pytest.main([__file__, "-q"])

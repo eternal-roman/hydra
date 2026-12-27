@@ -156,21 +156,6 @@ class ProposalValidator:
         status = getattr(self.agent, "_last_kraken_status", None)
         if status in ("maintenance", "cancel_only"):
             return ValidationResult.bad(f"kraken status: {status}")
-        # Portfolio-wide 15% drawdown breaker. This is a SEPARATE flag from
-        # the per-engine halt: the portfolio breaker arms off summed equity,
-        # so it fires while every individual engine is still under its own
-        # threshold and `engine.halted` is False everywhere. Checking only the
-        # engine flags let a confirmed companion BUY through a halted
-        # portfolio — the one thing the breaker exists to stop. BUY only;
-        # SELL/flatten stays allowed, matching PR-A exit guarantees.
-        if side == "buy" and getattr(self.agent, "_portfolio_buy_halted", False):
-            dd = getattr(self.agent, "_portfolio_max_drawdown_pct", 0.0)
-            return ValidationResult.bad(f"portfolio drawdown halt ({dd:.1f}%) — new BUYs blocked")
-        # Engine halts (circuit breaker) live on the engine instances.
-        engines = getattr(self.agent, "engines", {}) or {}
-        for pair, engine in engines.items():
-            if getattr(engine, "halted", False):
-                return ValidationResult.bad(f"{pair}: engine halted")
         return ValidationResult.good()
 
     # ----- core validation -----
@@ -189,7 +174,7 @@ class ProposalValidator:
 
         if not p.pair or "/" not in p.pair:
             return ValidationResult.bad(f"bad pair: {p.pair!r}")
-        # COMPANION_SPEC §8 step 2: the pair must be one the agent actually
+        # The pair must be one the agent actually
         # runs. Without this an unknown pair also silently disabled the price
         # band below (`_current_price` returns None for a pair absent from the
         # snapshot), so ANY limit price was accepted on a pair the engine,

@@ -15,16 +15,6 @@ export function finitePct(value) {
   return typeof value === "number" && Number.isFinite(value) ? value : null;
 }
 
-/**
- * Dead-man cell. Paper/demo do not arm cancel_after. Live only claims the
- * agent refreshes the switch every tick — not a per-order ack.
- */
-export function deadManCell(state) {
-  if (state?.demo) return { text: "Off (demo)", neutral: true };
-  if (state?.paper) return { text: "Off (paper)", neutral: true };
-  return { text: "Refreshed every tick", neutral: false };
-}
-
 export const TRADABLE_FALSE_TITLE =
   "Entries blocked: new buys are not placed. Exits (sells) are still allowed. Signals still feed cross-pair confluence.";
 
@@ -450,44 +440,57 @@ export function shouldClearKrakenKeyStatus(exchange) {
   return String(exchange || "").toLowerCase() === "kraken";
 }
 
-/**
- * Normalize server trading_prefs without destructively rounding valid
- * decimal limits (e.g. 12.5% from a manual hydra_preferences.json edit).
- */
+/** Server trading_prefs → the one dial, clamped to what the server accepts. */
 export function normalizeTradingPrefs(raw) {
-  const rawLimit = raw?.drawdown_limit_pct;
-  const n = typeof rawLimit === "boolean" || rawLimit === null || rawLimit === "" ? NaN : Number(rawLimit);
-  const clamped = Number.isFinite(n) && n > 0 ? Math.min(50, Math.max(5, n)) : null;
-  return {
-    cancel_orders_on_exit: raw?.cancel_orders_on_exit === true,
-    drawdown_limit_pct: clamped,
-  };
+  const value = raw?.position_cap_pct;
+  const n = typeof value === "number" && Number.isFinite(value) ? value : 40;
+  return { position_cap_pct: Math.min(95, Math.max(10, n)) };
 }
 
-/** True when draft trading limits differ from the engine's saved preferences. */
-export function isTradingPrefsDirty(saved, draftCancel, draftDrawdownEnabled, draftDrawdownValue) {
-  const base = normalizeTradingPrefs(saved);
-  const draftLimit = draftDrawdownEnabled ? Number(draftDrawdownValue) : null;
-  return (
-    Boolean(draftCancel) !== base.cancel_orders_on_exit ||
-    draftLimit !== base.drawdown_limit_pct
-  );
+// [cap %, yearly return %, worst drawdown %]: research/EVIDENCE.md, "Position cap".
+const CAP_HISTORY = [
+  [0, 0, 0],
+  [30, 6.4, 9.3],
+  [40, 8.4, 12.2],
+  [60, 12.3, 17.7],
+  [80, 16.2, 22.9],
+  [100, 19.6, 27.7],
+];
+
+/** What a position cap did in the 2018–2026 backtest, interpolated and rounded. */
+export function positionCapHistory(cap) {
+  const c = Math.min(100, Math.max(0, Number(cap) || 0));
+  const hi = CAP_HISTORY.findIndex(([x]) => x >= c);
+  const [x1, r1, d1] = CAP_HISTORY[hi];
+  const [x0, r0, d0] = CAP_HISTORY[Math.max(0, hi - 1)];
+  const t = x1 === x0 ? 0 : (c - x0) / (x1 - x0);
+  return { cagr: Math.round(r0 + t * (r1 - r0)), drawdown: Math.round(d0 + t * (d1 - d0)) };
 }
 
-/** Session sidebar cell for the active drawdown limit (matches Settings, never hardcoded). */
-export function drawdownLimitCell(tradingPrefs) {
-  const norm = normalizeTradingPrefs(tradingPrefs);
-  if (norm.drawdown_limit_pct !== null) {
-    return { text: `${norm.drawdown_limit_pct}% DD`, active: true };
+/** Plain words for the daily plan: what the next completed close would do. */
+export function trendPlanLines(overlay, fmt) {
+  const plan = overlay?.plan;
+  if (!plan) return [];
+  const pct = (x) => `${((Number(x) || 0) * 100).toFixed(0)}%`;
+  const held = overlay.exposure > 0;
+  const lines = [];
+  if (held && typeof plan.exit_below === "number") {
+    lines.push(`Sells all if the day closes at or below ${fmt(plan.exit_below)}`);
+  } else if (!held && typeof plan.enter_above === "number") {
+    lines.push(`Buys if the day closes above ${fmt(plan.enter_above)}`);
   }
-  return { text: "Off", active: false };
+  lines.push(`Invested ${pct(overlay.exposure)} · target ${pct(overlay.target_exposure)}`);
+  if (typeof plan.next_resize_day === "number") {
+    lines.push(`Next re-size ${new Date(plan.next_resize_day * 86400e3).toISOString().slice(0, 10)}`);
+  }
+  return lines;
 }
 
 /** Pair header badge for the daily trend overlay filter (SMA200 / EMA20x100 / Donchian). */
 export function trendOverlayBadge(overlay) {
   if (!overlay || typeof overlay !== "object") return null;
   if (overlay.enabled === false) {
-    return { label: "DAILY OFF", tone: "muted", detail: "Daily trend overlay disabled (HYDRA_TREND_OVERLAY=0)." };
+    return { label: "DAILY OFF", tone: "muted", detail: "Daily trend is off (HYDRA_TREND_OVERLAY=0). The unproven hourly engine is trading." };
   }
   const scoreTxt = typeof overlay.score === "number" ? `score ${overlay.score.toFixed(2)}` : "";
   if (overlay.long === true) {
@@ -497,19 +500,19 @@ export function trendOverlayBadge(overlay) {
     return {
       label: `DAILY LONG${vm}`,
       tone: "buy",
-      detail: `Daily trend overlay is LONG (${scoreTxt || "≥ 0.60"}). Entries allowed; vol scalar ${(overlay.vol_mult ?? 1).toFixed(2)}×.`,
+      detail: `Daily trend is LONG (${scoreTxt || "≥ 0.60"}): hold a position. Volatility scales it to ${(overlay.vol_mult ?? 1).toFixed(2)}× the cap.`,
     };
   }
   if (overlay.long === false) {
     return {
       label: "DAILY FLAT",
       tone: "warn",
-      detail: `Daily trend overlay is FLAT (${scoreTxt || "< 0.60"}). New 1h BUYs are blocked and open books flatten.`,
+      detail: `Daily trend is FLAT (${scoreTxt || "< 0.60"}): hold cash.`,
     };
   }
   return {
     label: "DAILY WARMUP",
     tone: "muted",
-    detail: "Daily trend overlay warming up (<210 daily closes); failing open to 1h rails.",
+    detail: "Needs 210 completed daily closes. No entries until then.",
   };
 }

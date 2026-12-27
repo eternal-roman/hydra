@@ -121,7 +121,7 @@ def check_python(rep: Report) -> None:
 def check_dashboard(rep: Report, repo: Path) -> None:
     node = _run(["node", "--version"])
     if not node:
-        rep.add(WARN, "dashboard", "Node.js not found; the dashboard needs Node 18+")
+        rep.add(WARN, "dashboard", "Node.js not found; the dashboard needs Node 20.19+")
     else:
         rep.add(OK, "dashboard", f"Node {node}")
     dash = repo / "dashboard"
@@ -931,7 +931,7 @@ def setup(args) -> int:
     elif (dash / "node_modules").is_dir():
         print("setup: dashboard packages already installed")
     elif npm is None:
-        print("setup: Node.js/npm not found; install Node 18+ for the dashboard")
+        print("setup: Node.js/npm not found; install Node 20.19+ for the dashboard")
     else:
         print("setup: installing dashboard packages (npm ci)...")
         code = subprocess.call([npm, "ci", "--no-audit", "--no-fund"], cwd=str(dash))

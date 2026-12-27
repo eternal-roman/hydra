@@ -7,10 +7,10 @@ import {
   aiChipLabel,
   currentDrawdownPct,
   displaySignal,
-  drawdownLimitCell,
+  normalizeTradingPrefs,
+  trendPlanLines,
   fmtInd,
   fmtPrice,
-  deadManCell,
   finitePct,
   trendOverlayBadge,
   accountPanelNotice,
@@ -87,15 +87,6 @@ function sanitizeWsUrl(candidate) {
 // file for the agent this dashboard is following (H2, v2.36.0).
 
 
-const getForexSession = () => {
-  const h = new Date().getUTCHours();
-  if (h >= 12 && h < 16) return { label: "London/NY", color: COLORS.accent };
-  if (h >= 7 && h < 12) return { label: "London", color: COLORS.blue };
-  if (h >= 16 && h < 21) return { label: "New York", color: COLORS.blue };
-  if (h >= 0 && h < 7) return { label: "Asian", color: COLORS.info };
-  return { label: "Dead Zone", color: COLORS.textDim };
-};
-
 // L1 (v2.36.0): what the agent found at boot, not a hardcoded pin.
 function krakenCliLabel(state) {
   if (!state) return "kraken-cli —";
@@ -127,15 +118,6 @@ function krakenAccountEmptyCopy({ connected, isLoaded, demo, notice }) {
   if (!isLoaded) return connected ? "Loading..." : "No balances";
   if (demo) return "Offline demo — no exchange account";
   return "No balances";
-}
-
-/** Heartbeat surface label. Missing process → "no heartbeat"; never invent 0.5. */
-function heartbeatDisplayLabel(hb) {
-  if (!hb) return null;
-  const ok = hb.status === "ok" && typeof hb.p_up === "number";
-  if (ok) return `P(up) ${(hb.p_up * 100).toFixed(1)}%`;
-  if (hb.why === "missing") return "no heartbeat";
-  return `P(up) ${hb.why || hb.status || "—"}`;
 }
 
 // ─── Small Components ───
@@ -1803,8 +1785,8 @@ export function HydraDashboard({ jwtToken, onLogout, keysStatus = "", role = "",
                     ? {
                         ...prev,
                         trading_prefs: {
-                          cancel_orders_on_exit: msg.cancel_orders_on_exit === true,
-                          drawdown_limit_pct: msg.drawdown_limit_pct ?? null,
+                          position_cap_pct: msg.position_cap_pct,
+                          position_cap_custom: msg.position_cap_custom === true,
                         },
                       }
                     : prev
@@ -2397,7 +2379,6 @@ export function HydraDashboard({ jwtToken, onLogout, keysStatus = "", role = "",
   const pairs = state?.pairs || {};
   const pairNames = Object.keys(pairs);
   const isLoaded = state && pairNames.length > 0;
-  const deadMan = deadManCell(state);
 
   useEffect(() => {
     if (isLoaded) {
@@ -2794,117 +2775,6 @@ export function HydraDashboard({ jwtToken, onLogout, keysStatus = "", role = "",
                         <CandleChart candles={ps.candles.slice(-80)} height={254} />
                       </div>
                     )}
-
-                    {/* Research surfaces — display/shadow only; never order path (thesis).
-                        Same meter row as ConfidenceMeter: mono label left, value right. */}
-                    {(() => {
-                      const qi = ps.quant_indicators
-                        || ps.ai_decision?.quant_indicators
-                        || null;
-                      if (!qi) return null;
-                      const hb = qi.heartbeat;
-                      const s3 = qi.s3;
-                      if (!hb && !s3) return null;
-                      const ok = hb && hb.status === "ok" && typeof hb.p_up === "number";
-                      const pColor = !hb ? COLORS.textMuted
-                        : !ok ? COLORS.textMuted
-                        : hb.p_up >= 0.6 ? COLORS.buy
-                        : hb.p_up <= 0.4 ? COLORS.sell
-                        : COLORS.warn;
-                      const hbLabel = heartbeatDisplayLabel(hb);
-                      const s3Active = s3 && s3.active;
-                      const barPct = ok && hb.candle_progress != null
-                        ? Math.max(0, Math.min(100, Number(hb.candle_progress) * 100))
-                        : null;
-                      const meterPct = ok ? Math.max(5, hb.p_up * 100) : 0;
-                      const featBits = ok && hb.features && typeof hb.features === "object"
-                        ? Object.entries(hb.features).slice(0, 5).map(([k, v]) => {
-                            const z = v && typeof v === "object" ? v.z : v;
-                            const raw = v && typeof v === "object" ? v.raw : null;
-                            const source = (z != null && !Number.isNaN(Number(z)))
-                              ? Number(z)
-                              : (raw != null && !Number.isNaN(Number(raw)) ? Number(raw) : null);
-                            if (source == null) return null;
-                            const n = source;
-                            const c = n > 0.15 ? COLORS.buy : n < -0.15 ? COLORS.sell : COLORS.text;
-                            return { k, n, c };
-                          }).filter(Boolean)
-                        : [];
-                      return (
-                        <div style={{ padding: "9px 0", marginTop: 4 }}>
-                          {hb && (
-                            <>
-                              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", marginBottom: 4, gap: 8 }}>
-                                <span style={{ fontSize: 12, color: COLORS.textDim, fontFamily: mono, textTransform: "uppercase" }}
-                                      title="Signal/display/shadow only — no orders">
-                                  Research HB
-                                  {hb.flow_gate_fail && (
-                                    <span style={{ color: COLORS.warn, marginLeft: 8 }}
-                                          title="Research verdict: the order-flow classifier failed on this asset. Display only, not a runtime crash">
-                                      flow-fail
-                                    </span>
-                                  )}
-                                </span>
-                                <span
-                                  style={{ fontSize: 14, fontWeight: 700, color: pColor, fontFamily: mono, flexShrink: 0 }}
-                                  title={ok ? undefined
-                                    : hb.why === "missing"
-                                      ? "No heartbeat process — P(up) is no_opinion (not a crash; never fabricated)"
-                                      : `Heartbeat ${hb.why || hb.status || "no_opinion"} — display only`}
-                                >{hbLabel}</span>
-                              </div>
-                              <div style={{ height: 5, background: COLORS.panelBorder, borderRadius: 2, overflow: "hidden" }}>
-                                <div style={{
-                                  width: `${meterPct}%`, height: "100%",
-                                  background: pColor, borderRadius: 2,
-                                  boxShadow: `0 0 8px ${pColor}60`,
-                                }} />
-                              </div>
-                              {(barPct != null || featBits.length > 0) && (
-                                <div style={{
-                                  display: "flex", gap: 16, marginTop: 8,
-                                  fontSize: 12, fontFamily: mono, color: COLORS.textDim, flexWrap: "wrap",
-                                }}>
-                                  {barPct != null && (
-                                    <span>Bar <span style={{ color: COLORS.text, fontWeight: 600 }}>{barPct.toFixed(0)}%</span></span>
-                                  )}
-                                  {featBits.map(({ k, n, c }) => (
-                                    <span key={k}>
-                                      {k} <span style={{ color: c, fontWeight: 600 }}>{n >= 0 ? "+" : ""}{n.toFixed(2)}</span>
-                                    </span>
-                                  ))}
-                                </div>
-                              )}
-                            </>
-                          )}
-                          {s3 && (
-                            <div style={{
-                              display: "flex", justifyContent: "space-between",
-                              alignItems: "baseline", marginTop: hb ? 8 : 0, gap: 8,
-                            }}>
-                              <span style={{ fontSize: 12, color: COLORS.textDim, fontFamily: mono, textTransform: "uppercase" }}
-                                    title="Shadow/signal only — never a live order">Research S3</span>
-                              {s3Active ? (
-                                <span style={{
-                                  fontSize: 14, fontWeight: s3.gated ? 700 : 500,
-                                  color: COLORS.text, fontFamily: mono, flexShrink: 0,
-                                }} title={"S3 daily bounce, shadow only: it never places an order. Stage and score describe today's setup; gated means it would have entered on paper; degraded means the heartbeat confirmer is unavailable, so S3 runs unconfirmed. HYDRA_S3_STRATEGY=1 turns on the paper arms. Details: research/ORDER_FLOW_S3_RESULTS.md."}>
-                                  {s3.stage || "—"}
-                                  {typeof s3.score === "number" ? ` ${s3.score.toFixed(2)}` : ""}
-                                  {s3.gated ? " gated·shadow" : ""}
-                                  {s3.degraded ? " degraded" : ""}
-                                </span>
-                              ) : (
-                                <span style={{ fontSize: 14, color: COLORS.textMuted, fontFamily: mono, flexShrink: 0 }}
-                                      title={"S3 is idle for this pair: none means no bounce setup today; degraded means the heartbeat confirmer is unavailable. Shadow only either way."}>
-                                  {s3.reason || "off"}
-                                </span>
-                              )}
-                            </div>
-                          )}
-                        </div>
-                      );
-                    })()}
 
                     {/* Signal + Position + Equity row */}
                     <div className="hydra-signal-row" style={{ display: "flex", gap: 18, marginTop: 14, paddingTop: 12, borderTop: `1px solid ${COLORS.panelBorder}` }}>
@@ -3332,63 +3202,25 @@ export function HydraDashboard({ jwtToken, onLogout, keysStatus = "", role = "",
                 )}
               </div>
 
-              {/* Strategy Matrix */}
-              <div style={{ background: COLORS.panel, border: `1px solid ${COLORS.panelBorder}`, borderRadius: 10, padding: 14 }}>
-                <div style={{ fontSize: 11, fontWeight: 700, color: COLORS.textDim, textTransform: "uppercase", letterSpacing: "0.08em", marginBottom: 10, fontFamily: mono }}>Strategy Matrix</div>
-                <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-                  {[
-                    { regime: "TREND_UP", strategy: "MOMENTUM" },
-                    { regime: "TREND_DOWN", strategy: "DEFENSIVE" },
-                    { regime: "RANGING", strategy: "MEAN_REVERSION" },
-                    { regime: "VOLATILE", strategy: "GRID" },
-                  ].map(({ regime, strategy }) => {
-                    const activeForPairs = pairNames.filter(p => pairs[p]?.regime === regime);
-                    const active = activeForPairs.length > 0;
-                    const rc = regimeColor(regime);
+              {/* Trade plan: what the next completed UTC day would do */}
+              {pairNames.some((p) => pairs[p]?.trend_overlay?.plan) && (
+                <div style={{ background: COLORS.panel, border: `1px solid ${COLORS.panelBorder}`, borderRadius: 10, padding: 14 }}>
+                  <div style={{ fontSize: 11, fontWeight: 700, color: COLORS.textDim, textTransform: "uppercase", letterSpacing: "0.08em", marginBottom: 10, fontFamily: mono }}
+                       title="Decided once a day, on the completed UTC daily close">Trade plan</div>
+                  {pairNames.map((p) => {
+                    const lines = trendPlanLines(pairs[p]?.trend_overlay, (x) => fmtPrice(x, pairPrefix(p)));
+                    if (!lines.length) return null;
                     return (
-                      <div key={regime} style={{
-                        background: COLORS.bg,
-                        boxShadow: active
-                          ? `inset 0 1px 3px rgba(0,0,0,0.65), inset 0 -1px 0 ${rc}1A, inset 0 0 14px ${rc}22, inset 0 0 0 1px ${rc}45`
-                          : `inset 0 1px 2px rgba(0,0,0,0.5), inset 0 0 10px ${rc}0C, inset 0 0 0 1px ${rc}20`,
-                        borderRadius: 6,
-                        padding: "8px 10px",
-                        fontFamily: mono,
-                      }}>
-                        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                          <div style={{
-                            width: 6, height: 6, borderRadius: "50%", flexShrink: 0,
-                            background: active ? rc : "transparent",
-                            border: `1px solid ${active ? rc : COLORS.textMuted}`,
-                            boxShadow: active ? `0 0 6px ${rc}` : "none"
-                          }} />
-                          <span style={{ fontSize: 10, color: active ? rc : COLORS.textDim, fontWeight: active ? 700 : 400, letterSpacing: "0.04em" }}>
-                            {regime.replace("_", " ")}
-                          </span>
-                          <span style={{ fontSize: 10, color: active ? COLORS.textDim : COLORS.textMuted, marginLeft: "auto" }}>
-                            {strategy.replace("_", " ")}
-                          </span>
-                        </div>
-                        {active && (
-                          <div style={{ display: "flex", flexWrap: "wrap", gap: 4, marginTop: 6 }}>
-                            {activeForPairs.map(p => (
-                              <span key={p} style={{
-                                fontSize: 9, fontFamily: mono, fontWeight: 700,
-                                color: rc,
-                                background: `${rc}1A`,
-                                border: `1px solid ${rc}50`,
-                                padding: "2px 6px",
-                                borderRadius: 3,
-                                letterSpacing: "0.04em"
-                              }}>{p}</span>
-                            ))}
-                          </div>
-                        )}
+                      <div key={p} style={{ fontFamily: mono, fontSize: 11, lineHeight: 1.6, marginBottom: 8 }}>
+                        <div style={{ color: COLORS.text, fontWeight: 700 }}>{p}</div>
+                        {lines.map((line) => (
+                          <div key={line} style={{ color: COLORS.textDim }}>{line}</div>
+                        ))}
                       </div>
                     );
                   })}
                 </div>
-              </div>
+              )}
 
               {/* Per-Pair Stats */}
               {pairNames.map((pair) => {
@@ -3462,33 +3294,9 @@ export function HydraDashboard({ jwtToken, onLogout, keysStatus = "", role = "",
                 </div>
               )}
 
-              {(() => {
-                const haltedPairs = pairNames.filter((p) => pairs[p]?.halted);
-                const pddObj = state?.portfolio_drawdown;
-                const pdd = pddObj?.current_pct;
-                const portHalt = pddObj?.buy_halted === true;
-                if (!haltedPairs.length && !portHalt) return null;
-                return (
-                  <div style={{
-                    background: `${COLORS.danger}14`,
-                    border: `1px solid ${COLORS.danger}50`,
-                    borderRadius: 10, padding: 12,
-                    fontSize: 11, fontFamily: mono, color: COLORS.danger, lineHeight: 1.45,
-                  }}>
-                    {haltedPairs.length
-                      ? `HALTED ${haltedPairs.join(", ")}`
-                      : null}
-                    {portHalt
-                      ? `${haltedPairs.length ? " · " : ""}Portfolio BUY halt${typeof pdd === "number" ? ` — drawdown now ${pdd.toFixed(1)}%` : ""} — new BUYs blocked`
-                      : null}
-                  </div>
-                );
-              })()}
-
               {/* Session Info */}
               {(() => {
-                const ddCell = drawdownLimitCell(state?.trading_prefs);
-                const cancelExit = state?.trading_prefs?.cancel_orders_on_exit === true;
+                const cap = normalizeTradingPrefs(state?.trading_prefs).position_cap_pct;
                 return (
                   <div style={{ background: `${COLORS.purple}08`, border: `1px solid ${COLORS.purple}25`, borderRadius: 10, padding: 14 }}>
                     <div style={{ fontSize: 11, color: COLORS.purple, textTransform: "uppercase", letterSpacing: "0.08em", marginBottom: 10, fontFamily: mono, fontWeight: 700 }}>Session</div>
@@ -3499,16 +3307,10 @@ export function HydraDashboard({ jwtToken, onLogout, keysStatus = "", role = "",
                       <span style={{ color: COLORS.text, textAlign: "right" }}>{state?.interval ? `${state.interval}s` : "—"}</span>
                       <span style={{ color: COLORS.textDim }}>Pairs</span>
                       <span style={{ color: COLORS.text, textAlign: "right" }}>{pairNames.length}</span>
-                      <span style={{ color: COLORS.textDim }}>Drawdown</span>
-                      <span style={{ color: ddCell.active ? COLORS.warn : COLORS.textMuted, fontWeight: ddCell.active ? 700 : 400, textAlign: "right" }}>{ddCell.text}</span>
-                      <span style={{ color: COLORS.textDim }}>On Exit</span>
-                      <span style={{ color: cancelExit ? COLORS.warn : COLORS.textMuted, textAlign: "right" }}>{cancelExit ? "Cancel open" : "Keep open"}</span>
-                      <span style={{ color: COLORS.textDim }}>Dead Man</span>
-                      <span style={{ color: deadMan.neutral ? COLORS.textMuted : COLORS.text, textAlign: "right" }}>{deadMan.text}</span>
+                      <span style={{ color: COLORS.textDim }}>Position cap</span>
+                      <span style={{ color: COLORS.text, textAlign: "right" }}>{cap}%</span>
                       <span style={{ color: COLORS.textDim }}>Sizing</span>
-                      <span style={{ color: COLORS.text, textAlign: "right" }}>{state?.mode === "competition" ? "Half-Kelly" : "Quarter-Kelly"}</span>
-                      <span style={{ color: COLORS.textDim }}>FX Session</span>
-                      <span style={{ color: getForexSession().color, textAlign: "right" }}>{getForexSession().label}</span>
+                      <span style={{ color: COLORS.text, textAlign: "right" }}>Volatility target</span>
                     </div>
                   </div>
                 );
@@ -3546,7 +3348,7 @@ export function HydraDashboard({ jwtToken, onLogout, keysStatus = "", role = "",
       {/* Footer */}
       <div style={{ padding: "12px 24px", borderTop: `1px solid ${COLORS.panelBorder}`, display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
         <div style={{ fontSize: 11, color: COLORS.textMuted, fontFamily: mono }}>
-          HYDRA v2.37.1 | {krakenCliLabel(state)} | {wsUrl}
+          HYDRA v2.38.0 | {krakenCliLabel(state)} | {wsUrl}
           {jwtToken && (
             <span style={{ marginLeft: 16, cursor: "pointer", color: COLORS.warn }} onClick={onLogout}>
               [Logout]

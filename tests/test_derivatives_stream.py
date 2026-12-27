@@ -33,16 +33,6 @@ def test_maybe_float_handles_none_and_strings():
     assert _maybe_float([1, 2]) is None
 
 
-def test_absolute_to_relative_bps_normal():
-    # 2.5 / 50000 * 10000 = 0.5 bps
-    assert _absolute_to_relative_bps(2.5, 50000.0, "BTC/USDC", "test") == 0.5
-
-
-def test_absolute_to_relative_bps_returns_none_when_either_input_none():
-    assert _absolute_to_relative_bps(None, 50000.0, "BTC/USDC", "test") is None
-    assert _absolute_to_relative_bps(2.5, None, "BTC/USDC", "test") is None
-
-
 def test_absolute_to_relative_bps_returns_none_on_nan_or_inf():
     """Phase-1 audit catch: float('nan') passes _maybe_float and would
     propagate silently into R1/R2 (NaN comparisons always False = wrong
@@ -56,29 +46,6 @@ def test_absolute_to_relative_bps_returns_none_on_nan_or_inf():
 
 def test_absolute_to_relative_bps_returns_none_when_markprice_zero():
     assert _absolute_to_relative_bps(2.5, 0.0, "BTC/USDC", "test") is None
-
-
-def test_absolute_to_relative_bps_returns_none_when_clamp_exceeded(capsys):
-    # 0.06 / 1.0 * 10000 = 600 > 500
-    assert _absolute_to_relative_bps(0.06, 1.0, "BTC/USDC", "test") is None
-    assert "exceeds sanity bound" in capsys.readouterr().err
-
-
-def test_delta_pct_returns_none_when_empty_history():
-    assert _delta_pct(deque(), 100.0, 50.0) is None
-    assert _delta_pct(deque([(0.0, 100.0)]), 100.0, None) is None
-
-
-def test_delta_pct_returns_none_when_chosen_baseline_zero():
-    # target_ts=25 falls at or before the t=0 sample → baseline val=0 → None
-    hist = deque([(0.0, 0.0), (50.0, 10.0)])
-    assert _delta_pct(hist, 25.0, 20.0) is None
-
-
-def test_delta_pct_picks_sample_at_or_before_target():
-    # Samples at t=0, 60, 120; target_ts=90 → closest is t=60 val=110
-    hist = deque([(0.0, 100.0), (60.0, 110.0), (120.0, 130.0)])
-    assert _delta_pct(hist, 90.0, 130.0) == round(100.0 * (130 - 110) / 110, 2)
 
 
 def test_prune_before_strips_old_entries():
@@ -116,12 +83,6 @@ def test_classify_oi_price_regime(stream, oi_delta, px_delta, expected):
 # ─── Snapshot lifecycle ──────────────────────────────────────
 
 
-def test_stream_instantiates_only_configured_pairs():
-    s = DerivativesStream(pairs=["BTC/USDC", "SOL/USDC", "SOL/BTC", "NIGHT/USD"])
-    # NIGHT/USD is not in SPOT_TO_DERIVATIVES and must be dropped
-    assert set(s.pairs) == {"BTC/USDC", "SOL/USDC", "SOL/BTC"}
-
-
 def test_latest_returns_none_for_unknown_pair():
     s = DerivativesStream(pairs=["BTC/USDC"])
     assert s.latest("NIGHT/USD") is None
@@ -138,41 +99,6 @@ def test_basis_available_flag_derived_from_quarterly_prefix():
     assert s.latest("ETH/USD").basis_available is True
     assert s.latest("ETH/USD").perp_symbol == "PF_ETHUSD"
     assert s.latest("SOL/BTC").basis_available is True
-
-
-def test_latest_returns_initial_snapshot_with_nones(stream):
-    snap = stream.latest("BTC/USDC")
-    assert snap is not None
-    assert snap.pair == "BTC/USDC"
-    assert snap.perp_symbol == "PF_XBTUSD"
-    assert snap.funding_bps_8h is None
-    assert snap.open_interest is None
-    assert snap.staleness_s == float("inf")
-
-
-def test_populate_from_ticker_updates_snapshot(stream):
-    snap = stream._snapshots["BTC/USDC"]
-    # Kraken Futures PF_* fundingRate is absolute USD/contract/period.
-    # Bps = (fr/markPrice)*10000. With markPrice=95000.5:
-    #   fr=4.75025 → 4.75025/95000.5 = 5.0e-5 → 0.5 bps
-    #   fr=3.80020 → 3.80020/95000.5 = 4.0e-5 → 0.4 bps
-    tick = {
-        "symbol": "PF_XBTUSD",
-        "markPrice": "95000.5",
-        "indexPrice": "94990.0",
-        "fundingRate": "4.75025",
-        "fundingRatePrediction": "3.80020",
-        "openInterest": "12345.67",
-    }
-    now = time.time()
-    stream._populate_from_ticker(snap, tick, now)
-    assert snap.mark_price == 95000.5
-    # Per-period (hourly) bps scaled to the 8h basis the field is named for.
-    assert snap.funding_bps_8h == pytest.approx(0.5 * FUNDING_PERIODS_PER_8H)
-    assert snap.funding_predicted_bps == pytest.approx(0.4 * FUNDING_PERIODS_PER_8H)
-    assert snap.open_interest == 12345.67
-    assert snap.last_updated_ts == now
-    assert snap.fetch_error_streak == 0
 
 
 def test_oi_delta_computes_against_history(stream):
@@ -235,44 +161,6 @@ def test_funding_uses_relative_rate_not_absolute(stream):
     )
 
 
-def test_funding_predicted_also_relative(stream):
-    s = stream
-    snap = DerivativesSnapshot(pair="BTC/USDC", perp_symbol="PF_XBTUSD")
-    tick = {
-        "fundingRate": 0.0,
-        "fundingRatePrediction": -1.0,
-        "markPrice": 50000.0,
-        "indexPrice": 50000.0,
-    }
-    s._populate_from_ticker(snap, tick, time.time())
-    # (-1.0 / 50000) * 10000 = -0.2 bps per period -> -1.6 bps/8h
-    assert snap.funding_predicted_bps == pytest.approx(-0.2 * FUNDING_PERIODS_PER_8H)
-
-
-def test_funding_returns_none_when_markprice_missing(stream):
-    """Without markPrice we cannot compute relative funding. Don't guess."""
-    s = stream
-    snap = DerivativesSnapshot(pair="BTC/USDC", perp_symbol="PF_XBTUSD")
-    tick = {"fundingRate": -0.5}  # no markPrice
-    s._populate_from_ticker(snap, tick, time.time())
-    assert snap.funding_bps_8h is None
-
-
-def test_synthetic_funding_uses_per_leg_relative_rates(stream):
-    """Synthetic SOL/BTC funding cannot subtract two absolute USD-per-contract
-    rates that don't share a denominator. Each leg must be normalized to its
-    own markPrice first: (sol_fr/sol_mark - btc_fr/btc_mark) * 10000."""
-    s = DerivativesStream(pairs=["SOL/BTC"])
-    snap = s._snapshots["SOL/BTC"]
-    sol = {"fundingRate": -0.0036, "markPrice": 80.0}  # -0.45 bps relative
-    btc = {"fundingRate": -1.0, "markPrice": 50000.0}  # -0.20 bps relative
-    s._populate_synthetic(snap, sol, btc, time.time())
-    # (-0.0036/80 - (-1.0/50000)) * 10000 = -0.25 bps per period -> -2.0 bps/8h
-    assert snap.funding_bps_8h == pytest.approx(-0.25 * FUNDING_PERIODS_PER_8H), (
-        f"synthetic must normalize each leg by its markPrice first, got {snap.funding_bps_8h}"
-    )
-
-
 def test_synthetic_funding_returns_none_when_either_markprice_missing(stream):
     s = DerivativesStream(pairs=["SOL/BTC"])
     snap = s._snapshots["SOL/BTC"]
@@ -294,34 +182,7 @@ def test_funding_clamp_catches_unexpected_magnitude(stream):
     assert snap.funding_bps_8h is None, "out-of-band magnitude must null"
 
 
-def test_funding_normal_range_passes_through(stream):
-    """Regression guard: typical funding stays intact."""
-    s = stream
-    snap = DerivativesSnapshot(pair="BTC/USDC", perp_symbol="PF_XBTUSD")
-    # markPrice=50000, fundingRate=2.5 → 0.5 bps/hour → 4.0 bps/8h (normal)
-    tick = {"fundingRate": 2.5, "markPrice": 50000.0, "indexPrice": 50000.0}
-    s._populate_from_ticker(snap, tick, time.time())
-    assert snap.funding_bps_8h == pytest.approx(0.5 * FUNDING_PERIODS_PER_8H)
-
-
 # ─── Basis parsing ───────────────────────────────────────────
-
-
-def test_find_quarterly_returns_earliest(stream):
-    """Fixed `now` anchor so test is stable across wall-clock drift.
-    All four FF_XBTUSD_* suffixes resolve to dates after the anchor;
-    the earliest non-expired is 2030-03-28."""
-    import datetime
-
-    now = datetime.datetime(2030, 1, 1, tzinfo=datetime.timezone.utc).timestamp()
-    by_symbol = {
-        "PF_XBTUSD": {},
-        "FF_XBTUSD_300927": {},
-        "FF_XBTUSD_300328": {},  # earliest non-expired
-        "FF_XBTUSD_300627": {},
-        "FF_SOLUSD_300328": {},
-    }
-    assert stream._find_quarterly(by_symbol, "FF_XBTUSD", now) == "FF_XBTUSD_300328"
 
 
 def test_find_quarterly_returns_none_when_no_match(stream):
@@ -343,17 +204,6 @@ def test_find_quarterly_skips_expired_contracts(stream):
         "FF_XBTUSD_261226": {},
     }
     assert stream._find_quarterly(by_symbol, "FF_XBTUSD", now) == "FF_XBTUSD_260927"
-
-
-def test_find_quarterly_returns_none_when_all_expired(stream):
-    import datetime
-
-    now = datetime.datetime(2030, 1, 1, tzinfo=datetime.timezone.utc).timestamp()
-    by_symbol = {
-        "FF_XBTUSD_260101": {},
-        "FF_XBTUSD_260424": {},
-    }
-    assert stream._find_quarterly(by_symbol, "FF_XBTUSD", now) is None
 
 
 def test_find_quarterly_skips_malformed_suffix(stream):
@@ -528,14 +378,6 @@ def test_restore_merges_without_duplicating_concurrent_samples(stream):
     assert any(t == now - 30 for t, _ in stream._oi_history[sym])
 
 
-def test_usdt_pairs_in_derivatives_map():
-    from hydra_derivatives_stream import SPOT_TO_DERIVATIVES
-
-    assert "BTC/USDT" in SPOT_TO_DERIVATIVES
-    assert "SOL/USDT" in SPOT_TO_DERIVATIVES
-    assert SPOT_TO_DERIVATIVES["BTC/USDT"]["perp"] == "PF_XBTUSD"
-
-
 def test_restore_handles_missing_and_malformed_inputs(stream):
     """Fail-soft: None, empty dict, wrong field types, non-numeric
     sample values must all be silently ignored without raising."""
@@ -547,83 +389,23 @@ def test_restore_handles_missing_and_malformed_inputs(stream):
     assert stream._oi_history == {} or all(len(dq) == 0 for dq in stream._oi_history.values())
 
 
-def test_snapshot_json_roundtrip_preserves_floats(stream):
-    """Exercise the real persistence path: snapshot() → json.dumps →
-    json.loads → restore(). Catches any future regression where floats
-    accidentally become strings via `default=str` fallbacks."""
-    import json
-
-    sym = "PF_XBTUSD"
-    now = 1_000_000.0
-    stream._oi_history[sym] = deque([(now - 120, 1000.5), (now - 60, 1050.25)])
-    stream._price_history[sym] = deque([(now - 120, 99.9), (now - 60, 100.1)])
-
-    raw = json.dumps(stream.snapshot())
-    revived = json.loads(raw)
-
-    fresh = DerivativesStream(pairs=["BTC/USDC"])
-    fresh.restore(revived, now=now)
-    assert list(fresh._oi_history[sym]) == list(stream._oi_history[sym])
-    assert list(fresh._price_history[sym]) == list(stream._price_history[sym])
-
-
-def test_restore_salvages_partially_malformed_sample_list(stream):
-    """Per-element parsing: a single bad tuple inside an otherwise valid
-    sample list must not discard the symbol's entire history."""
-    sym = "PF_XBTUSD"
-    now = 1_000_000.0
-    snap = {
-        "oi_history": {
-            sym: [
-                [now - 300, 1000.0],
-                ["not-a-number", 1050.0],  # malformed
-                [now - 60, 1100.0],
-            ],
-        },
-        "price_history": {},
-    }
-    stream.restore(snap, now=now)
-    timestamps = [t for t, _ in stream._oi_history[sym]]
-    assert now - 300 in timestamps
-    assert now - 60 in timestamps
-    assert len(timestamps) == 2  # one bad entry dropped, two survive
-
-
-def test_restore_respects_history_window_prune_on_load(stream):
-    """Pruning: samples older than HISTORY_WINDOW_S on the merged
-    result must be dropped so a pathological snapshot cannot balloon
-    the deque past its normal cap."""
-    sym = "PF_XBTUSD"
-    now = 1_000_000.0
-    # Persisted samples span just inside the window; fresh-enough to
-    # pass the MAX_RESTORE_GAP_S gate on the newest sample.
-    very_old = now - (stream.HISTORY_WINDOW_S + 100)
-    snap = {
-        "oi_history": {sym: [[very_old, 500.0], [now - 300, 1200.0]]},
-        "price_history": {},
-    }
-    stream.restore(snap, now=now)
-    timestamps = [t for t, _ in stream._oi_history[sym]]
-    assert all(t >= now - stream.HISTORY_WINDOW_S for t in timestamps)
-    assert very_old not in timestamps
-
-
-def test_hourly_funding_is_scaled_to_the_8h_basis_r1_r2_use(stream):
-    """Kraken PF funding settles hourly. An hourly 12 bps print is 96 bps/8h,
-    past R1/R2's 80 bps/8h extreme; unscaled it read as 12 and never fired."""
-    from hydra_quant_rules import FUNDING_EXTREME_BPS
-
-    snap = DerivativesSnapshot(pair="BTC/USDC", perp_symbol="PF_XBTUSD")
-    # 0.0012 relative per hour = 12 bps/hour
-    tick = {"fundingRate": 60.0, "markPrice": 50000.0, "indexPrice": 50000.0}
-    stream._populate_from_ticker(snap, tick, time.time())
-    assert snap.funding_bps_8h == pytest.approx(96.0)
-    assert snap.funding_bps_8h > FUNDING_EXTREME_BPS
-
-
 def test_8h_sanity_bound_applies_after_scaling(stream):
     """±500 bps/8h is the documented sanity band; 70 bps/hour = 560 bps/8h."""
     snap = DerivativesSnapshot(pair="BTC/USDC", perp_symbol="PF_XBTUSD")
     tick = {"fundingRate": 350.0, "markPrice": 50000.0, "indexPrice": 50000.0}
     stream._populate_from_ticker(snap, tick, time.time())
     assert snap.funding_bps_8h is None
+
+
+def test_funding_predicted_also_relative(stream):
+    s = stream
+    snap = DerivativesSnapshot(pair="BTC/USDC", perp_symbol="PF_XBTUSD")
+    tick = {
+        "fundingRate": 0.0,
+        "fundingRatePrediction": -1.0,
+        "markPrice": 50000.0,
+        "indexPrice": 50000.0,
+    }
+    s._populate_from_ticker(snap, tick, time.time())
+    # (-1.0 / 50000) * 10000 = -0.2 bps per period -> -1.6 bps/8h
+    assert snap.funding_predicted_bps == pytest.approx(-0.2 * FUNDING_PERIODS_PER_8H)

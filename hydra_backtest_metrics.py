@@ -4,7 +4,7 @@ HYDRA Backtest — Advanced Metrics (Phase 2 of v2.10.0 backtest platform).
 
 Institutional-grade robustness analytics for backtest results. Pure Python
 stdlib (no numpy/scipy) so the engine's "zero dependencies" stance extends
-to the metrics layer. See docs/BACKTEST.md §6.2.
+to the metrics layer. See docs/BACKTEST.md.
 
 Functions
 ---------
@@ -232,8 +232,7 @@ def _block_bootstrap_sample(
     zero-edge null its 95% CI excluded zero (lower > 0) 26% of the time at
     n=25 and 21% at n=40 — not the nominal 2.5% — so `mc_ci_lower_positive`
     passed coin-flip strategies about 10x too often. Circular L=20 was still
-    13-15%. Circular with this cap measures 3.3-3.5% across n=25..100
-    (research/data/abi/mc_bootstrap_calibration.json).
+    13-15%. Circular with this cap measures 3.3-3.5% across n=25..100.
     """
     n = len(profits)
     if n == 0:
@@ -274,9 +273,8 @@ def monte_carlo_resample(
     used to annualize with `annualization_factor(candle_interval_min)`, i.e.
     sqrt(BARS per year) — 93.6 on 60m bars — applied to one return per TRADE.
     A mundane 42-trade series came back with a Sharpe CI of roughly
-    [25.4, 31.5]. `docs/BACKTEST.md` makes `mc_ci_lower_positive`
-    (`mc_ci_95[0] > 0`) one of seven rigor gates for auto-apply eligibility,
-    and at a ~93x inflation that gate could never bind for any strategy with a
+    [25.4, 31.5]. A gate on `mc_ci_95[0] > 0`
+    could never bind at a ~93x inflation for any strategy with a
     non-degenerate profit series.
 
     Correct scalar is sqrt(TRADES per year). Pass `trades_per_year` when the

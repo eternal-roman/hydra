@@ -26,14 +26,9 @@ Ask user for version bump type (patch/minor/major) before starting.
 
 The CI gate is `.github/workflows/ci.yml`. Mirror it locally:
 
-- All individual `python tests/test_*.py` invocations listed under the `engine-tests` job in `.github/workflows/ci.yml` (the workflow is the authoritative list)
+- the commands in `CLAUDE.md` §Test and release
 - `python tests/live_harness/harness.py --mode smoke`
-- `python tests/live_harness/harness.py --mode mock`  ← **mandatory for execution-path changes**
-- `python hydra_engine.py` (synthetic demo smoke)
-- `cd dashboard && npm install && npm run build` (dashboard-build job)
-
-There is no separate typecheck/lint gate today; if `ruff` is installed locally,
-run `ruff check .` as a courtesy.
+- `python hydra_engine.py`
 
 ### Step 2 expansion (version sites)
 

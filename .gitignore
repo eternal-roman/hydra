@@ -75,8 +75,9 @@ HYDRA_MEMORY.md
 .hydra-experiments/
 hydra_backtest_errors.log
 
-# Flywheel runtime artifacts (paper ledger state, validation evidence,
-# downloaded funding history)
+# Strategy lab download cache
+.hydra-lab/
+# Left behind by versions before 2.38
 .hydra-flywheel/
 .hydra-s3/
 # paper/demo session state (snapshot, rolling journal, params) — never live
@@ -125,7 +126,7 @@ docs/superpowers/
 # Test runtime scratch (offline demo unit tests)
 tests/_demo_tmp/
 
-# heartbeat research subsystem: local tape/posterior store + generated reports
+# Trade tape left by the order-flow tool that 2.38.0 removed
 heartbeat/data/
 
 # install.sh / install.ps1 virtualenv

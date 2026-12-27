@@ -1,6 +1,5 @@
 """PR-A exit path hard guarantees (remediation plan G1).
 
-A1: halted engine allows risk-reducing SELL, blocks BUY
 A2: SELL does not require min_confidence (entries still do)
 A3: DEFENSIVE SELL at RSI~41 is executable when position open
 A4: R2 never force_holds spot SELL; may block BUY into capitulation
@@ -50,6 +49,7 @@ def _seeded(balance: float = 100.0, asset: str = "SOL/USD") -> HydraEngine:
         hold_through=False,
         candle_interval=15,
     )
+    eng.maker_fee_bps = 16.0
     for i in range(60):
         px = 100.0 + (i % 5) * 0.1
         eng.ingest_candle(
@@ -69,26 +69,6 @@ def _seeded(balance: float = 100.0, asset: str = "SOL/USD") -> HydraEngine:
 
 
 class TestHaltedAllowsSellBlocksBuy:
-    def test_halted_blocks_buy(self):
-        eng = _seeded()
-        eng.halted = True
-        eng.halt_reason = "CIRCUIT BREAKER: test"
-        t = eng.execute_signal("BUY", 0.90, "probe", "MOMENTUM")
-        assert t is None
-        assert eng.position.size == 0.0
-
-    def test_halted_allows_sell_with_position(self):
-        eng = _seeded()
-        eng.position.size = 0.5
-        eng.position.avg_entry = 100.0
-        eng.halted = True
-        eng.halt_reason = "CIRCUIT BREAKER: test"
-        t = eng.execute_signal("SELL", 0.55, "flatten", "DEFENSIVE")
-        assert t is not None, "halted engine must still allow risk-reducing SELL"
-        assert t.action == "SELL"
-        assert eng.position.size == 0.0
-        assert eng.balance > 100.0  # received proceeds
-
     def test_nonpositive_price_does_not_liquidate(self):
         eng = _seeded()
         eng.hold_through = False
@@ -113,12 +93,6 @@ class TestHaltedAllowsSellBlocksBuy:
         )
         assert len(eng.prices) == before
 
-    def test_halted_sell_without_position_is_noop(self):
-        eng = _seeded()
-        eng.halted = True
-        t = eng.execute_signal("SELL", 0.90, "no pos", "DEFENSIVE")
-        assert t is None
-
 
 # ─── A2: SELL ignores min_confidence ──────────────────────────
 
@@ -140,7 +114,7 @@ class TestSellIgnoresMinConfidence:
         assert eng.position.size == 0.0
 
     def test_buy_at_min_confidence_still_works(self):
-        eng = _seeded()
+        eng = _seeded(1000.0)
         t = eng.execute_signal("BUY", 0.65, "threshold", "MOMENTUM")
         assert t is not None
         assert eng.position.size > 0
@@ -204,10 +178,10 @@ class TestQfeFeeAwareFloor:
         )
         assert r.force_exit is False
 
-    def test_qfe_fires_at_1_2_pct(self):
+    def test_qfe_fires_above_the_floor(self):
         r = evaluate_qfe(
             position_size=1.0,
-            unrealized_pnl_pct=1.2,
+            unrealized_pnl_pct=QFE_MIN_PROFIT_PCT + 0.1,
             quant_indicators=FRESH,
             positioning_bias="balanced",
         )
@@ -273,118 +247,3 @@ class TestNonTradableEngineCanStillExit:
         eng.tradable = False
         trade = eng.execute_signal("SELL", 0.99, "flatten", "DEFENSIVE")
         assert trade is None
-
-
-class TestCircuitBreakerResetIsEffective:
-    """The documented HYDRA_RESET_CIRCUIT_BREAKER escape hatch must work.
-
-    The breaker used to arm off `max_drawdown`, a monotone high-water mark
-    that nothing ever lowers. Clearing `halted` therefore lasted exactly one
-    tick: the next tick re-read the same historical high and re-halted, even
-    from a fully recovered account sitting at its old peak. New BUYs were
-    dead for good with a halt reason describing a loss already recovered.
-    Arming reads the CURRENT drawdown; `max_drawdown` stays the record.
-    """
-
-    def _tick_once(self, eng: HydraEngine) -> None:
-        px = eng.prices[-1]
-        eng.ingest_candle(
-            {
-                "open": px,
-                "high": px + 0.5,
-                "low": px - 0.5,
-                "close": px,
-                "volume": 100.0,
-                "timestamp": float(eng.candles[-1].timestamp + 300),
-            }
-        )
-        eng.tick()
-
-    def test_recovered_equity_does_not_rearm_after_reset(self):
-        eng = _seeded()
-        # Historical breach on the record, but the account is back at peak.
-        eng.peak_equity = eng.balance
-        eng.max_drawdown = 22.0
-        eng.halted = False  # operator just cleared it
-        eng.halt_reason = ""
-
-        self._tick_once(eng)
-        assert eng.halted is False, (
-            "a fully recovered engine must not re-arm off the historical high-water mark"
-        )
-        assert eng.max_drawdown == 22.0, "drawdown record must be preserved"
-
-    def test_still_underwater_rearms_immediately(self):
-        eng = _seeded()
-        # Peak far above current equity => current drawdown ~50%.
-        eng.peak_equity = eng.balance * 2.0
-        eng.max_drawdown = 0.0
-        eng.halted = False
-        eng.halt_reason = ""
-
-        self._tick_once(eng)
-        assert eng.halted is True, "an engine still underwater must re-arm on the next tick"
-        assert "CIRCUIT BREAKER" in eng.halt_reason
-
-
-class TestSameTickCircuitBreakerFlatten:
-    """The arming tick itself must emit the flatten, not the entry.
-
-    tick() used to choose (and, unless generate_only, fill) the signal and
-    only then set halted. The HALT FLATTEN SELL was the next tick's job —
-    one minute live, one bar in backtest — and a generate_only caller
-    placed the pre-halt signal. Flat books are not sold.
-    """
-
-    def _arm_at_exact_15pct(self, eng: HydraEngine) -> None:
-        price = eng.prices[-1]
-        equity = eng.balance + eng.position.size * price
-        eng.peak_equity = equity / 0.85
-        eng.max_drawdown = 0.0
-        eng.halted = False
-        eng.halt_reason = ""
-
-    def test_open_position_returns_halt_flatten_without_executing(self):
-        eng = _seeded()
-        eng.position.size = 0.5
-        eng.position.avg_entry = 100.0
-        self._arm_at_exact_15pct(eng)
-
-        state = eng.tick(generate_only=True)
-
-        assert eng.halted is True
-        assert state["halted"] is True
-        sig = state["signal"]
-        assert sig["action"] == "SELL"
-        assert sig["confidence"] == 1.0
-        assert sig["reason"].startswith("HALT FLATTEN")
-        # generate_only must not fill inside tick; the caller places it.
-        assert eng.position.size == 0.5
-        assert eng.trades == []
-
-    def test_flat_account_does_not_emit_a_sell(self):
-        eng = _seeded()
-        assert eng.position.size == 0.0
-        self._arm_at_exact_15pct(eng)
-
-        state = eng.tick(generate_only=True)
-
-        assert eng.halted is True
-        assert state["halted"] is True
-        assert state["signal"]["action"] != "SELL"
-        assert not str(state["signal"]["reason"]).startswith("HALT FLATTEN")
-        assert eng.position.size == 0.0
-        assert eng.trades == []
-
-    def test_open_position_is_not_sold_when_the_limit_is_off(self):
-        eng = _seeded()
-        eng.position.size = 0.5
-        eng.position.avg_entry = 100.0
-        eng.circuit_breaker_pct = None
-        self._arm_at_exact_15pct(eng)
-
-        state = eng.tick(generate_only=True)
-
-        assert eng.halted is False
-        assert eng.position.size == 0.5
-        assert not str(state["signal"]["reason"]).startswith("HALT FLATTEN")

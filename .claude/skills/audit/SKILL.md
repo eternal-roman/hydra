@@ -27,10 +27,12 @@ category, description, suggested fix.
 ## Severity rubric
 
 **HIGH** — fix immediately:
-- Violation of backtest safety invariants I1-I12 (`docs/BACKTEST.md` §3; enforcement in §9)
+- Violation of backtest safety invariants I1-I12 (`docs/BACKTEST.md`)
 - Limit-post-only rule violated (any market-order path)
 - 2 s rate-limit floor violated
-- 15 % circuit-breaker bypassed
+- Something other than the daily trend opens, resizes or closes a warm pair
+- An exit blocked by an entry control, or a drawdown halt reintroduced
+- A decision that reads an unfinished day or a later bar
 - Wilder-EMA RSI/ATR replaced with simpler formula
 - `HYDRA_COMPANION_LIVE_EXECUTION` default-off contract violated
 - Secret/credential leak (.env, API keys logged)

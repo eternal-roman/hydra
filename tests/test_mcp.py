@@ -12,14 +12,12 @@ import io
 import json
 import re
 import socket
-import sys
 import time
 from pathlib import Path
 
 import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT))
 
 import hydra_mcp  # noqa: E402
 

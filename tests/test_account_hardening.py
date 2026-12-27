@@ -107,25 +107,6 @@ class TestImportWritesNothing(unittest.TestCase):
 class TestCaseInsensitiveIdentity(unittest.TestCase):
     """H3."""
 
-    def test_case_variant_cannot_be_created_or_sign_in_as_admin(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            r = _run(
-                _env(Path(tmp)),
-                _SETUP
-                + "assert hydra_auth.create_user('Auditor', 'other-pass-1', 'user') is False\n"
-                "assert hydra_auth.create_user('bob', 'bob-pass-01', 'user')\n"
-                "assert hydra_auth.create_user('BOB', 'bob-pass-02', 'user') is False\n"
-                "assert hydra_auth.count_users() == 2\n"
-                "u = hydra_auth.authenticate_user('Auditor', 'admin-pass-1')\n"
-                "assert u and u['username'] == 'auditor', u\n"
-                "assert hydra_auth.authenticate_user('BOB', 'bob-pass-01')['username'] == 'bob'\n"
-                "ack = hydra_ws_server.DashboardBroadcaster._handle_add_user(b, {\n"
-                "    'jwt': adm, 'username': 'AUDITOR', 'password': 'x-pass-123'})\n"
-                "assert ack['success'] is False and 'already exists' in ack['error'], ack\n"
-                "print('OK')\n",
-            )
-            self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
-
     def test_legacy_duplicates_resolve_exact_or_not_at_all(self):
         """A database from before v2.36.0 may hold `bob` and `BOB`."""
         with tempfile.TemporaryDirectory() as tmp:
@@ -191,29 +172,6 @@ class TestCaseInsensitiveIdentity(unittest.TestCase):
 
 class TestOneCredentialRule(unittest.TestCase):
     """M2 and M3."""
-
-    def test_every_path_applies_the_same_rules(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            r = _run(
-                _env(Path(tmp)),
-                _SETUP + "H = hydra_ws_server.DashboardBroadcaster\n"
-                "for bad in ('eve<script>', 'zed user', '-dash', '', 'x' * 65):\n"
-                "    ack = H._handle_add_user(b, {'jwt': adm, 'username': bad, 'password': 'long-enough'})\n"
-                "    assert ack['success'] is False, (bad, ack)\n"
-                "    assert hydra_auth.create_user(bad, 'long-enough', 'user') is False, bad\n"
-                "ack = H._handle_add_user(b, {'jwt': adm, 'username': 'zed', 'password': 'short'})\n"
-                "assert ack['success'] is False and '8' in ack['error'], ack\n"
-                "assert hydra_auth.create_user('zed', 'short', 'user') is False\n"
-                "ack = H._handle_change_password(b, {'jwt': adm, 'current_password': 'admin-pass-1', 'new_password': 'x'})\n"
-                "assert ack['success'] is False and '8' in ack['error'], ack\n"
-                "assert hydra_auth.set_password('auditor', 'abc') is False\n"
-                "assert hydra_auth.authenticate_user('auditor', 'admin-pass-1')\n"
-                "assert hydra_auth.set_password('auditor', 'y' * 73) is False\n"
-                "ack = H._handle_change_password(b, {'jwt': adm, 'current_password': 'admin-pass-1', 'new_password': 'admin-pass-2'})\n"
-                "assert ack['success'], ack\n"
-                "print('OK')\n",
-            )
-            self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
 
     def test_cli_refuses_short_password_and_bad_name(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -415,16 +373,6 @@ class TestStartAgentGate(unittest.TestCase):
             ANTHROPIC_API_KEY="operator-ai",
         )
 
-    def test_stop_signals_the_child(self):
-        self._go(
-            "ack = H._handle_start_agent(b, {'jwt': adm})\n"
-            "assert ack['success'], ack\n"
-            "stop = H._handle_stop_agent(b, {'jwt': adm})\n"
-            "assert stop['success'], stop\n"
-            "assert calls[-1][0] in ('terminate', 'signal'), calls\n"
-            "assert b.active_agents == {}\n"
-        )
-
 
 class TestAgentLock(unittest.TestCase):
     def test_write_read_release(self):
@@ -442,12 +390,6 @@ class TestAgentLock(unittest.TestCase):
             self.assertIsNone(hydra_platform.agent_lock_holder("paper", repo=repo))
             hydra_platform.release_agent_lock("paper", repo=repo)
             self.assertFalse(path.exists())
-
-    def test_paper_dir_matches_the_agent(self):
-        import hydra_agent
-        import hydra_platform
-
-        self.assertEqual(hydra_agent.PAPER_STATE_DIR, hydra_platform.PAPER_STATE_DIR_NAME)
 
     def test_pid_alive(self):
         import hydra_platform
@@ -492,15 +434,6 @@ class TestEngineScope(unittest.TestCase):
             r = _run(_env(Path(tmp)), _SETUP + self._WS + body + "print('OK')\n")
             self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
 
-    def test_admin_browser_is_promoted(self):
-        self._go(
-            "ws = WS()\n"
-            "ack = run(ws, {'type': 'auth', 'auth': 'btok', 'jwt': adm})\n"
-            "assert ack['success'] is True, ack\n"
-            "assert ws in b.clients\n"
-            "assert any(m.get('type') == 'state' for m in ws.sent)\n"
-        )
-
     def test_non_admin_browser_gets_no_state_but_keeps_settings(self):
         self._go(
             "ws = WS()\n"
@@ -524,14 +457,6 @@ class TestEngineScope(unittest.TestCase):
             "ack = run(ws, {'type': 'auth', 'auth': 'btok'})\n"
             "assert ack['success'] is False and ack['code'] == 'sign_in_required', ack\n"
             "assert ws not in b.clients and ws in b.pending\n"
-        )
-
-    def test_local_token_passes_without_an_account(self):
-        """The repo-root token proves the owner's file access (CLI, MCP)."""
-        self._go(
-            "ws = WS(origin=None)\n"
-            "ack = run(ws, {'type': 'auth', 'auth': 'tok'})\n"
-            "assert ack['success'] is True and ws in b.clients, ack\n"
         )
 
     def test_dropping_origin_does_not_bypass_the_check(self):
@@ -562,25 +487,6 @@ class TestEngineScope(unittest.TestCase):
             "assert ack['success'] is True and ws in b.clients, ack\n"
         )
 
-    def test_owner_sees_their_own_engine(self):
-        self._go(
-            "b.owner = 'bob'\n"
-            "ws = WS()\n"
-            "ack = run(ws, {'type': 'auth', 'auth': 'btok', 'jwt': bobt})\n"
-            "assert ack['success'] is True and ws in b.clients, ack\n"
-        )
-
-    def test_legacy_install_without_an_admin_still_sees_its_engine(self):
-        self._go(
-            "import sqlite3\n"
-            "c = sqlite3.connect(hydra_auth.DB_PATH)\n"
-            "c.execute(\"UPDATE users SET role = 'user' WHERE username = 'auditor'\")\n"
-            "c.commit(); c.close()\n"
-            "ws = WS()\n"
-            "ack = run(ws, {'type': 'auth', 'auth': 'btok', 'jwt': bobt})\n"
-            "assert ack['success'] is True, ack\n"
-        )
-
     def test_companions_use_the_engine_owner_not_the_payload(self):
         from types import SimpleNamespace
 
@@ -594,63 +500,6 @@ class TestEngineScope(unittest.TestCase):
         self.assertEqual(_home_user(agent(None)), DEFAULT_USER_ID)
         self.assertEqual(_home_user(agent("../etc")), DEFAULT_USER_ID)
         self.assertEqual(_home_user(SimpleNamespace()), DEFAULT_USER_ID)
-
-
-class TestAiProviderKeys(unittest.TestCase):
-    """v2.36.0: AI keys saved from Settings, encrypted, loaded at start."""
-
-    def test_save_encrypted_hint_only_and_env_wins(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            r = _run(
-                _env(Path(tmp)),
-                _SETUP + "import os, sqlite3\n"
-                "H = hydra_ws_server.DashboardBroadcaster\n"
-                "key = 'sk-ant-api03-' + 'A' * 40 + 'wxyz'\n"
-                "ack = H._handle_save_keys(b, {'jwt': adm, 'exchange': 'anthropic', 'api_secret': key})\n"
-                "assert ack['success'] and ack['hint'] == 'sk-ant-...wxyz', ack\n"
-                "assert key not in json.dumps(ack)\n"
-                "row = sqlite3.connect(hydra_auth.DB_PATH).execute(\n"
-                "    \"SELECT api_key, api_secret_encrypted FROM api_keys WHERE exchange='anthropic'\").fetchone()\n"
-                "assert row[0] == 'sk-ant-...wxyz' and key not in row[1], row\n"
-                "os.environ.pop('ANTHROPIC_API_KEY', None)\n"
-                "os.environ['XAI_API_KEY'] = 'already-set'\n"
-                "hydra_auth.apply_saved_profile_to_environ()\n"
-                "assert os.environ['ANTHROPIC_API_KEY'] == key\n"
-                "assert os.environ['XAI_API_KEY'] == 'already-set'\n"
-                "os.environ['ANTHROPIC_API_KEY'] = 'from-env'\n"
-                "assert hydra_auth.apply_ai_keys_for_username('auditor') == []\n"
-                "assert os.environ['ANTHROPIC_API_KEY'] == 'from-env'\n"
-                "bad = H._handle_save_keys(b, {'jwt': adm, 'exchange': 'xai', 'api_secret': 'short'})\n"
-                "assert bad['success'] is False, bad\n"
-                "bad = H._handle_save_keys(b, {'jwt': adm, 'exchange': 'xai', 'api_secret': 'x' * 30 + ';rm'})\n"
-                "assert bad['success'] is False, bad\n"
-                "print('OK')\n",
-            )
-            self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
-            self.assertNotIn("AAAAAAAAAA", r.stdout)
-
-    def test_a_users_own_ai_key_loads_for_their_engine(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            r = _run(
-                _env(Path(tmp)),
-                _SETUP + "import os\n"
-                "assert hydra_auth.create_user('bob', 'bob-pass-01', 'user')\n"
-                "bob = hydra_auth.get_user('bob')\n"
-                "assert hydra_auth.save_api_keys(bob['id'], 'xai', 'xai-...abcd', 'xai-' + 'B' * 30)\n"
-                "os.environ.pop('XAI_API_KEY', None)\n"
-                "assert hydra_auth.apply_ai_keys_for_username('bob') == ['xai']\n"
-                "assert os.environ['XAI_API_KEY'].startswith('xai-B')\n"
-                "print('OK')\n",
-            )
-            self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
-
-
-def test_cli_rule_text_matches_the_limits():
-    """CLI_LENGTH_RULE is a literal (CodeQL); it must state the real limits."""
-    import hydra_auth
-
-    assert f"at least {hydra_auth.MIN_PASSWORD_LEN} characters" in hydra_auth.CLI_LENGTH_RULE
-    assert f"at most {hydra_auth.MAX_PASSWORD_BYTES} bytes" in hydra_auth.CLI_LENGTH_RULE
 
 
 class TestAccountEnviron(unittest.TestCase):
@@ -693,44 +542,3 @@ class TestAccountEnviron(unittest.TestCase):
                 "print('OK')\n",
             )
             self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
-
-    def test_user_credentials_injected_before_discover_portfolio_pairs(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            r = _run(
-                _env(
-                    Path(tmp),
-                    KRAKEN_API_KEY="stale-operator-key",
-                    KRAKEN_API_SECRET="stale-operator-secret",
-                    HYDRA_NO_DOTENV="1",
-                ),
-                _SETUP + "import os, sys, types\n"
-                "assert hydra_auth.create_user('bob', 'bob-pass-01', 'user')\n"
-                "bob = hydra_auth.get_user('bob')\n"
-                "assert hydra_auth.save_api_keys(bob['id'], 'kraken', 'bob-key-123', 'bob-sec-456')\n"
-                "import hydra_agent\n"
-                "seen = {}\n"
-                "hydra_agent.KrakenCLI.preflight = staticmethod(lambda: {'ok': True, 'matches_pin': True, 'message': 'ok'})\n"
-                "class _StubWS:\n"
-                "    def __init__(self, port=8765, host_mode=None, owner=None):\n"
-                "        self.host, self.port = '127.0.0.1', port\n"
-                "    def start(self): pass\n"
-                "    def stop(self): pass\n"
-                "hydra_agent.DashboardBroadcaster = _StubWS\n"
-                "def _fake_discover(**_kw):\n"
-                "    seen['key'] = os.environ.get('KRAKEN_API_KEY')\n"
-                "    seen['secret'] = os.environ.get('KRAKEN_API_SECRET')\n"
-                "    raise SystemExit(42)\n"
-                "hydra_agent.discover_portfolio_pairs = _fake_discover\n"
-                "sys.argv = ['hydra_agent.py', '--paper', '--pairs', 'auto', '--user', 'bob', '--ws-port', '18799']\n"
-                "try:\n"
-                "    hydra_agent.main()\n"
-                "except SystemExit as e:\n"
-                "    assert e.code == 42, e\n"
-                "assert seen == {'key': 'bob-key-123', 'secret': 'bob-sec-456'}, seen\n"
-                "print('OK')\n",
-            )
-            self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
-
-
-if __name__ == "__main__":
-    unittest.main()

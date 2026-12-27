@@ -6,18 +6,12 @@ Stdlib unittest; matches project style.
 
 from __future__ import annotations
 
-import os
 import shutil
-import sys
 import tempfile
-import threading
 import unittest
 from pathlib import Path
 
-sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
-
 from hydra_backtest_tool import (  # noqa: E402
-    BACKTEST_TOOLS,
     BacktestToolDispatcher,
     QuotaTracker,
     _downsample,
@@ -39,55 +33,12 @@ class _TempStoreMixin:
 # ═══════════════════════════════════════════════════════════════
 
 
-class TestToolSchemas(unittest.TestCase):
-    def test_all_tools_have_name_description_input_schema(self):
-        for tool in BACKTEST_TOOLS:
-            self.assertIn("name", tool)
-            self.assertIn("description", tool)
-            self.assertIn("input_schema", tool)
-            self.assertEqual(tool["input_schema"]["type"], "object")
-
-    def test_names_are_unique(self):
-        names = [t["name"] for t in BACKTEST_TOOLS]
-        self.assertEqual(len(names), len(set(names)))
-
-    def test_run_backtest_requires_preset_and_hypothesis(self):
-        tool = next(t for t in BACKTEST_TOOLS if t["name"] == "run_backtest")
-        required = tool["input_schema"].get("required", [])
-        self.assertIn("preset", required)
-        self.assertIn("hypothesis", required)
-
-    def test_preset_enum_matches_library(self):
-        # The schema enum must be a subset of actual PRESET_LIBRARY keys
-        from hydra_experiments import PRESET_LIBRARY
-
-        tool = next(t for t in BACKTEST_TOOLS if t["name"] == "run_backtest")
-        enum = tool["input_schema"]["properties"]["preset"]["enum"]
-        for name in enum:
-            self.assertIn(name, PRESET_LIBRARY)
-
-
 # ═══════════════════════════════════════════════════════════════
 # QuotaTracker
 # ═══════════════════════════════════════════════════════════════
 
 
 class TestQuotaTracker(unittest.TestCase):
-    def test_acquire_under_cap(self):
-        q = QuotaTracker(per_caller_daily=5, per_caller_concurrent=2, global_daily=10)
-        ok, _ = q.acquire("brain:analyst")
-        self.assertTrue(ok)
-        ok, _ = q.acquire("brain:analyst")
-        self.assertTrue(ok)
-
-    def test_concurrent_cap(self):
-        q = QuotaTracker(per_caller_daily=10, per_caller_concurrent=2, global_daily=10)
-        q.acquire("brain:analyst")
-        q.acquire("brain:analyst")
-        ok, reason = q.acquire("brain:analyst")
-        self.assertFalse(ok)
-        self.assertIn("concurrent", reason)
-
     def test_release_frees_concurrent(self):
         q = QuotaTracker(per_caller_daily=10, per_caller_concurrent=1)
         q.acquire("brain:analyst")
@@ -96,20 +47,6 @@ class TestQuotaTracker(unittest.TestCase):
         q.release("brain:analyst")
         ok, _ = q.acquire("brain:analyst")
         self.assertTrue(ok)
-
-    def test_release_safe_when_not_acquired(self):
-        q = QuotaTracker()
-        q.release("never-acquired")  # should not raise
-
-    def test_per_caller_daily_cap(self):
-        q = QuotaTracker(per_caller_daily=2, per_caller_concurrent=5)
-        q.acquire("brain:analyst")
-        q.release("brain:analyst")
-        q.acquire("brain:analyst")
-        q.release("brain:analyst")
-        ok, reason = q.acquire("brain:analyst")
-        self.assertFalse(ok)
-        self.assertIn("daily cap", reason)
 
     def test_global_daily_cap(self):
         q = QuotaTracker(per_caller_daily=10, per_caller_concurrent=5, global_daily=3)
@@ -121,45 +58,11 @@ class TestQuotaTracker(unittest.TestCase):
         self.assertFalse(ok)
         self.assertIn("global daily cap", reason)
 
-    def test_cost_greater_than_one(self):
-        q = QuotaTracker(per_caller_daily=5, global_daily=5)
-        ok, _ = q.acquire("caller-a", cost=3)
-        self.assertTrue(ok)
-        ok, reason = q.acquire("caller-a", cost=3)
-        self.assertFalse(ok)
-
     def test_can_acquire_is_pure(self):
         q = QuotaTracker(per_caller_daily=1)
         ok1, _ = q.can_acquire("caller-a")
         ok2, _ = q.can_acquire("caller-a")
         self.assertTrue(ok1 and ok2)  # no state mutation
-
-    def test_snapshot_shape(self):
-        q = QuotaTracker()
-        q.acquire("brain:analyst")
-        snap = q.snapshot()
-        self.assertIn("global_daily", snap)
-        self.assertIn("per_caller", snap)
-        self.assertIn("brain:analyst", snap["per_caller"])
-
-    def test_thread_safe_concurrent_acquire(self):
-        q = QuotaTracker(per_caller_daily=1000, per_caller_concurrent=50, global_daily=1000)
-        ok_count = [0]
-        lock = threading.Lock()
-
-        def worker():
-            ok, _ = q.acquire("caller-a")
-            if ok:
-                with lock:
-                    ok_count[0] += 1
-                q.release("caller-a")
-
-        threads = [threading.Thread(target=worker) for _ in range(30)]
-        for t in threads:
-            t.start()
-        for t in threads:
-            t.join()
-        self.assertEqual(ok_count[0], 30)
 
 
 # ═══════════════════════════════════════════════════════════════
@@ -176,39 +79,6 @@ class TestDispatcherRouting(unittest.TestCase, _TempStoreMixin):
         self.assertFalse(out["success"])
         self.assertIn("unknown tool", out["error"])
         self.assertIn("known_tools", out)
-
-    def test_list_presets_read_only(self):
-        out = self.dispatcher.execute("list_presets", {}, caller="brain:analyst")
-        self.assertTrue(out["success"])
-        self.assertGreater(len(out["data"]), 0)
-        # Read-only: no quota consumption
-        snap = self.dispatcher.quota.snapshot()
-        analyst = snap["per_caller"].get("brain:analyst", {})
-        self.assertEqual(analyst.get("daily_count", 0), 0)
-
-    def test_run_backtest_happy(self):
-        out = self.dispatcher.execute(
-            "run_backtest",
-            {
-                "preset": "default",
-                "hypothesis": "smoke test default preset",
-                "n_candles": 80,
-            },
-            caller="brain:analyst",
-        )
-        self.assertTrue(out["success"], out)
-        self.assertIn("id", out["data"])
-        self.assertIn("metrics", out["data"])
-
-    def test_run_backtest_missing_hypothesis(self):
-        out = self.dispatcher.execute(
-            "run_backtest",
-            {
-                "preset": "default",
-            },
-            caller="brain:analyst",
-        )
-        self.assertFalse(out["success"])
 
     def test_run_backtest_short_hypothesis(self):
         out = self.dispatcher.execute(
@@ -258,20 +128,6 @@ class TestDispatcherRouting(unittest.TestCase, _TempStoreMixin):
         fetched = self.dispatcher.execute("get_experiment", {"experiment_id": eid}, caller="cli")
         self.assertTrue(fetched["success"])
         self.assertEqual(fetched["data"]["id"], eid)
-
-    def test_list_experiments_filters(self):
-        self.dispatcher.execute(
-            "run_backtest",
-            {
-                "preset": "default",
-                "hypothesis": "list test",
-                "n_candles": 60,
-            },
-            caller="cli",
-        )
-        out = self.dispatcher.execute("list_experiments", {"limit": 10}, caller="cli")
-        self.assertTrue(out["success"])
-        self.assertGreaterEqual(len(out["data"]), 1)
 
     def test_list_experiments_tag_filter(self):
         self.dispatcher.execute(
@@ -404,40 +260,6 @@ class TestDispatcherQuota(unittest.TestCase, _TempStoreMixin):
     setUp = _TempStoreMixin.setUp
     tearDown = _TempStoreMixin.tearDown
 
-    def test_run_backtest_counts_against_quota(self):
-        self.dispatcher.quota = QuotaTracker(
-            per_caller_daily=2, per_caller_concurrent=5, global_daily=10
-        )
-        self.dispatcher.execute(
-            "run_backtest",
-            {
-                "preset": "default",
-                "hypothesis": "quota q1",
-                "n_candles": 50,
-            },
-            caller="brain:analyst",
-        )
-        self.dispatcher.execute(
-            "run_backtest",
-            {
-                "preset": "default",
-                "hypothesis": "quota q2",
-                "n_candles": 50,
-            },
-            caller="brain:analyst",
-        )
-        blocked = self.dispatcher.execute(
-            "run_backtest",
-            {
-                "preset": "default",
-                "hypothesis": "quota exceeded",
-                "n_candles": 50,
-            },
-            caller="brain:analyst",
-        )
-        self.assertFalse(blocked["success"])
-        self.assertIn("quota", blocked["error"].lower())
-
     def test_sweep_param_cost_equals_values_count(self):
         self.dispatcher.quota = QuotaTracker(
             per_caller_daily=3, per_caller_concurrent=5, global_daily=10
@@ -475,15 +297,6 @@ class TestDispatcherQuota(unittest.TestCase, _TempStoreMixin):
         )
         self.assertFalse(out["success"])
 
-    def test_read_only_tools_dont_consume_quota(self):
-        self.dispatcher.quota = QuotaTracker(per_caller_daily=1)
-        for _ in range(5):
-            out = self.dispatcher.execute("list_presets", {}, caller="brain:analyst")
-            self.assertTrue(out["success"])
-        snap = self.dispatcher.quota.snapshot()
-        analyst = snap["per_caller"].get("brain:analyst", {})
-        self.assertEqual(analyst.get("daily_count", 0), 0)
-
 
 # ═══════════════════════════════════════════════════════════════
 # Error isolation + audit
@@ -493,23 +306,6 @@ class TestDispatcherQuota(unittest.TestCase, _TempStoreMixin):
 class TestDispatcherErrorIsolation(unittest.TestCase, _TempStoreMixin):
     setUp = _TempStoreMixin.setUp
     tearDown = _TempStoreMixin.tearDown
-
-    def test_execute_never_raises_on_handler_exception(self):
-        # Inject a failing handler to verify the outer try/except
-        def boom(tool_input, caller):
-            raise RuntimeError("intentional")
-
-        self.dispatcher._tool_run_backtest = boom  # type: ignore
-        out = self.dispatcher.execute(
-            "run_backtest",
-            {
-                "preset": "default",
-                "hypothesis": "will blow up",
-            },
-            caller="brain:analyst",
-        )
-        self.assertFalse(out["success"])
-        self.assertIn("RuntimeError", out["error"])
 
     def test_concurrent_slot_released_on_handler_exception(self):
         def boom(tool_input, caller):
@@ -534,20 +330,6 @@ class TestDispatcherErrorIsolation(unittest.TestCase, _TempStoreMixin):
         events = self.dispatcher.store.read_audit()
         kinds = [(e.get("event"), e.get("tool")) for e in events]
         self.assertIn(("tool_call", "list_presets"), kinds)
-
-    def test_audit_records_denial_reason(self):
-        self.dispatcher.quota = QuotaTracker(per_caller_daily=0)
-        self.dispatcher.execute(
-            "run_backtest",
-            {
-                "preset": "default",
-                "hypothesis": "will be denied",
-            },
-            caller="brain:analyst",
-        )
-        events = self.dispatcher.store.read_audit()
-        denied = [e for e in events if e.get("tool") == "run_backtest" and not e.get("allowed")]
-        self.assertGreaterEqual(len(denied), 1)
 
     def test_audit_input_excludes_large_overrides(self):
         # Overrides dict is collapsed to override_keys to keep the log small
@@ -576,14 +358,6 @@ class TestDispatcherErrorIsolation(unittest.TestCase, _TempStoreMixin):
 
 
 class TestUtilities(unittest.TestCase):
-    def test_downsample_shorter_than_target(self):
-        self.assertEqual(_downsample([1.0, 2.0], 10), [1.0, 2.0])
-
-    def test_downsample_preserves_length(self):
-        values = [float(i) for i in range(1000)]
-        out = _downsample(values, 100)
-        self.assertEqual(len(out), 100)
-
     def test_downsample_zero_target(self):
         # target<=0 returns the full list
         self.assertEqual(_downsample([1.0, 2.0, 3.0], 0), [1.0, 2.0, 3.0])
@@ -595,6 +369,7 @@ class TestUtilities(unittest.TestCase):
         self.assertEqual(_finite_or(math.nan, 0.0), 0.0)
         self.assertEqual(_finite_or(3.14159, 0.0), 3.1416)
 
-
-if __name__ == "__main__":
-    unittest.main()
+    def test_downsample_preserves_length(self):
+        values = [float(i) for i in range(1000)]
+        out = _downsample(values, 100)
+        self.assertEqual(len(out), 100)

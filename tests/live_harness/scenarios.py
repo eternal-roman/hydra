@@ -25,7 +25,6 @@ placement:
 
 from __future__ import annotations
 
-import os
 import tempfile
 import time
 from typing import Callable
@@ -217,7 +216,7 @@ def scenario_H5_live_buy_real_kraken(h: Harness):
             assert order_id in agent.execution_stream._known_orders
             _cancel_order_with_retry(order_id, max_retries=3)
     except Exception:
-        _cancel_all_safe()
+        _cancel_own_orders(agent)
         raise
 
 
@@ -567,34 +566,50 @@ def scenario_E4_txid_empty_list(h: Harness):
     )
 
 
-def scenario_E5_halted_engine(h: Harness):
-    """Halted engine -> engine.tick() returns HOLD with the halt reason, no
-    trade generated. Note: execute_signal() also blocks BUY while halted and
-    allows SELL to flatten an open position."""
-    agent = h.new_agent(pairs=["SOL/USDC"], paper=False, initial_balance=200.0)
-    h.seed_candles(agent, "SOL/USDC", base_price=100.0)
-    engine = agent.engines["SOL/USDC"]
-    engine.halted = True
-    engine.halt_reason = "Harness test: simulated circuit breaker"
+def scenario_E5_daily_trend_enters_and_exits(h: Harness):
+    """A warm daily trend opens a position through the real tick and order
+    path, holds it while the trend is up, and sells it when the trend turns."""
+    agent = h.new_agent(pairs=["BTC/USD"], paper=False, initial_balance=10_000.0)
+    engine = agent.engines["BTC/USD"]
+    engine.intraday_entries = False
+    day0 = 20_000
 
-    state = engine.tick()
-    assert state["signal"]["action"] == "HOLD", (
-        f"E5: halted engine tick() must return HOLD; got {state['signal']['action']}"
+    def feed(day, close):
+        engine.ingest_candle(
+            {"open": close, "high": close, "low": close, "close": close, "volume": 1.0,
+             "timestamp": day * 86400 + 3600.0}
+        )  # fmt: skip
+        return engine.tick(generate_only=True)
+
+    engine.seed_daily_closes(
+        [{"timestamp": (day0 + i) * 86400, "close": 50_000.0 + 100.0 * i} for i in range(300)]
     )
-    reason = state["signal"]["reason"].lower()
-    assert "halt" in reason or "circuit" in reason or "breaker" in reason, (
-        f"E5: halted signal should reference halt reason; got {state['signal']['reason']!r}"
+    state = feed(day0 + 300, 80_000.0)
+    assert state["signal"]["reason"].startswith("TREND:enter"), state["signal"]
+    trade = engine.execute_signal("BUY", 1.0, state["signal"]["reason"], state["strategy"])
+    assert trade is not None and engine.position.size > 0, "E5: the trend entry did not fill"
+    cap = engine.sizer.max_position_pct
+    assert trade.value <= 10_000.0 * cap * 1.0001, "E5: entry is larger than the position cap"
+
+    held = feed(day0 + 301, 80_100.0)
+    assert held["signal"]["action"] == "HOLD", held["signal"]
+    assert engine.execute_signal("SELL", 0.99, "[AI OVERRIDE] exit") is None, (
+        "E5: something outside the trend closed a trend position"
     )
-    assert state.get("halted") is True, "E5: state should expose halted=True"
+
+    for i in range(2, 6):
+        state = feed(day0 + 300 + i, 40_000.0)
+    assert state["signal"]["reason"].startswith("TREND:exit"), state["signal"]
+    assert engine.execute_signal("SELL", 1.0, state["signal"]["reason"], state["strategy"])
+    assert engine.position.size == 0.0
 
 
 def scenario_E6_ordermin_partial_sell_forces_full_close(h: Harness):
-    """Partial sell below ordermin triggers full-close logic at
-    hydra_engine.py:954-963 (commit 35a134d fix)."""
+    """An hourly sell just above ordermin closes the whole position."""
     agent = h.new_agent(pairs=["SOL/USDC"], paper=True, initial_balance=200.0)
     h.seed_candles(agent, "SOL/USDC", base_price=100.0)
     engine = agent.engines["SOL/USDC"]
-    engine.position.size = 0.025
+    engine.position.size = engine.sizer.min_order_size("SOL/USDC") * 1.2
     engine.position.avg_entry = 95.0
 
     stub = StubRun(
@@ -1044,15 +1059,15 @@ def scenario_W1_ws_full_fill(h: Harness):
     assert abs(engine.position.size - engine_size_after_place) < 1e-9
 
 
-def scenario_W2_ws_dms_cancel_rolls_back(h: Harness):
-    """Place, then WS DMS cancel with vol_exec=0 -> CANCELLED_UNFILLED,
+def scenario_W2_ws_cancel_rolls_back(h: Harness):
+    """Place, then WS cancel with vol_exec=0 -> CANCELLED_UNFILLED,
     engine rolled back to pre-trade snapshot."""
     agent, entry, pre_snap, engine = _place_and_get_context(h)
 
     ws = {
         "order_id": "W_TXID",
         "order_status": "canceled",
-        "reason": "CancelAllOrdersAfter Timeout",
+        "reason": "User requested",
         "order_userref": entry["order_ref"]["order_userref"],
         "side": "buy",
         "symbol": "SOL/USDC",
@@ -1062,7 +1077,7 @@ def scenario_W2_ws_dms_cancel_rolls_back(h: Harness):
     assert len(events) == 1
     final = agent.order_journal[-1]
     validate_journal_entry(final, expected_state="CANCELLED_UNFILLED")
-    assert "CancelAllOrdersAfter" in final["lifecycle"]["terminal_reason"]
+    assert "User requested" in final["lifecycle"]["terminal_reason"]
     # Engine should have been restored to pre_snap via restore_position
     assert abs(engine.position.size - pre_snap["position_size"]) < 1e-9
     assert abs(engine.balance - pre_snap["balance"]) < 1e-9
@@ -1305,7 +1320,7 @@ def scenario_W7_journal_pnl_uses_vol_exec(h: Harness):
                 "avg_fill_price": None,
                 "fee_quote": 0,
                 "final_at": "2026-04-11T12:00:01+00:00",
-                "terminal_reason": "dms_timeout",
+                "terminal_reason": "User requested",
                 "exec_ids": [],
             },
         },
@@ -1357,17 +1372,12 @@ def _cancel_order_with_retry(txid: str, max_retries: int = 3) -> bool:
     return False
 
 
-def _cancel_all_safe():
-    """Cancel all open orders via KrakenCLI as a safety net. Called from exception handlers."""
-    try:
-        time.sleep(2)
-        result = KrakenCLI.cancel_all()
-        if isinstance(result, dict) and "error" not in result:
-            print("  [HARNESS] Safety cancel-all executed")
-        else:
-            print(f"  [HARNESS] WARNING: safety cancel-all returned error: {result}")
-    except Exception as e:
-        print(f"  [HARNESS] Safety cancel-all failed: {e}")
+def _cancel_own_orders(agent):
+    """Cancel what this scenario placed. Never the account's other orders."""
+    for entry in agent.order_journal:
+        order_id = (entry.get("order_ref") or {}).get("order_id")
+        if order_id and (entry.get("lifecycle") or {}).get("state") == "PLACED":
+            _cancel_order_with_retry(order_id)
 
 
 def scenario_L3_live_buy_cancel_SOLUSDC(h: Harness):
@@ -1388,7 +1398,7 @@ def scenario_L3_live_buy_cancel_SOLUSDC(h: Harness):
                 assert order_id in agent.execution_stream._known_orders
                 _cancel_order_with_retry(order_id)
     except Exception:
-        _cancel_all_safe()
+        _cancel_own_orders(agent)
         raise
 
 
@@ -1406,7 +1416,7 @@ def scenario_L4_live_buy_cancel_BTCUSDC(h: Harness):
             if order_id and order_id != "unknown":
                 _cancel_order_with_retry(order_id)
     except Exception:
-        _cancel_all_safe()
+        _cancel_own_orders(agent)
         raise
 
 
@@ -1424,7 +1434,7 @@ def scenario_L5_live_buy_cancel_SOLBTC(h: Harness):
             if order_id and order_id != "unknown":
                 _cancel_order_with_retry(order_id)
     except Exception:
-        _cancel_all_safe()
+        _cancel_own_orders(agent)
         raise
 
 
@@ -1438,80 +1448,6 @@ def scenario_L6_live_validate_below_costmin(h: Harness):
 # ═════════════════════════════════════════════════════════════════
 # Scenario registry
 # ═════════════════════════════════════════════════════════════════
-
-
-def scenario_S3SH1_shadow_no_orders(h: Harness):
-    """S3 shadow phase: a gated entryable_b1 signal logs exactly one
-    ledger proposal and places ZERO orders (journal untouched)."""
-    import dataclasses
-    import importlib.util
-    import tempfile
-    from pathlib import Path as _P
-
-    agent = h.new_agent(pairs=["BTC/USD"], paper=True, initial_balance=200.0)
-    s3 = getattr(agent, "s3", None)
-    assert s3 is not None, "S3 adapter missing on agent"
-
-    root = _P(__file__).resolve().parents[2]
-    spec = importlib.util.spec_from_file_location(
-        "_s3b_fixture_harness", root / "s3bounce" / "tests" / "test_setups.py"
-    )
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-
-    day0, rows = 20000, []
-    for i in range(100):
-        rows.append(
-            {
-                "ts": float((day0 + i) * 86400),
-                "open": 100.0,
-                "high": 101.2,
-                "low": 99.8,
-                "close": 100 + 0.2 * (i % 3),
-                "volume": 100.0,
-            }
-        )
-    for j, b in enumerate(mod.down_leg_bars()):
-        rows.append(
-            {
-                "ts": float((day0 + 100 + j) * 86400),
-                "open": b.open,
-                "high": b.high,
-                "low": b.low,
-                "close": b.close,
-                "volume": 100.0,
-            }
-        )
-    for asset in s3.strategy.universe:
-        s3.strategy.seed(asset, rows)
-    # walk the fold clock back to the entryable_b1 cut
-    m = s3.strategy.artifact.models["BTC/USD"]
-    s3.strategy.artifact.models["BTC/USD"] = dataclasses.replace(m, threshold=0.0)
-    cut = None
-    for back in range(12, -1, -1):
-        now = rows[-1]["ts"] + 86400 - back * 86400
-        sig = s3.strategy.evaluate("BTC/USD", now)
-        if sig.stage == "entryable_b1" and sig.gated:
-            cut = now
-            s3._last_signal["BTC/USD"] = sig
-            break
-    assert cut is not None, "synthetic tape produced no gated entryable cut"
-    for asset in s3.strategy.universe:
-        s3._fold_clock[asset] = cut
-
-    with tempfile.TemporaryDirectory() as d:
-        s3.ledger_dir = d
-        journal_before = len(agent.order_journal)
-        os.environ["HYDRA_S3_STRATEGY"] = "1"
-        try:
-            ev = s3.shadow_step("BTC/USD", 100.0)
-        finally:
-            os.environ.pop("HYDRA_S3_STRATEGY", None)
-        assert ev is not None, "expected a shadow proposal"
-        assert len(agent.order_journal) == journal_before, "shadow phase touched the order journal"
-        assert s3.ledger().open, "no shadow arm positions opened"
-        events = (_P(d) / "events.jsonl").read_text().strip().splitlines()
-        assert len(events) == 1, f"expected exactly 1 event, got {len(events)}"
 
 
 ALL_SCENARIOS: list[Scenario] = [
@@ -1592,7 +1528,11 @@ ALL_SCENARIOS: list[Scenario] = [
     Scenario("E3", "Txid missing -> tracked by userref", "E", MOCK, scenario_E3_txid_missing),
     Scenario("E4", "Txid empty list -> tracked by userref", "E", MOCK, scenario_E4_txid_empty_list),
     Scenario(
-        "E5", "Halted engine produces no journal entries", "E", MOCK, scenario_E5_halted_engine
+        "E5",
+        "Daily trend enters, holds and exits",
+        "E",
+        MOCK,
+        scenario_E5_daily_trend_enters_and_exits,
     ),
     Scenario(
         "E6",
@@ -1671,10 +1611,10 @@ ALL_SCENARIOS: list[Scenario] = [
     Scenario("W1", "WS full fill -> FILLED", "W", MOCK, scenario_W1_ws_full_fill),
     Scenario(
         "W2",
-        "WS DMS cancel -> CANCELLED_UNFILLED + engine rollback",
+        "WS cancel -> CANCELLED_UNFILLED + engine rollback",
         "W",
         MOCK,
-        scenario_W2_ws_dms_cancel_rolls_back,
+        scenario_W2_ws_cancel_rolls_back,
     ),
     Scenario(
         "W3",
@@ -1710,14 +1650,6 @@ ALL_SCENARIOS: list[Scenario] = [
         "W",
         MOCK,
         scenario_W7_journal_pnl_uses_vol_exec,
-    ),
-    # Category S3 — shadow strategy surface (mock)
-    Scenario(
-        "S3SH1",
-        "S3 shadow: gated proposal, ZERO orders",
-        "H",
-        MOCK,
-        scenario_S3SH1_shadow_no_orders,
     ),
     # Category L — live only
     Scenario("L1", "Live ticker SOL/USDC", "L", LIVE, scenario_L1_live_ticker_SOLUSDC),

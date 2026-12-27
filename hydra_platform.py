@@ -79,7 +79,6 @@ WINDOWS_LAUNCHERS = (
     "start_demo.bat",
     "start_hydra_companion.bat",
     "start_dashboard.bat",
-    "start_heartbeat.bat",
 )
 POSIX_LAUNCHERS = (
     "start_all.sh",
@@ -87,7 +86,6 @@ POSIX_LAUNCHERS = (
     "start_demo.sh",
     "start_hydra_companion.sh",
     "start_dashboard.sh",
-    "start_heartbeat.sh",
 )
 # build_installer.bat used to emit this name. A shortcut to it is an old install.
 _OLD_PACKAGED_NAMES = ("hydraagent.exe", "hydra.exe")
@@ -994,7 +992,7 @@ def stranded_live_state(profile: Path, repo: Optional[Path] = None) -> list:
 
     Non-empty when ``profile`` has no snapshot yet and the repo root still
     holds live state: starting there would run flat on an account that may
-    hold coins, with the breaker peak and the journal left behind.
+    hold coins, with the equity peak and the journal left behind.
     """
     if (Path(profile) / "hydra_session_snapshot.json").exists():
         return []
