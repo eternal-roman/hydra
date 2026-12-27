@@ -42,7 +42,7 @@ def resolve_status_path(status_file_or_dir: str | Path, pair: str) -> Path:
 
     Generic ``heartbeat_status.json`` becomes ``heartbeat_status_BTC_USD.json``
     so concurrent `heartbeat run --pair …` processes do not clobber each
-    other and match ``hydra_s3`` / ``hydra_heartbeat_surface`` filenames.
+    other and match the ``hydra_heartbeat_surface`` filenames.
     """
     raw = Path(status_file_or_dir)
     token = pair.replace("/", "_")

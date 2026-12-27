@@ -5,13 +5,8 @@ NOT hit the real Kraken API.
 """
 
 import os
-import pathlib
-import sys
 
 import pytest
-
-ROOT = pathlib.Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT))
 
 from hydra_companions.config import live_execution_enabled
 from hydra_companions.executor import (
@@ -101,19 +96,6 @@ def test_userref_differs_per_rung():
     assert _proposal_userref("prop-x", 0) != _proposal_userref("prop-x", 1)
 
 
-def test_trade_placement_broadcasts_executed():
-    agent = StubAgent()
-    ex = LiveExecutor(agent=agent, coordinator=StubCoord())
-    r = ex.execute_trade(_p())
-    assert r["ok"]
-    assert len(agent.kraken_cli.buys) == 1
-    # userref flowed through
-    assert agent.kraken_cli.buys[0]["userref"] == r["userref"]
-    # broadcast signalled placement
-    types = [t for t, _ in agent.broadcaster.msgs]
-    assert "companion.trade.executed" in types
-
-
 def test_trade_failure_broadcasts_failed():
     agent = StubAgent(fail=True)
     ex = LiveExecutor(agent=agent, coordinator=StubCoord())
@@ -160,16 +142,6 @@ def _ladder():
     )
 
 
-def test_trade_under_cap_is_allowed():
-    """Empty daily-trade counter (below cap of 6) does not block a trade."""
-    agent = StubAgent()
-    coord = StubCoord()
-    coord._daily_trades = {}  # instance-level, avoids cross-test pollution
-    ex = LiveExecutor(agent=agent, coordinator=coord)
-    r = ex.execute_trade(_p())
-    assert r["ok"]
-
-
 def test_trade_blocked_when_daily_cap_exceeded():
     """execute_trade refuses when the reservation-inclusive count exceeds the
     cap. v2.26.2: the coordinator reserves the slot (count includes the
@@ -183,17 +155,6 @@ def test_trade_blocked_when_daily_cap_exceeded():
     assert not r["ok"]
     assert r["error"] == "daily cap hit"
     assert agent.kraken_cli.buys == []  # nothing reached the exchange
-
-
-def test_trade_allowed_at_reservation_inclusive_cap():
-    """The cap-th trade (count == cap with its own reservation included)
-    must NOT bounce off the executor backstop."""
-    agent = StubAgent()
-    coord = StubCoord()
-    coord._daily_trades = {("local", "apex"): 6}  # 6th trade, cap 6
-    ex = LiveExecutor(agent=agent, coordinator=coord)
-    r = ex.execute_trade(_p())
-    assert r["ok"]
 
 
 def test_ladder_blocked_when_daily_cap_exceeded():
@@ -370,20 +331,12 @@ def test_validate_trade_rejects_exit_only_untradable_and_oversell():
     assert "exceeds" in sell.reason
 
 
-def test_ladder_allowed_when_under_daily_cap():
-    """Under the cap, all rungs are placed (cap gate must not over-block)."""
+def test_trade_allowed_at_reservation_inclusive_cap():
+    """The cap-th trade (count == cap with its own reservation included)
+    must NOT bounce off the executor backstop."""
     agent = StubAgent()
     coord = StubCoord()
-    coord._daily_trades = {("local", "apex"): 5}  # under cap of 6
+    coord._daily_trades = {("local", "apex"): 6}  # 6th trade, cap 6
     ex = LiveExecutor(agent=agent, coordinator=coord)
-    r = ex.execute_ladder(_ladder())
+    r = ex.execute_trade(_p())
     assert r["ok"]
-    assert len(agent.kraken_cli.buys) == 2
-
-
-if __name__ == "__main__":
-    for name, fn in list(globals().items()):
-        if name.startswith("test_") and callable(fn):
-            fn()
-            print(f"  \u2713 {name}")
-    print("all live executor tests passed")

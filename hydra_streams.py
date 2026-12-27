@@ -624,8 +624,7 @@ class BalanceStream(BaseStream):
         # old maps kept that stale balance, which inflated gross equity and
         # the sticky portfolio peak, and showed the SELL preflight phantom
         # base. Rows are parsed first and swapped in under one lock, so a
-        # reader never sees a half-built map (a transiently low gross equity
-        # could arm the portfolio breaker).
+        # reader never sees a half-built map and a drawdown that did not happen.
         is_snapshot = msg.get("type") == "snapshot"
         parsed: List[Tuple[str, float, float]] = []
         for entry in data:
@@ -683,8 +682,8 @@ class BalanceStream(BaseStream):
     def latest_balances(self) -> Dict[str, float]:
         """Return {asset: amount} for non-zero GROSS currency balances.
 
-        Gross on purpose: equity, peak equity and the portfolio drawdown
-        breaker must count funds locked in resting orders as ours. Use
+        Gross on purpose: equity, peak equity and drawdown must
+        count funds locked in resting orders as ours. Use
         `latest_free_balances()` for anything that decides how much to spend.
         """
         with self._lock:

@@ -61,6 +61,8 @@ from typing import Any, Dict, List, Optional
 # pathological" bands, not the "slightly elevated" ones. Raising a
 # threshold weakens the guardrail; lowering it gives more false
 # positives. Change with evidence (A/B a week of live data).
+# Never reached in 7 years of Binance BTC/ETH/SOL prints (extremes -36/+38 bps
+# per 8h), so R1 and R2 are a backstop for a venue dislocation, not a filter.
 FUNDING_EXTREME_BPS = 80.0
 BASIS_EUPHORIC_APR_PCT = 40.0
 CVD_DIVERGENCE_SIGMA_THRESHOLD = 2.0
@@ -81,13 +83,10 @@ MULTIPLIER_CLAMP_MIN = 0.0
 # When force_hold blocks a SELL on a profitable position, QFE lets the
 # exit through if no squeeze catalyst contradicts it.  This is NOT a
 # stop-loss — it only fires when the position is in profit.
-# Minimum unrealized mark P&L % to trigger QFE. Raised to 1.0% (PR-A / A5)
-# so profit exits clear ~0.42% round-trip maker friction with margin.
-# Pre-v2.28 floor was 0.5% (could fire fee-flat after costs).
-QFE_MIN_PROFIT_PCT = 1.0
-# Documented fee drag for logs / fee-true reporting (not double-counted
-# into the floor — the 1.0% floor already embeds ~0.42% RT + cushion).
-QFE_FEE_DRAG_PCT = 0.42
+# Fees and spread both ways at Kraken's tier-1 maker rate (0.40% a side).
+QFE_FEE_DRAG_PCT = 0.90
+# Minimum unrealized mark P&L %. At 1.0% a "profit" exit was fee-flat.
+QFE_MIN_PROFIT_PCT = 1.5
 
 
 @dataclass
@@ -313,8 +312,7 @@ def evaluate_qfe(
     if position_size <= 0:
         return QfeResult()
 
-    # Fee-aware floor (PR-A / A5): 1.0% raw mark floor embeds RT friction
-    # cushion (~0.42% maker RT). Below this, "profit" may be fee-flat.
+    # Below the floor a mark "profit" may be fee-flat.
     if unrealized_pnl_pct < QFE_MIN_PROFIT_PCT:
         return QfeResult()
     fee_true_pnl = unrealized_pnl_pct - QFE_FEE_DRAG_PCT

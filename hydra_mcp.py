@@ -9,7 +9,7 @@ reasoning on its own plan; Hydra stores no provider key for this path.
 READ-ONLY AND RESEARCH ONLY. No tool places, cancels or modifies an order,
 starts or stops an engine, or writes a setting: the tool table below is the
 whole surface, and tests/test_mcp.py greps this file for order verbs, as the
-S3 and heartbeat surfaces are guarded. "The LLM may veto or exit, never
+heartbeat surface is guarded. "The LLM may veto or exit, never
 open" and HYDRA_COMPANION_LIVE_EXECUTION default-off are untouched.
 
     python hydra_mcp.py                 # stdio server (what the client runs)
@@ -180,10 +180,9 @@ def tool_research_status(_args: dict) -> dict:
         qi = (d or {}).get("quant_indicators") or {}
         out[pair] = {
             "heartbeat": qi.get("heartbeat"),
-            "s3": (d or {}).get("s3") or qi.get("s3"),
         }
     return {
-        "note": "Research surfaces are shadow and display only; none of them trades.",
+        "note": "Research surfaces are display only; none of them trades.",
         "pairs": out,
     }
 
@@ -207,7 +206,7 @@ def tool_dataset_coverage(_args: dict) -> dict:
 TOOLS: Dict[str, Dict[str, Any]] = {
     "hydra_status": {
         "fn": tool_status,
-        "description": "Mode (demo/paper/live), balance, portfolio drawdown and breaker, and per-pair price, regime, strategy, signal, position and equity.",
+        "description": "Mode (demo/paper/live), balance, portfolio drawdown, and per-pair price, regime, strategy, signal, position and equity.",
         "schema": {"type": "object", "properties": {}},
     },
     "hydra_pair": {
@@ -229,7 +228,7 @@ TOOLS: Dict[str, Dict[str, Any]] = {
     },
     "hydra_research_status": {
         "fn": tool_research_status,
-        "description": "Per pair: the strategy gate verdict, heartbeat P(up) and S3 shadow status. Display only.",
+        "description": "Per pair: the strategy gate verdict, heartbeat P(up). Display only.",
         "schema": {"type": "object", "properties": {}},
     },
     "hydra_trade_plan": {

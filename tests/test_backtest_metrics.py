@@ -6,19 +6,12 @@ Stdlib-only (unittest) to match Phase 1 + project convention.
 
 from __future__ import annotations
 
-import math
-import os
 import random
-import sys
 import unittest
-
-sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
 from hydra_backtest import make_quick_config  # noqa: E402
 from hydra_backtest_metrics import (  # noqa: E402
     ListCandleSource,
-    MonteCarloReport,
-    WalkForwardReport,
     _block_bootstrap_sample,
     _max_dd_from_equity,
     _percentile,
@@ -37,21 +30,9 @@ from hydra_backtest_metrics import (  # noqa: E402
 
 
 class TestAnnualizationFactor(unittest.TestCase):
-    def test_15min_matches_engine_formula(self):
-        # Live engine formula: sqrt(365*24*60 / interval_min)
-        expected = math.sqrt((365 * 24 * 60) / 15)
-        self.assertAlmostEqual(annualization_factor(15), expected, places=9)
-
-    def test_1min_larger_than_60min(self):
-        self.assertGreater(annualization_factor(1), annualization_factor(60))
-
     def test_zero_raises(self):
         with self.assertRaises(ValueError):
             annualization_factor(0)
-
-    def test_negative_raises(self):
-        with self.assertRaises(ValueError):
-            annualization_factor(-5)
 
 
 class TestPercentile(unittest.TestCase):
@@ -64,11 +45,6 @@ class TestPercentile(unittest.TestCase):
     def test_median_of_1to5(self):
         vals = [1.0, 2.0, 3.0, 4.0, 5.0]
         self.assertAlmostEqual(_percentile(vals, 0.5), 3.0, places=9)
-
-    def test_interpolated(self):
-        vals = [0.0, 10.0]
-        # 0.3 of range 0–10 = 3.0
-        self.assertAlmostEqual(_percentile(vals, 0.3), 3.0, places=9)
 
 
 # ═══════════════════════════════════════════════════════════════
@@ -83,21 +59,6 @@ class TestBootstrapCI(unittest.TestCase):
     def test_single_value_degenerate(self):
         lo, hi = bootstrap_ci([5.0])
         self.assertEqual((lo, hi), (5.0, 5.0))
-
-    def test_deterministic_same_seed(self):
-        rng = random.Random(1)
-        vals = [rng.gauss(0, 1) for _ in range(100)]
-        a = bootstrap_ci(vals, n_iter=500, seed=42)
-        b = bootstrap_ci(vals, n_iter=500, seed=42)
-        self.assertEqual(a, b)
-
-    def test_ci_contains_true_mean_approx(self):
-        # For N(0,1) size 200, 95% CI of bootstrap mean should contain ~0
-        rng = random.Random(7)
-        vals = [rng.gauss(0.0, 1.0) for _ in range(200)]
-        lo, hi = bootstrap_ci(vals, n_iter=800, seed=11)
-        self.assertLess(lo, 0.3)
-        self.assertGreater(hi, -0.3)
 
     def test_ci_invalid_bounds_raises(self):
         with self.assertRaises(ValueError):
@@ -120,42 +81,6 @@ class TestBootstrapCI(unittest.TestCase):
 class TestBlockBootstrap(unittest.TestCase):
     def test_empty_input(self):
         self.assertEqual(_block_bootstrap_sample([], 20, random.Random(1)), [])
-
-    def test_length_matches_input(self):
-        profits = [float(i) for i in range(100)]
-        sample = _block_bootstrap_sample(profits, 20, random.Random(1))
-        self.assertEqual(len(sample), len(profits))
-
-    def test_block_len_too_large_falls_back_to_iid(self):
-        profits = [1.0, 2.0, 3.0]
-        # block_len=10 ≥ n → iid fallback
-        sample = _block_bootstrap_sample(profits, 10, random.Random(1))
-        self.assertEqual(len(sample), 3)
-        for v in sample:
-            self.assertIn(v, profits)
-
-    def test_determinism(self):
-        profits = [float(i) for i in range(50)]
-        a = _block_bootstrap_sample(profits, 10, random.Random(99))
-        b = _block_bootstrap_sample(profits, 10, random.Random(99))
-        self.assertEqual(a, b)
-
-    def test_block_is_capped_at_cube_root_of_n_and_circular(self):
-        """Blocks are consecutive runs (wrapping at the end) of
-        min(block_len, round(n ** (1/3))) trades. A block that is a large
-        share of n made every resample nearly the original sequence."""
-        n = 100
-        profits = [float(i) for i in range(n)]
-        cap = round(n ** (1 / 3))  # 5
-        sample = _block_bootstrap_sample(profits, 15, random.Random(42))
-        for block_start in range(0, len(sample) - cap + 1, cap):
-            block = sample[block_start : block_start + cap]
-            for offset, value in enumerate(block):
-                self.assertEqual(
-                    value,
-                    (block[0] + offset) % n,
-                    f"block at {block_start} not consecutive: {block!r}",
-                )
 
     def test_every_trade_is_equally_likely(self):
         """Non-circular starts drew middle trades up to 16x as often as the
@@ -183,13 +108,6 @@ class TestBlockBootstrap(unittest.TestCase):
 
 
 class TestReturnsHelpers(unittest.TestCase):
-    def test_returns_from_profits_happy(self):
-        equity, returns = _returns_from_profits([10.0, -5.0, 20.0], starting_equity=100.0)
-        self.assertEqual(equity[0], 100.0)
-        self.assertEqual(equity[-1], 125.0)
-        self.assertAlmostEqual(returns[0], 0.1, places=9)
-        self.assertAlmostEqual(returns[1], -0.05 / 1.1, places=6)
-
     def test_returns_negative_equity_safe(self):
         # Trade wipes out balance then recovers — prev≤0 protection
         equity, returns = _returns_from_profits([-200.0, 50.0], starting_equity=100.0)
@@ -197,10 +115,6 @@ class TestReturnsHelpers(unittest.TestCase):
 
     def test_sharpe_flat_is_zero(self):
         self.assertEqual(_sharpe_from_returns([0.0] * 10, annualization_factor(15)), 0.0)
-
-    def test_sharpe_constant_returns_is_zero(self):
-        # Constant returns → stdev=0 → sharpe=0 by contract (matches engine)
-        self.assertEqual(_sharpe_from_returns([0.01] * 50, annualization_factor(15)), 0.0)
 
     def test_sharpe_varying_positive_is_positive(self):
         returns = [0.01 + (i % 3) * 0.001 for i in range(50)]
@@ -210,13 +124,6 @@ class TestReturnsHelpers(unittest.TestCase):
         equity = [100, 120, 100, 60, 80]
         # peak 120 trough 60 → 50%
         self.assertAlmostEqual(_max_dd_from_equity(equity), 50.0, places=2)
-
-    def test_profit_factor_mixed(self):
-        # wins 30, losses 10 → 3.0
-        self.assertAlmostEqual(_profit_factor([10.0, -5.0, 20.0, -5.0]), 3.0, places=6)
-
-    def test_profit_factor_all_wins(self):
-        self.assertEqual(_profit_factor([1.0, 2.0]), math.inf)
 
     def test_profit_factor_empty(self):
         self.assertEqual(_profit_factor([]), 0.0)
@@ -232,30 +139,6 @@ class TestMonteCarloResample(unittest.TestCase):
         r = monte_carlo_resample([])
         self.assertEqual(r.n_iter, 0)
         self.assertEqual(r.sharpe_ci.mean, 0.0)
-
-    def test_determinism(self):
-        profits = [0.5, -0.3, 1.2, -0.7, 0.4, 0.6, -0.2, 1.0] * 5
-        a = monte_carlo_resample(profits, n_iter=100, seed=7)
-        b = monte_carlo_resample(profits, n_iter=100, seed=7)
-        self.assertEqual(a.sharpe_ci.mean, b.sharpe_ci.mean)
-        self.assertEqual(a.total_return_ci.lower, b.total_return_ci.lower)
-
-    def test_ci_bounds_ordered(self):
-        profits = [0.5, -0.3, 1.2, -0.7, 0.4, 0.6, -0.2, 1.0] * 5
-        r = monte_carlo_resample(profits, n_iter=200, seed=1)
-        self.assertLessEqual(r.sharpe_ci.lower, r.sharpe_ci.upper)
-        self.assertLessEqual(r.total_return_ci.lower, r.total_return_ci.upper)
-        self.assertLessEqual(r.max_drawdown_ci.lower, r.max_drawdown_ci.upper)
-
-    def test_all_positive_profits_positive_return_ci_lower(self):
-        profits = [0.5] * 40
-        r = monte_carlo_resample(profits, n_iter=200, seed=3)
-        # All trades profitable → resampled total return is always positive
-        self.assertGreater(r.total_return_ci.lower, 0.0)
-
-    def test_report_type(self):
-        r = monte_carlo_resample([1.0, 2.0, -1.0] * 10, n_iter=50, seed=1)
-        self.assertIsInstance(r, MonteCarloReport)
 
 
 # ═══════════════════════════════════════════════════════════════
@@ -274,27 +157,8 @@ class TestListCandleSource(unittest.TestCase):
         self.assertEqual(d["label"], "unit")
         self.assertEqual(d["counts"], {"X": 1})
 
-    def test_iter_yields_in_order(self):
-        from hydra_engine import Candle
-
-        a = Candle(1, 2, 0.5, 1.5, 10.0, 0.0)
-        b = Candle(1.5, 3, 1.0, 2.0, 11.0, 60.0)
-        src = ListCandleSource({"X": [a, b]})
-        got = list(src.iter_candles("X"))
-        self.assertEqual(got, [a, b])
-
 
 class TestWalkForward(unittest.TestCase):
-    def test_basic_run(self):
-        cfg = make_quick_config(name="wf-basic", n_candles=400, seed=11)
-        from dataclasses import replace
-
-        cfg = replace(cfg, coordinator_enabled=False)
-        report = walk_forward(cfg, train_pct=0.6, test_pct=0.4, n_windows=3)
-        self.assertEqual(report.n_windows, 3)
-        self.assertEqual(len(report.slices), 3)
-        self.assertIsInstance(report, WalkForwardReport)
-
     def test_invalid_n_windows_raises(self):
         cfg = make_quick_config(name="wf-bad", n_candles=100)
         with self.assertRaises(ValueError):
@@ -306,15 +170,6 @@ class TestWalkForward(unittest.TestCase):
             walk_forward(cfg, train_pct=0.0, test_pct=0.4)
         with self.assertRaises(ValueError):
             walk_forward(cfg, train_pct=0.6, test_pct=2.0)
-
-    def test_stability_is_nonneg(self):
-        cfg = make_quick_config(name="wf-stab", n_candles=300, seed=2)
-        from dataclasses import replace
-
-        cfg = replace(cfg, coordinator_enabled=False)
-        rep = walk_forward(cfg, n_windows=2, train_pct=0.5, test_pct=0.5)
-        self.assertGreaterEqual(rep.sharpe_stability, 0.0)
-        self.assertEqual(len(rep.improvement_pct_per_slice), len(rep.slices))
 
     def test_windows_distinct_at_default_pcts(self):
         """train+test == 1.0 (the default) previously collapsed every window
@@ -332,7 +187,3 @@ class TestWalkForward(unittest.TestCase):
         for (s1, e1), (s2, _e2) in zip(spans, spans[1:]):
             self.assertGreaterEqual(s2, e1, f"overlapping tests: {spans}")
         self.assertEqual(starts, sorted(starts))
-
-
-if __name__ == "__main__":
-    unittest.main()

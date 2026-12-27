@@ -38,7 +38,6 @@ import traceback
 import uuid
 from abc import ABC, abstractmethod
 from dataclasses import asdict, dataclass, field
-from datetime import datetime, timezone
 from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple
 
 from hydra_engine import (
@@ -48,10 +47,9 @@ from hydra_engine import (
     CrossPairCoordinator,
     HydraEngine,
     is_protected_flatten_reason,
-    session_confidence_delta,
 )
 
-HYDRA_VERSION = "2.37.1"
+HYDRA_VERSION = "2.38.0"
 
 # Reasonable defaults; enforced at config construction and runtime.
 DEFAULT_MAX_TICKS = 200_000
@@ -91,7 +89,12 @@ class BacktestConfig:
     end_time: Optional[str] = None
 
     fill_model: str = "realistic"  # "optimistic" | "realistic" | "pessimistic"
-    maker_fee_bps: float = 16.0  # Kraken default maker tier ~0.16%
+    maker_fee_bps: float = HydraEngine.MAKER_FEE_BPS  # Kraken tier 1
+
+    max_position_pct: Optional[float] = None  # share of equity; None = the mode's preset
+    # Hourly entries while the daily series warms up. None = off on recorded
+    # tape (as live) and on for synthetic runs, which have no daily history.
+    intraday_entries: Optional[bool] = None
 
     real_time_factor: float = 0.0  # 0 = max speed; 1 = live cadence; 60 = 60× live
     random_seed: int = 42
@@ -160,6 +163,8 @@ def _compute_param_hash(cfg: BacktestConfig) -> str:
         "end_time": cfg.end_time,
         "fill_model": cfg.fill_model,
         "maker_fee_bps": cfg.maker_fee_bps,
+        "max_position_pct": cfg.max_position_pct,
+        "intraday_entries": cfg.intraday_entries,
         "random_seed": cfg.random_seed,
     }
     blob = json.dumps(canonical, sort_keys=True).encode()
@@ -553,7 +558,9 @@ class SimulatedFiller:
       * pessimistic: fill only if next candle's close crosses the limit
     """
 
-    def __init__(self, model: str = "realistic", maker_fee_bps: float = 16.0) -> None:
+    def __init__(
+        self, model: str = "realistic", maker_fee_bps: float = HydraEngine.MAKER_FEE_BPS
+    ) -> None:
         if model not in ("optimistic", "realistic", "pessimistic"):
             raise ValueError(f"Unknown fill_model: {model}")
         self.model = model
@@ -773,6 +780,14 @@ class BacktestRunner:
                 sizing=sizing_preset,
                 candle_interval=cfg.candle_interval,
             )
+            engine.maker_fee_bps = cfg.maker_fee_bps
+            engine.intraday_entries = (
+                cfg.data_source != "sqlite"
+                if cfg.intraday_entries is None
+                else cfg.intraday_entries
+            )
+            if cfg.max_position_pct is not None:
+                engine.sizer.max_position_pct = cfg.max_position_pct
             overrides = cfg.param_overrides.get(pair, {})
             if overrides:
                 engine.apply_tuned_params(overrides)
@@ -783,8 +798,6 @@ class BacktestRunner:
         )
         self.filler = SimulatedFiller(cfg.fill_model, cfg.maker_fee_bps)
         self._pending: Dict[str, Optional[PendingOrder]] = {p: None for p in cfg.pairs}
-        self._bt_peak = 0.0
-        self._bt_buy_halted = False
 
     def _seed_trend_overlay(self) -> None:
         """Seed each engine's daily-close series from PRE-WINDOW history so
@@ -920,9 +933,7 @@ class BacktestRunner:
             # the others, with the skew accumulating. The CrossPairCoordinator
             # then correlated BTC's regime at time T against another pair's at
             # T-n, and _finalize_metrics summed per-pair equity curves standing
-            # at different wall-clock instants. tools/flywheel_validation.py
-            # writes exactly that output as the evidence gate
-            # engine_sleeve_allowed() reads.
+            # at different wall-clock instants.
             #
             # Advance only the pairs whose next candle sits at the earliest
             # timestamp across pairs; a pair with no bar at that timestamp is
@@ -1071,7 +1082,7 @@ class BacktestRunner:
                         continue
                     sig = state["signal"]
                     # Live parity (HydraAgent._apply_cross_pair_overrides):
-                    # the breaker, hold-through and sleeve flattens are
+                    # the hold-through and trend flattens are
                     # already the decision; relabelling one dropped the
                     # marker that keeps the rails from re-holding it.
                     if str(sig.get("action") or "") == "SELL" and is_protected_flatten_reason(
@@ -1082,42 +1093,6 @@ class BacktestRunner:
                     sig["confidence"] = override.get("confidence_adj", sig["confidence"])
                     sig["reason"] = f"[CROSS-PAIR] {override.get('reason', '')}"
                     state["cross_pair_override"] = override
-
-            # Session weight from the bar clock, then the same execution floor
-            # the live tick applies. No order book and no brain: the tape has
-            # neither. Derivatives rules are not invented.
-            bar_ts = 0.0
-            for candle in current_candles.values():
-                bar_ts = float(getattr(candle, "timestamp", 0.0) or 0.0)
-                if bar_ts:
-                    break
-            if bar_ts > 0:
-                hour = datetime.fromtimestamp(bar_ts, tz=timezone.utc).hour
-                session_mod = session_confidence_delta(hour)
-            else:
-                session_mod = 0.0
-            for pair, state in engine_states.items():
-                sig = state.get("signal") or {}
-                if session_mod and sig.get("action") != "HOLD":
-                    sig["confidence"] = max(
-                        0.0, min(1.0, float(sig.get("confidence") or 0.0) + session_mod)
-                    )
-                floor = float(self.engines[pair].sizer.min_confidence)
-                if sig.get("action") == "BUY" and float(sig.get("confidence") or 0.0) < floor:
-                    sig["action"] = "HOLD"
-                    sig["reason"] = "[CONFIDENCE] below execution floor after book/session|" + str(
-                        sig.get("reason") or ""
-                    )
-
-            total_eq = 0.0
-            for pair in cfg.pairs:
-                eng = self.engines[pair]
-                px = eng.prices[-1] if eng.prices else 0.0
-                total_eq += eng.balance + eng.position.size * px
-            if total_eq > self._bt_peak:
-                self._bt_peak = total_eq
-            if self._bt_peak > 0 and (self._bt_peak - total_eq) / self._bt_peak * 100.0 >= 15.0:
-                self._bt_buy_halted = True
 
             swap_pairs = set()
             pending_swaps = []
@@ -1135,8 +1110,6 @@ class BacktestRunner:
                 sig = state.get("signal", {})
                 action = sig.get("action", "HOLD")
                 if action == "HOLD":
-                    continue
-                if action == "BUY" and self._bt_buy_halted:
                     continue
                 engine = self.engines[pair]
                 pre_snap = engine.snapshot_position()
@@ -1180,9 +1153,6 @@ class BacktestRunner:
                     strategy="DEFENSIVE",
                 )
                 if sell_trade is None:
-                    continue
-                if self._bt_buy_halted:
-                    sell_engine.restore_position(sell_snap)
                     continue
                 buy_snap = buy_engine.snapshot_position()
                 buy_trade = buy_engine.execute_signal(

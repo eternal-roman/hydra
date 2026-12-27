@@ -7,7 +7,7 @@ adds the persistent *experiment* concept — a named hypothesis, its backtest
 result, optional AI review, and searchable metadata. Backed by flat JSON
 in `.hydra-experiments/` (gitignored).
 
-See docs/BACKTEST.md §5.4, §6.3.
+See docs/BACKTEST.md.
 
 Public API
 ----------
@@ -17,7 +17,7 @@ PRESET_LIBRARY              — in-code default presets
 load_presets()              — read .hydra-experiments/presets.json
                               (merges user edits over in-code defaults)
 resolve_preset(name, pairs) — preset name → concrete overrides dict
-                              (handles "ideal" by reading tuner files)
+                              ("ideal" reads the saved hydra_params files)
 new_experiment(...)         — build an Experiment record
 run_experiment(exp, store)  — execute it and persist result
 sweep_experiment(...)       — serial param sweep → list of Experiments
@@ -112,8 +112,7 @@ PRESET_LIBRARY: Dict[str, Dict[str, Any]] = {
         "overrides": {},
     },
     "ideal": {
-        "description": "Best per-pair params learned by the live tuner. "
-        "Resolved at run-time from hydra_params_*.json.",
+        "description": "The saved hydra_params_*.json of each pair, read at run time.",
         "overrides": {},  # filled by resolve_preset()
         "resolve_from_tuner": True,
     },

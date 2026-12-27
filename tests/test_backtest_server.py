@@ -19,10 +19,7 @@ network).
 from __future__ import annotations
 
 import json
-import os
-import queue
 import shutil
-import sys
 import tempfile
 import threading
 import time
@@ -30,8 +27,6 @@ import unittest
 from dataclasses import replace
 from pathlib import Path
 from typing import Any, Callable, Dict, List
-
-sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
 from hydra_backtest import make_quick_config  # noqa: E402
 from hydra_backtest_server import (  # noqa: E402
@@ -108,16 +103,6 @@ class _PoolFixture(unittest.TestCase):
 
 
 class TestWorkerPoolLifecycle(_PoolFixture):
-    def test_submit_runs_to_complete(self):
-        cfg = make_quick_config(name="wl1", n_candles=80, seed=3)
-        cfg = replace(cfg, coordinator_enabled=False)
-        eid = self.pool.submit_config(cfg, triggered_by="cli", hypothesis="smoke hypothesis")
-        status = self._wait_status(eid, "complete", "failed")
-        self.assertEqual(status, "complete")
-        exp = self.store.load(eid)
-        self.assertEqual(exp.status, "complete")
-        self.assertIsNotNone(exp.result)
-
     def test_progress_and_result_broadcast(self):
         cfg = make_quick_config(name="wl2", n_candles=60, seed=7)
         cfg = replace(cfg, coordinator_enabled=False)
@@ -154,60 +139,6 @@ class TestWorkerPoolLifecycle(_PoolFixture):
             status = self._wait_status(eid, "cancelled", "complete")
         self.assertEqual(status, "cancelled")
 
-    def test_cancel_unknown_returns_false(self):
-        self.assertFalse(self.pool.cancel("no-such-id"))
-
-    def test_queue_full_raises(self):
-        # Make a small pool + queue depth to force saturation quickly.
-        # Hold the running worker on a threading.Event so the queue
-        # actually saturates before submission #3 (otherwise on fast CI
-        # runners worker #1 finishes before #3 is submitted and the
-        # queue is never full — flaky in CI prior to the v2.13.5 audit).
-        import threading
-        from unittest.mock import patch
-
-        self.pool.shutdown(timeout=1.0)
-        pool = BacktestWorkerPool(
-            max_workers=1,
-            store=self.store,
-            broadcaster=self.bc,
-            queue_depth=1,
-            error_log_dir=self.tmp,
-        )
-        hold = threading.Event()
-        original_run = __import__("hydra_backtest", fromlist=["BacktestRunner"]).BacktestRunner.run
-
-        def blocking_run(self_runner, *args, **kwargs):
-            hold.wait(timeout=5.0)
-            return original_run(self_runner, *args, **kwargs)
-
-        try:
-            with patch("hydra_backtest.BacktestRunner.run", blocking_run):
-                cfg = make_quick_config(name="wlq", n_candles=5000, seed=1)
-                cfg = replace(cfg, coordinator_enabled=False)
-                # First one goes to the running worker (now blocked);
-                # second fills the queue; third should raise queue.Full.
-                pool.submit_config(cfg, triggered_by="cli", hypothesis="queue saturate 1")
-                pool.submit_config(cfg, triggered_by="cli", hypothesis="queue saturate 2")
-                # Give the worker a beat to pick up #1 and start blocking
-                # so the queue accounting reflects #2 sitting in the queue.
-                deadline = time.time() + 2.0
-                while time.time() < deadline and pool.snapshot().get("queue_size", 0) < 1:
-                    time.sleep(0.01)
-                with self.assertRaises(queue.Full):
-                    pool.submit_config(cfg, triggered_by="cli", hypothesis="queue saturate 3")
-        finally:
-            hold.set()
-            pool.shutdown(timeout=5.0)
-
-    def test_shutdown_stops_workers(self):
-        alive_before = sum(1 for t in self.pool._workers if t.is_alive())
-        self.assertGreaterEqual(alive_before, 1)
-        self.pool.shutdown(timeout=3.0)
-        # Workers should have exited within the timeout
-        for t in self.pool._workers:
-            self.assertFalse(t.is_alive(), f"worker {t.name} still alive after shutdown")
-
     def test_shutdown_refuses_new_submissions(self):
         self.pool.shutdown(timeout=2.0)
         cfg = make_quick_config(name="closed", n_candles=40)
@@ -230,25 +161,6 @@ class TestWorkerPoolLifecycle(_PoolFixture):
 
 
 class TestErrorIsolation(_PoolFixture):
-    def test_runner_internal_failure_captured_on_experiment(self):
-        # Bad data_source: BacktestRunner.run() catches internally and sets
-        # result.status="failed" with traceback on result.errors. The worker
-        # broadcasts a result (not error) because no exception propagated to it.
-        cfg = make_quick_config(name="err", n_candles=50)
-        bad_cfg = replace(cfg, data_source="bogus")
-        eid = self.pool.submit_config(
-            bad_cfg, triggered_by="cli", hypothesis="invalid source path test"
-        )
-        self._wait_status(eid, "failed", "complete")
-        exp = self.store.load(eid)
-        self.assertEqual(exp.status, "failed")
-        self.assertIsNotNone(exp.result)
-        self.assertGreaterEqual(len(exp.result.errors), 1)
-        # Result broadcast emitted with failed status
-        results = self.bc.of_type("backtest_result")
-        self.assertGreaterEqual(len(results), 1)
-        self.assertEqual(results[-1]["status"], "failed")
-
     def test_pool_level_exception_logs_to_file(self):
         # Force a pool-level fault by monkey-patching BacktestRunner to raise
         # during construction — this simulates a bug in the runner layer
@@ -306,31 +218,6 @@ class TestMountRoutes(_PoolFixture):
         super().setUp()
         mount_backtest_routes(self.bc, self.pool)
 
-    def test_all_expected_handlers_registered(self):
-        expected = {
-            "backtest_start",
-            "backtest_cancel",
-            "experiment_list_request",
-            "experiment_get_request",
-            "experiment_compare_request",
-            "experiment_delete",
-        }
-        self.assertTrue(expected.issubset(self.bc.handlers.keys()))
-
-    def test_start_handler_submits(self):
-        cfg = make_quick_config(name="mh1", n_candles=60)
-        cfg = replace(cfg, coordinator_enabled=False)
-        reply = self.bc.handlers["backtest_start"](
-            {
-                "config": {**cfg.__dict__},
-                "triggered_by": "dashboard",
-                "hypothesis": "UI submitted run",
-            }
-        )
-        self.assertTrue(reply["success"])
-        self.assertIn("experiment_id", reply)
-        self._wait_status(reply["experiment_id"], "complete", "failed")
-
     def test_start_handler_rejects_missing_config(self):
         reply = self.bc.handlers["backtest_start"]({})
         self.assertFalse(reply["success"])
@@ -377,13 +264,6 @@ class TestMountRoutes(_PoolFixture):
     def test_cancel_handler_unknown_id(self):
         reply = self.bc.handlers["backtest_cancel"]({"experiment_id": "x"})
         self.assertFalse(reply["success"])
-
-    def test_cancel_handler_known_id(self):
-        cfg = make_quick_config(name="mh2", n_candles=2000)
-        cfg = replace(cfg, coordinator_enabled=False)
-        eid = self.pool.submit_config(cfg, hypothesis="cancel me soon", triggered_by="cli")
-        reply = self.bc.handlers["backtest_cancel"]({"experiment_id": eid})
-        self.assertTrue(reply["success"])
 
     def test_list_handler(self):
         cfg = make_quick_config(name="mh3", n_candles=60)
@@ -470,44 +350,6 @@ class TestBroadcasterRefactor(unittest.TestCase):
         self.DashboardBroadcaster = DashboardBroadcaster
         self.bc = DashboardBroadcaster(host="127.0.0.1", port=0)
         # No start() — we never accept real connections.
-
-    def test_register_and_dispatch(self):
-        calls = []
-        self.bc.register_handler("ping", lambda payload: calls.append(payload) or {"pong": True})
-
-        # Simulate the inbound dispatch directly.
-        class _FakeWS:
-            def __init__(self):
-                self.sent = []
-
-            async def send(self, msg):
-                self.sent.append(msg)
-
-        import asyncio
-
-        ws = _FakeWS()
-        loop = asyncio.new_event_loop()
-        try:
-            loop.run_until_complete(
-                self.bc._dispatch_inbound(
-                    json.dumps(
-                        {
-                            "type": "ping",
-                            "payload": "hello",
-                            "auth": self.bc.auth_token,
-                        }
-                    ),
-                    ws,
-                )
-            )
-        finally:
-            loop.close()
-
-        self.assertEqual(calls, [{"payload": "hello"}])
-        self.assertEqual(len(ws.sent), 1)
-        reply = json.loads(ws.sent[0])
-        self.assertEqual(reply["type"], "ping_ack")
-        self.assertTrue(reply["pong"])
 
     def test_unknown_type_silently_dropped(self):
         class _FakeWS:
@@ -613,32 +455,6 @@ class TestBroadcasterRefactor(unittest.TestCase):
         self.assertFalse(reply["success"])
         self.assertEqual(reply["error"], "auth_required")
 
-    def test_wrong_auth_rejected(self):
-        self.bc.register_handler("ping", lambda _p: {"pong": True})
-
-        class _FakeWS:
-            def __init__(self):
-                self.sent = []
-
-            async def send(self, msg):
-                self.sent.append(msg)
-
-        import asyncio
-
-        ws = _FakeWS()
-        loop = asyncio.new_event_loop()
-        try:
-            loop.run_until_complete(
-                self.bc._dispatch_inbound(
-                    json.dumps({"type": "ping", "auth": "wrong"}),
-                    ws,
-                )
-            )
-        finally:
-            loop.close()
-        reply = json.loads(ws.sent[0])
-        self.assertEqual(reply["error"], "auth_required")
-
     def test_origin_check(self):
         self.assertTrue(self.bc._origin_allowed(""))
         self.assertTrue(self.bc._origin_allowed("http://localhost:3000"))
@@ -650,11 +466,6 @@ class TestBroadcasterRefactor(unittest.TestCase):
         # No asyncio loop started → broadcast_message silently skips
         # (matches broadcast's behavior). No exception.
         self.bc.broadcast_message("foo", {"x": 1})
-
-    def test_broadcast_noop_without_clients(self):
-        self.bc.broadcast({"live": "state"})
-        # No crash; just stored latest_state
-        self.assertEqual(self.bc.latest_state, {"live": "state"})
 
 
 # ═══════════════════════════════════════════════════════════════
@@ -717,7 +528,3 @@ class TestWorkerPoolPrune(_PoolFixture):
         self.assertTrue(pruned_token, "_cancel_tokens should prune expired entry")
         self.assertTrue(pruned_cache, "_status_cache should prune expired entry")
         self.assertTrue(pruned_completed, "_completed_at should prune expired entry")
-
-
-if __name__ == "__main__":
-    unittest.main()

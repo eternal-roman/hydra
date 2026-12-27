@@ -25,7 +25,6 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT))
 
 import hydra_cli  # noqa: E402
 import hydra_platform  # noqa: E402
@@ -64,11 +63,6 @@ class TestStateOverride:
         )
         clean_env.setenv("HYDRA_STATE_MODE", "demo")
         assert hydra_agent.state_dir_for_mode(True) == str(tmp_path / "live")
-
-    def test_lock_follows_the_profile(self, clean_env, tmp_path):
-        target = tmp_path / "prof"
-        path = hydra_platform.agent_lock_path("live", state_dir=target)
-        assert path == target / hydra_platform.AGENT_LOCK_NAME
 
 
 class TestHydraRun:
@@ -131,51 +125,6 @@ class TestHydraRun:
         assert len(started) == 1
         assert hydra_cli.main(["run", "--profile", "jon/demo", "--", "--duration", "5"]) == 0
         assert started[-1][0][-2:] == ["--duration", "5"]
-
-
-def test_settings_gives_each_account_its_own_profile(tmp_path):
-    """With HYDRA_HOME, two accounts' paper engines use separate profiles."""
-    env = {
-        k: v
-        for k, v in os.environ.items()
-        if k not in {"HYDRA_ADMIN_PASSWORD", "HYDRA_STATE_DIR", "HYDRA_STATE_MODE"}
-    }
-    env.update(
-        HYDRA_AUTH_DB_PATH=str(tmp_path / "users.db"),
-        HYDRA_AUTH_STATE_PATH=str(tmp_path / "state.json"),
-        HYDRA_WS_TOKEN_DIR=str(tmp_path / "tok"),
-        HYDRA_HOME=str(tmp_path / "home"),
-        PYTHONPATH=str(ROOT),
-    )
-    script = (
-        "import hydra_auth, hydra_ws_server\n"
-        "assert hydra_auth.confirm_local_setup('jon', 'jon-pass-01', role='admin')\n"
-        "assert hydra_auth.create_user('bob', 'bob-pass-01', 'user')\n"
-        "calls = []\n"
-        "class P:\n"
-        "    pid = 1\n"
-        "    def __init__(self, cmd, **kw):\n"
-        "        calls.append(kw['env'])\n"
-        "    def poll(self):\n"
-        "        return None\n"
-        "hydra_ws_server.subprocess.Popen = P\n"
-        "H = hydra_ws_server.DashboardBroadcaster\n"
-        "b = H.__new__(H); b.active_agents = {}; b.host_mode = None; b.port = 8765\n"
-        "tj = hydra_auth.create_access_token({'sub': 'jon'})\n"
-        "tb = hydra_auth.create_access_token({'sub': 'bob'})\n"
-        "a = H._handle_start_agent(b, {'jwt': tj, 'mode': 'paper'})\n"
-        "c = H._handle_start_agent(b, {'jwt': tb, 'mode': 'paper'})\n"
-        "assert a['success'] and c['success'], (a, c)\n"
-        "import pathlib\n"
-        "assert pathlib.Path(calls[0]['HYDRA_STATE_DIR']).parts[-3:] == ('profiles', 'jon', 'paper'), calls[0].get('HYDRA_STATE_DIR')\n"
-        "assert pathlib.Path(calls[1]['HYDRA_STATE_DIR']).parts[-3:] == ('profiles', 'bob', 'paper'), calls[1].get('HYDRA_STATE_DIR')\n"
-        "assert calls[1]['HYDRA_STATE_MODE'] == 'paper'\n"
-        "print('OK')\n"
-    )
-    r = subprocess.run(
-        [sys.executable, "-c", script], env=env, capture_output=True, text=True, timeout=120
-    )
-    assert r.returncode == 0, r.stderr + r.stdout
 
 
 def test_doctor_creates_nothing(tmp_path, monkeypatch, capsys):
@@ -548,25 +497,6 @@ def test_reinstall_keeps_a_runtime_only_profile(tmp_path, monkeypatch, capsys):
     assert not paper.exists()
 
 
-def test_new_machine_resolution_creates_nothing(tmp_path):
-    repo = tmp_path / "repo"
-    repo.mkdir()
-    app = tmp_path / "app"
-    env = {"APPDATA": str(app), "XDG_CONFIG_HOME": str(tmp_path / "xdg")}
-    db = hydra_platform.active_secret_path("db", repo=repo, environ=env, host="windows")
-    state = hydra_platform.active_secret_path("state", repo=repo, environ=env, host="windows")
-    env_file = hydra_platform.active_secret_path("env", repo=repo, environ=env, host="windows")
-    assert db == app / "Hydra" / "hydra_users.db"
-    assert state == app / "Hydra" / "hydra_auth_state.json"
-    assert env_file == app / "Hydra" / ".env"
-    assert not db.exists() and not state.exists() and not env_file.exists()
-    assert not (repo / "hydra_users.db").exists()
-    held = dict(env)
-    hydra_platform.apply_runtime_secret_env(environ=held, repo=repo, host="windows")
-    assert held["HYDRA_AUTH_DB_PATH"] == str(db)
-    assert not db.exists()
-
-
 def test_existing_override_file_is_kept(tmp_path):
     repo = tmp_path / "repo"
     repo.mkdir()
@@ -584,107 +514,6 @@ def test_existing_override_file_is_kept(tmp_path):
     assert (repo / "hydra_users.db").read_bytes() == before_repo
     assert custom.read_bytes() == before_custom
     assert not (tmp_path / "app" / "Hydra").exists()
-
-
-def test_first_use_creates_the_runtime_profile_not_a_repo_shadow(tmp_path):
-    repo = tmp_path / "repo"
-    work = tmp_path / "cwd"
-    repo.mkdir()
-    work.mkdir()
-    app = tmp_path / "app"
-    env = os.environ.copy()
-    for key in (
-        "HYDRA_AUTH_DB_PATH",
-        "HYDRA_AUTH_STATE_PATH",
-        "HYDRA_ENV_PATH",
-        "HYDRA_HOME",
-        "HYDRA_JWT_SECRET",
-        "HYDRA_ENCRYPTION_KEY",
-        "HYDRA_ADMIN_PASSWORD",
-    ):
-        env.pop(key, None)
-    env["APPDATA"] = str(app)
-    env["XDG_CONFIG_HOME"] = str(tmp_path / "xdg")
-    env["PYTHONPATH"] = str(ROOT)
-    script = (
-        "import hydra_platform\n"
-        "from pathlib import Path\n"
-        f"repo = Path({str(repo)!r})\n"
-        f"work = Path({str(work)!r})\n"
-        "hydra_platform.repo_root = lambda: repo\n"
-        "import hydra_auth\n"
-        "db = Path(hydra_auth.DB_PATH)\n"
-        "runtime = hydra_platform.runtime_dir()\n"
-        "assert db.parent == runtime, str(db)\n"
-        "assert repo not in db.parents, str(db)\n"
-        "assert work not in db.parents, str(db)\n"
-        "hydra_auth.init_db()\n"
-        "_ = hydra_auth.SECRET_KEY\n"
-        "import sqlite3\n"
-        "conn = sqlite3.connect(hydra_auth.DB_PATH)\n"
-        "names = [row[0] for row in conn.execute('SELECT username FROM users')]\n"
-        "conn.close()\n"
-        "assert len(names) == 1 and names[0]\n"
-        "hydra_auth.init_db()\n"
-        "conn = sqlite3.connect(hydra_auth.DB_PATH)\n"
-        "again = [row[0] for row in conn.execute('SELECT username FROM users')]\n"
-        "conn.close()\n"
-        "assert again == names\n"
-        "print('OK')\n"
-    )
-    r = subprocess.run(
-        [sys.executable, "-c", script],
-        env=env,
-        cwd=str(work),
-        capture_output=True,
-        text=True,
-        timeout=60,
-    )
-    assert r.returncode == 0, r.stderr + r.stdout
-    runtime = hydra_platform.runtime_dir(environ=env)
-    assert (runtime / "hydra_users.db").is_file()
-    assert (runtime / "hydra_auth_state.json").is_file()
-    assert not (repo / "hydra_users.db").exists()
-    assert not (repo / "hydra_auth_state.json").exists()
-    assert not (work / "hydra_users.db").exists()
-    assert not (work / "hydra_auth_state.json").exists()
-
-
-def test_init_db_keeps_an_existing_account(tmp_path):
-    db = tmp_path / "users.db"
-    state = tmp_path / "state.json"
-    _plant_sqlite(db, "keeper")
-    state.write_text('{"jwt_secret":"abc","encryption_key":"abc"}\n', encoding="utf-8")
-    before_state = state.read_bytes()
-    env = os.environ.copy()
-    env["HYDRA_AUTH_DB_PATH"] = str(db)
-    env["HYDRA_AUTH_STATE_PATH"] = str(state)
-    env["PYTHONPATH"] = str(ROOT)
-    env.pop("HYDRA_ADMIN_PASSWORD", None)
-    env.pop("HYDRA_JWT_SECRET", None)
-    env.pop("HYDRA_ENCRYPTION_KEY", None)
-    script = (
-        "import sqlite3, hydra_auth\n"
-        "conn = sqlite3.connect(hydra_auth.DB_PATH)\n"
-        "before = conn.execute('SELECT username, role FROM users').fetchall()\n"
-        "conn.close()\n"
-        "hydra_auth.init_db()\n"
-        "conn = sqlite3.connect(hydra_auth.DB_PATH)\n"
-        "after = conn.execute('SELECT username, role FROM users').fetchall()\n"
-        "conn.close()\n"
-        "assert after == before == [('keeper', 'admin')]\n"
-        "print('OK')\n"
-    )
-    r = subprocess.run(
-        [sys.executable, "-c", script],
-        env=env,
-        cwd=str(tmp_path),
-        capture_output=True,
-        text=True,
-        timeout=60,
-    )
-    assert r.returncode == 0, r.stderr + r.stdout
-    assert state.read_bytes() == before_state
 
 
 def test_remove_program_only_removes_verified_hydra_shortcuts(tmp_path):

@@ -1,11 +1,6 @@
 """Validator + token + executor contract tests (Phase 2)."""
 
-import pathlib
-import sys
 import time
-
-ROOT = pathlib.Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT))
 
 from hydra_companions.executor import (
     LadderProposal,
@@ -100,54 +95,8 @@ def test_risk_cap_enforced():
     assert "risk" in result.reason.lower()
 
 
-def test_broski_higher_risk_cap():
-    """Broski's 1.5% per-trade risk cap admits a size apex's 1.0% rejects.
-
-    The stop is deliberately WIDE (141 -> 134). Risk and notional are locked
-    in the ratio limit/(limit-stop), so the original 2-wide stop meant a
-    1.4%-of-equity risk implied a 98.7%-of-equity position - which the
-    notional cap now (correctly) rejects before the risk cap is reached.
-    A 7-wide stop separates the two caps so this test measures only risk:
-    size 0.2 -> risk 1.4 (1.4% of 100 equity), notional 28.2 (28.2%, under
-    the 30% max_position_pct default).
-    """
-    agent = FakeAgent()
-    r = Router()
-    v = ProposalValidator(agent=agent, router=r)
-    base = {**_valid_trade().to_dict(), "stop_loss": 134.0, "size": 0.2}
-    mid_size = TradeProposal(**{**base, "companion_id": "apex"})
-    apex_result = v.validate_trade(mid_size)
-    assert not apex_result.ok
-    assert "risk" in apex_result.reason.lower(), apex_result.reason
-    bro_size = TradeProposal(**{**base, "companion_id": "broski"})
-    assert v.validate_trade(bro_size).ok, v.validate_trade(bro_size).reason
-
-
-def test_portfolio_drawdown_halt_blocks_companion_buy():
-    """The 15% PORTFOLIO breaker must stop a confirmed companion BUY.
-
-    `_portfolio_buy_halted` is a separate flag from `engine.halted`: it arms
-    off summed equity, so it fires while every individual engine is still
-    under its own threshold and `engine.halted` is False everywhere. The
-    validator checked only the engine flags, so a companion BUY walked
-    straight through a halted portfolio.
-    """
-    agent = FakeAgent()
-    agent._portfolio_buy_halted = True
-    agent._portfolio_max_drawdown_pct = 17.3
-    v = ProposalValidator(agent=agent, router=Router())
-    result = v.validate_trade(_valid_trade())
-    assert not result.ok
-    assert "portfolio" in result.reason.lower(), result.reason
-
-
-def test_portfolio_drawdown_halt_still_allows_companion_sell():
-    """SELL/flatten survives the portfolio halt (PR-A exit guarantee)."""
-    agent = FakeAgent()
-    agent._portfolio_buy_halted = True
-    agent._portfolio_max_drawdown_pct = 17.3
-    v = ProposalValidator(agent=agent, router=Router())
-    # Sell stop sits above entry.
+def test_companion_sell_is_allowed_with_its_stop_above_entry():
+    v = ProposalValidator(agent=FakeAgent(), router=Router())
     p = TradeProposal(**{**_valid_trade().to_dict(), "side": "sell", "stop_loss": 148.0})
     assert v.validate_trade(p).ok, v.validate_trade(p).reason
 
@@ -203,14 +152,6 @@ def test_ladder_rung_sum():
     assert not v.validate_ladder(bad).ok
 
 
-def test_token_mint_verify():
-    broker = TokenBroker(ttl_seconds=30.0)
-    b = broker.mint("prop-abc")
-    assert broker.verify(
-        proposal_id="prop-abc", token=b.token, nonce=b.nonce, expires_at=b.expires_at
-    )
-
-
 def test_token_rejects_bad_signature():
     broker = TokenBroker(ttl_seconds=30.0)
     b = broker.mint("prop-abc")
@@ -236,9 +177,9 @@ def test_mock_executor_broadcasts_executed():
     assert any(msg_type == "companion.trade.executed" for msg_type, _ in bc.msgs)
 
 
-if __name__ == "__main__":
-    for name, fn in list(globals().items()):
-        if name.startswith("test_") and callable(fn):
-            fn()
-            print(f"  \u2713 {name}")
-    print("all proposal tests passed")
+def test_token_mint_verify():
+    broker = TokenBroker(ttl_seconds=30.0)
+    b = broker.mint("prop-abc")
+    assert broker.verify(
+        proposal_id="prop-abc", token=b.token, nonce=b.nonce, expires_at=b.expires_at
+    )

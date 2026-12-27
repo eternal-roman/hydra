@@ -6,10 +6,11 @@ import {
   displaySignal,
   fmtInd,
   fmtPrice,
-  isTradingPrefsDirty,
   jwtSubject,
   krakenKeyBadge,
   normalizeTradingPrefs,
+  positionCapHistory,
+  trendPlanLines,
   shouldClearKrakenKeyStatus,
   AGENT_SWITCH_MAX_FAILURES,
   DEFAULT_LAB_PAIRS,
@@ -46,7 +47,6 @@ import {
   shouldRevertAgentUrl,
   tokenUrlsFor,
   TRADABLE_FALSE_TITLE,
-  drawdownLimitCell,
   trendOverlayBadge,
   wsPortOf,
 } from "./liveDisplay.js";
@@ -319,52 +319,28 @@ test("only saving Kraken credentials clears Kraken missing-key status", () => {
   assert.equal(shouldClearKrakenKeyStatus(""), false);
 });
 
-test("normalizeTradingPrefs preserves valid decimals and clamps out-of-range limits", () => {
-  assert.deepEqual(normalizeTradingPrefs(null), {
-    cancel_orders_on_exit: false,
-    drawdown_limit_pct: null,
-  });
-  assert.deepEqual(
-    normalizeTradingPrefs({ cancel_orders_on_exit: true, drawdown_limit_pct: 12.5 }),
-    { cancel_orders_on_exit: true, drawdown_limit_pct: 12.5 },
-  );
-  assert.deepEqual(
-    normalizeTradingPrefs({ cancel_orders_on_exit: false, drawdown_limit_pct: 0 }),
-    { cancel_orders_on_exit: false, drawdown_limit_pct: null },
-  );
-  assert.deepEqual(
-    normalizeTradingPrefs({ cancel_orders_on_exit: false, drawdown_limit_pct: 80 }),
-    { cancel_orders_on_exit: false, drawdown_limit_pct: 50 },
-  );
-  assert.deepEqual(
-    normalizeTradingPrefs({ cancel_orders_on_exit: false, drawdown_limit_pct: 2 }),
-    { cancel_orders_on_exit: false, drawdown_limit_pct: 5 },
-  );
-  assert.deepEqual(
-    normalizeTradingPrefs({ cancel_orders_on_exit: false, drawdown_limit_pct: true }),
-    { cancel_orders_on_exit: false, drawdown_limit_pct: null },
-  );
-  assert.deepEqual(
-    normalizeTradingPrefs({ cancel_orders_on_exit: false, drawdown_limit_pct: "" }),
-    { cancel_orders_on_exit: false, drawdown_limit_pct: null },
-  );
+test("position cap: clamped to the server's range, history rises with the cap", () => {
+  assert.deepEqual(normalizeTradingPrefs(null), { position_cap_pct: 40 });
+  assert.deepEqual(normalizeTradingPrefs({ position_cap_pct: 62.5 }), { position_cap_pct: 62.5 });
+  assert.deepEqual(normalizeTradingPrefs({ position_cap_pct: 200 }), { position_cap_pct: 95 });
+  assert.deepEqual(normalizeTradingPrefs({ position_cap_pct: 1 }), { position_cap_pct: 10 });
+  assert.deepEqual(normalizeTradingPrefs({ position_cap_pct: true }), { position_cap_pct: 40 });
+  assert.deepEqual(positionCapHistory(40), { cagr: 8, drawdown: 12 });
+  assert.deepEqual(positionCapHistory(50), { cagr: 10, drawdown: 15 });
+  assert.deepEqual(positionCapHistory(0), { cagr: 0, drawdown: 0 });
 });
 
-test("isTradingPrefsDirty detects cancel toggle, drawdown toggle, and limit edits", () => {
-  const saved = { cancel_orders_on_exit: false, drawdown_limit_pct: 12.5 };
-  assert.equal(isTradingPrefsDirty(saved, false, true, 12.5), false);
-  assert.equal(isTradingPrefsDirty(saved, true, true, 12.5), true);
-  assert.equal(isTradingPrefsDirty(saved, false, false, 12.5), true);
-  assert.equal(isTradingPrefsDirty(saved, false, true, 15), true);
-  assert.equal(isTradingPrefsDirty(null, false, false, 15), false);
-  assert.equal(isTradingPrefsDirty(null, false, true, 15), true);
-});
-
-test("drawdownLimitCell reflects Settings prefs and never hardcodes 15%", () => {
-  assert.deepEqual(drawdownLimitCell(null), { text: "Off", active: false });
-  assert.deepEqual(drawdownLimitCell({ drawdown_limit_pct: null }), { text: "Off", active: false });
-  assert.deepEqual(drawdownLimitCell({ drawdown_limit_pct: 25 }), { text: "25% DD", active: true });
-  assert.deepEqual(drawdownLimitCell({ drawdown_limit_pct: 12.5 }), { text: "12.5% DD", active: true });
+test("trendPlanLines states the trigger, the exposure and the re-size date", () => {
+  const fmt = (x) => `$${x}`;
+  assert.deepEqual(trendPlanLines(null, fmt), []);
+  assert.deepEqual(
+    trendPlanLines({ exposure: 0, target_exposure: 0, plan: { enter_above: 100, exit_below: null, next_resize_day: null } }, fmt),
+    ["Buys if the day closes above $100", "Invested 0% · target 0%"],
+  );
+  assert.deepEqual(
+    trendPlanLines({ exposure: 0.31, target_exposure: 0.28, plan: { enter_above: null, exit_below: 90, next_resize_day: 20000 } }, fmt),
+    ["Sells all if the day closes at or below $90", "Invested 31% · target 28%", "Next re-size 2024-10-04"],
+  );
 });
 
 test("trendOverlayBadge reflects long, vol-scaled long, flat, warmup, and off states", () => {

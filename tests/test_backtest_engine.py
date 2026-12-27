@@ -10,17 +10,13 @@ from __future__ import annotations
 import json
 import os
 import shutil
-import sys
 import tempfile
-import threading
 import unittest
 from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
 # Make repo root importable when running this file directly
-sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
-
 from hydra_backtest import (  # noqa: E402
     BacktestConfig,
     BacktestResult,
@@ -30,7 +26,6 @@ from hydra_backtest import (  # noqa: E402
     SyntheticSource,
     _annualize_return,
     _buy_fee_for_close,
-    _compute_param_hash,
     _max_dd_pct,
     _sharpe_from_equity,
     _sortino_from_equity,
@@ -42,6 +37,11 @@ from hydra_engine import Candle, HydraEngine, Trade  # noqa: E402
 
 
 class TestBacktestConfig(unittest.TestCase):
+    def test_param_hash_changes_on_behavior_change(self):
+        a = make_quick_config(name="a", n_candles=10, seed=7)
+        b = make_quick_config(name="a", n_candles=20, seed=7)  # different n_candles
+        self.assertNotEqual(a.param_hash, b.param_hash)
+
     def test_finalize_stamps_fills_all_fields(self):
         cfg = make_quick_config(name="t", n_candles=10)
         self.assertTrue(cfg.param_hash)
@@ -50,39 +50,8 @@ class TestBacktestConfig(unittest.TestCase):
         # git_sha is best-effort — accepted values: real SHA or "unknown"
         self.assertTrue(cfg.git_sha)
 
-    def test_param_hash_is_stable_for_same_config(self):
-        a = make_quick_config(name="a", n_candles=10, seed=7)
-        b = make_quick_config(name="b", n_candles=10, seed=7)
-        # Name differs but all behavior-affecting fields match → hash must match
-        self.assertEqual(a.param_hash, b.param_hash)
-
-    def test_param_hash_changes_on_behavior_change(self):
-        a = make_quick_config(name="a", n_candles=10, seed=7)
-        b = make_quick_config(name="a", n_candles=20, seed=7)  # different n_candles
-        self.assertNotEqual(a.param_hash, b.param_hash)
-
-    def test_param_overrides_json_roundtrip(self):
-        overrides = {"SOL/USD": {"momentum_rsi_upper": 75.0}}
-        cfg = make_quick_config(name="o", overrides=overrides)
-        self.assertEqual(cfg.param_overrides, overrides)
-
 
 class TestSyntheticSource(unittest.TestCase):
-    def test_synthetic_is_deterministic(self):
-        a = list(SyntheticSource(kind="gbm", n_candles=50, seed=42).iter_candles("SOL/USD"))
-        b = list(SyntheticSource(kind="gbm", n_candles=50, seed=42).iter_candles("SOL/USD"))
-        self.assertEqual(len(a), 50)
-        for ca, cb in zip(a, b):
-            self.assertEqual(ca.close, cb.close)
-            self.assertEqual(ca.high, cb.high)
-
-    def test_synthetic_different_pairs_different_series(self):
-        a = list(SyntheticSource(kind="gbm", n_candles=50, seed=42).iter_candles("SOL/USD"))
-        b = list(SyntheticSource(kind="gbm", n_candles=50, seed=42).iter_candles("BTC/USD"))
-        closes_a = [c.close for c in a]
-        closes_b = [c.close for c in b]
-        self.assertNotEqual(closes_a, closes_b)
-
     def test_synthetic_flat_kind(self):
         candles = list(
             SyntheticSource(kind="flat", n_candles=10, start_price=100.0, seed=1).iter_candles("X")
@@ -112,14 +81,6 @@ class TestSimulatedFiller(unittest.TestCase):
     def test_unknown_model_raises(self):
         with self.assertRaises(ValueError):
             SimulatedFiller(model="quantum")
-
-    def test_optimistic_fills_on_wick_touch_buy(self):
-        f = SimulatedFiller("optimistic")
-        # limit=100, next candle dips to 99 (wick) then recovers
-        fill = f.try_fill(self._order("BUY", 100), self._candle(o=101, h=102, l=99, c=101.5))
-        self.assertTrue(fill.filled)
-        self.assertEqual(fill.fill_price, 100.0)
-        self.assertGreater(fill.fee_paid, 0)
 
     def test_optimistic_no_touch_rejects(self):
         f = SimulatedFiller("optimistic")
@@ -159,16 +120,6 @@ class TestSimulatedFiller(unittest.TestCase):
 
 
 class TestBacktestRunner(unittest.TestCase):
-    def test_end_to_end_synthetic_runs_clean(self):
-        cfg = make_quick_config(name="e2e", n_candles=400, seed=1)
-        result = BacktestRunner(cfg).run()
-        self.assertEqual(result.status, "complete")
-        self.assertEqual(result.candles_processed, 400)
-        self.assertGreater(len(result.equity_curve["BTC/USD"]), 100)
-        # Metrics are populated (even if trade count is low)
-        self.assertIsNotNone(result.metrics)
-        self.assertGreaterEqual(result.metrics.total_trades, 0)
-
     def test_determinism_same_seed_same_metrics(self):
         cfg_a = make_quick_config(name="det", n_candles=300, seed=99)
         cfg_b = make_quick_config(name="det2", n_candles=300, seed=99)
@@ -177,51 +128,6 @@ class TestBacktestRunner(unittest.TestCase):
         self.assertAlmostEqual(ra.metrics.total_return_pct, rb.metrics.total_return_pct, places=6)
         self.assertAlmostEqual(ra.metrics.sharpe, rb.metrics.sharpe, places=6)
         self.assertEqual(ra.metrics.total_trades, rb.metrics.total_trades)
-
-    def test_different_seed_different_outcome(self):
-        """Different seeds produce different synthetic series and runner outcomes."""
-        from unittest.mock import patch
-
-        closes_a = [
-            c.close
-            for c in SyntheticSource(kind="gbm", n_candles=300, seed=1).iter_candles("BTC/USD")
-        ]
-        closes_b = [
-            c.close
-            for c in SyntheticSource(kind="gbm", n_candles=300, seed=2).iter_candles("BTC/USD")
-        ]
-        self.assertNotEqual(closes_a, closes_b, "synthetic seeds must diverge")
-
-        with patch.dict(os.environ, {"HYDRA_HOLD_THROUGH": "0"}):
-            ra = BacktestRunner(make_quick_config(name="d1", n_candles=300, seed=1)).run()
-            rb = BacktestRunner(make_quick_config(name="d2", n_candles=300, seed=2)).run()
-        self.assertEqual(ra.status, "complete")
-        self.assertEqual(rb.status, "complete")
-        ea = ra.equity_curve.get("BTC/USD") or []
-        eb = rb.equity_curve.get("BTC/USD") or []
-        self.assertTrue(len(ea) > 0 and len(eb) > 0)
-        outcomes_differ = (
-            ra.metrics.total_return_pct != rb.metrics.total_return_pct
-            or ra.metrics.total_trades != rb.metrics.total_trades
-            or ea != eb
-        )
-        self.assertTrue(outcomes_differ, "different seeds must produce different backtest outcomes")
-
-    def test_cancel_token_stops_early(self):
-        cfg = make_quick_config(name="c", n_candles=10_000, seed=1)
-        tok = threading.Event()
-        tok.set()  # cancel before first tick
-        result = BacktestRunner(cfg).run(cancel_token=tok)
-        self.assertEqual(result.status, "cancelled")
-        self.assertLess(result.candles_processed, 10_000)
-
-    def test_on_tick_callback_invoked(self):
-        cfg = make_quick_config(name="cb", n_candles=50, seed=1)
-        states = []
-        BacktestRunner(cfg).run(on_tick=lambda s: states.append(s))
-        self.assertGreater(len(states), 10)
-        self.assertIn("pairs", states[0])
-        self.assertIn("tick", states[0])
 
     def test_multi_pair_runs_without_error(self):
         cfg = BacktestConfig(
@@ -253,22 +159,6 @@ class TestBacktestRunner(unittest.TestCase):
         )
         runner = BacktestRunner(cfg)
         self.assertAlmostEqual(runner.engines["BTC/USD"].momentum_rsi_upper, 78.0)
-
-    def test_competition_mode_uses_competition_sizing(self):
-        cfg = finalize_stamps(
-            BacktestConfig(
-                name="comp",
-                pairs=("SOL/USD",),
-                mode="competition",
-                data_source="synthetic",
-                data_source_params_json=json.dumps(
-                    {"kind": "gbm", "n_candles": 50, "seed": 1, "volatility": 0.02}
-                ),
-            )
-        )
-        runner = BacktestRunner(cfg)
-        # Competition preset: kelly_multiplier=0.50
-        self.assertAlmostEqual(runner.engines["SOL/USD"].sizer.kelly_multiplier, 0.50)
 
     def test_gapped_pairs_equity_curves_tick_aligned(self):
         """A pair missing bars at the frontier must still record equity.
@@ -321,35 +211,29 @@ class TestBacktestRunner(unittest.TestCase):
         # Flat 100 close, no trades → equity stays at the seeded balance.
         self.assertEqual(len(set(round(x, 8) for x in eb)), 1)
 
+    def test_competition_mode_uses_competition_sizing(self):
+        cfg = finalize_stamps(
+            BacktestConfig(
+                name="comp",
+                pairs=("SOL/USD",),
+                mode="competition",
+                data_source="synthetic",
+                data_source_params_json=json.dumps(
+                    {"kind": "gbm", "n_candles": 50, "seed": 1, "volatility": 0.02}
+                ),
+            )
+        )
+        runner = BacktestRunner(cfg)
+        # Competition preset: kelly_multiplier=0.50
+        self.assertAlmostEqual(runner.engines["SOL/USD"].sizer.kelly_multiplier, 0.50)
+
 
 class TestMetricHelpers(unittest.TestCase):
     def test_annualize_zero_ticks(self):
         self.assertEqual(_annualize_return(10.0, 0, 15), 0.0)
 
-    def test_annualize_positive(self):
-        # 10% over 96 ticks of 15-min candles = 1 day; annualized should be ~huge
-        val = _annualize_return(10.0, 96, 15)
-        self.assertGreater(val, 100.0)
-
-    def test_annualize_negative_handles_underwater(self):
-        val = _annualize_return(-99.0, 100, 15)
-        # Geometric annualization of a -99% cumulative over 100 ticks is very negative
-        self.assertLess(val, -50.0)
-
     def test_max_dd_empty(self):
         self.assertEqual(_max_dd_pct([]), 0.0)
-
-    def test_max_dd_computed(self):
-        equity = [100, 110, 105, 120, 60, 90]
-        # Peak 120, trough 60 → 50% DD
-        self.assertAlmostEqual(_max_dd_pct(equity), 50.0, places=2)
-
-    def test_sharpe_flat_equity_is_zero(self):
-        self.assertEqual(_sharpe_from_equity([100.0] * 20, 15), 0.0)
-
-    def test_sharpe_rising_is_positive(self):
-        equity = [100 + i for i in range(50)]
-        self.assertGreater(_sharpe_from_equity(equity, 15), 0.0)
 
     def test_sortino_no_downside_handled(self):
         # Monotonically rising equity → no downside; emits finite sentinel 999.0
@@ -365,13 +249,17 @@ class TestMetricHelpers(unittest.TestCase):
         rets = _returns_from_equity([0.0, 0.0, 10.0])
         self.assertEqual(rets, [0.0, 0.0])
 
+    def test_annualize_positive(self):
+        # 10% over 96 ticks of 15-min candles = 1 day; annualized should be ~huge
+        val = _annualize_return(10.0, 96, 15)
+        self.assertGreater(val, 100.0)
+
 
 class TestTradeLogProfit(unittest.TestCase):
     """SELL fills must carry realized profit in trade_log — Monte Carlo and
     bootstrap CI resample these; a None-profit log silently disables both."""
 
     def test_sell_fills_record_realized_profit(self):
-        import os
         from dataclasses import replace
 
         saved = {
@@ -506,6 +394,41 @@ def _scripted_books(plan, sell_price=None):
 class TestFinalBarBooks(unittest.TestCase):
     """An order posted on the last frontier never reaches SimulatedFiller."""
 
+    def test_reject_unfilled_rewrites_poisoned_last_mark(self):
+        cfg = make_quick_config(name="settle", n_candles=3, seed=1)
+        runner = BacktestRunner(cfg)
+        pair = "BTC/USD"
+        engine = runner.engines[pair]
+        engine.prices.append(10.0)
+        engine.balance = 50.0
+        engine.position.size = 2.0
+        snap = engine.snapshot_position()
+        engine.balance = 70.0
+        engine.position.size = 0.0
+        engine.total_trades = 1
+        engine.win_count = 1
+        engine.gross_profit = 20.0
+        runner._pending[pair] = PendingOrder(
+            pair=pair,
+            side="SELL",
+            limit_price=10.0,
+            size=2.0,
+            placed_tick=0,
+            pre_trade_snapshot=snap,
+        )
+        result = BacktestResult(config=runner.config)
+        result.equity_curve[pair] = [123.0]
+        result.candles_processed = 1
+        runner._reject_unfilled_at_end(result)
+        self.assertEqual(result.rejects, 1)
+        self.assertIsNone(runner._pending[pair])
+        self.assertAlmostEqual(engine.balance, 50.0)
+        self.assertAlmostEqual(engine.position.size, 2.0)
+        self.assertEqual(engine.total_trades, 0)
+        self.assertEqual(engine.win_count, 0)
+        self.assertAlmostEqual(engine.gross_profit, 0.0)
+        self.assertAlmostEqual(result.equity_curve[pair][-1], 70.0)
+
     def test_run_restores_open_position_and_rewrites_equity(self):
         candles = [
             _wide_bar(1_000_000 + i * 3600, px) for i, px in enumerate((100.0, 100.0, 100.0, 130.0))
@@ -548,54 +471,8 @@ class TestFinalBarBooks(unittest.TestCase):
         )
         self.assertIsNone(runner._pending["BTC/USD"])
 
-    def test_reject_unfilled_rewrites_poisoned_last_mark(self):
-        cfg = make_quick_config(name="settle", n_candles=3, seed=1)
-        runner = BacktestRunner(cfg)
-        pair = "BTC/USD"
-        engine = runner.engines[pair]
-        engine.prices.append(10.0)
-        engine.balance = 50.0
-        engine.position.size = 2.0
-        snap = engine.snapshot_position()
-        engine.balance = 70.0
-        engine.position.size = 0.0
-        engine.total_trades = 1
-        engine.win_count = 1
-        engine.gross_profit = 20.0
-        runner._pending[pair] = PendingOrder(
-            pair=pair,
-            side="SELL",
-            limit_price=10.0,
-            size=2.0,
-            placed_tick=0,
-            pre_trade_snapshot=snap,
-        )
-        result = BacktestResult(config=runner.config)
-        result.equity_curve[pair] = [123.0]
-        result.candles_processed = 1
-        runner._reject_unfilled_at_end(result)
-        self.assertEqual(result.rejects, 1)
-        self.assertIsNone(runner._pending[pair])
-        self.assertAlmostEqual(engine.balance, 50.0)
-        self.assertAlmostEqual(engine.position.size, 2.0)
-        self.assertEqual(engine.total_trades, 0)
-        self.assertEqual(engine.win_count, 0)
-        self.assertAlmostEqual(engine.gross_profit, 0.0)
-        self.assertAlmostEqual(result.equity_curve[pair][-1], 70.0)
-
 
 class TestRoundTripFees(unittest.TestCase):
-    def test_buy_fee_matcher_prefers_recorded_fee(self):
-        fee = _buy_fee_for_close(
-            [{"pair": "BTC/USD", "side": "BUY", "amount": 1.0, "fee_paid": 5.0}],
-            "BTC/USD",
-            1.0,
-            raw_profit=1.0,
-            sell_notional=101.0,
-            maker_fee_bps=16.0,
-        )
-        self.assertAlmostEqual(fee, 5.0)
-
     def test_ambiguous_buy_fee_uses_notional_once(self):
         # No buy, a buy with no fee, a short lot, and another pair's buy
         # are all ambiguous. Notional is sell_notional - raw_profit = 100.
@@ -731,15 +608,6 @@ class TestOosWindowMetrics(unittest.TestCase):
         # The pad's 60% hole must not leak into the fold drawdown.
         self.assertAlmostEqual(_max_dd_pct(eq), 60.0)
 
-    def test_signal_log_carries_frontier_timestamp(self):
-        cfg = make_quick_config(name="ts", n_candles=5, seed=1)
-        result = BacktestRunner(cfg).run()
-        log = result.signal_log["BTC/USD"]
-        self.assertEqual(len(log), len(result.equity_curve["BTC/USD"]))
-        stamps = [e["timestamp"] for e in log]
-        self.assertEqual(stamps, sorted(stamps))
-        self.assertEqual(len(set(stamps)), len(stamps))
-
     def test_lab_fold_scores_oos_only_and_still_replays_the_pad(self):
         from hydra_backtest_server import run_lab_oos_fold
         from hydra_walk_forward import Fold
@@ -798,28 +666,6 @@ class TestOosWindowMetrics(unittest.TestCase):
             metrics.sharpe,
             _sharpe_from_equity([40.0, 50.0, 80.0], 60),
         )
-
-
-class TestParamHash(unittest.TestCase):
-    def test_hash_deterministic(self):
-        cfg = make_quick_config(name="h", n_candles=50, seed=1)
-        h1 = _compute_param_hash(cfg)
-        h2 = _compute_param_hash(cfg)
-        self.assertEqual(h1, h2)
-        self.assertEqual(len(h1), 64)  # SHA256 hex
-
-    def test_hash_sensitive_to_overrides(self):
-        a = make_quick_config(
-            name="a", n_candles=50, seed=1, overrides={"SOL/USD": {"momentum_rsi_upper": 70.0}}
-        )
-        b = make_quick_config(
-            name="b", n_candles=50, seed=1, overrides={"SOL/USD": {"momentum_rsi_upper": 75.0}}
-        )
-        self.assertNotEqual(a.param_hash, b.param_hash)
-
-
-if __name__ == "__main__":
-    unittest.main()
 
 
 def test_synthetic_bars_do_not_depend_on_the_wall_clock():

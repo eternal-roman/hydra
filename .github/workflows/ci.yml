@@ -13,6 +13,35 @@ concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+# Test files by job. A file named in none of these runs in engine-tests, so a
+# new one is never skipped. The job names are required checks on main.
+env:
+  LOGIC: >-
+    tests/test_trend.py
+    tests/test_engine.py
+    tests/test_indicators.py
+    tests/test_quant_rules.py
+    tests/test_decision_cycle.py
+    tests/test_exit_guarantees.py
+    tests/test_position_caps.py
+    tests/test_friction_fee.py
+    tests/test_fill_trueup.py
+    tests/test_guardrails_resilience.py
+    tests/test_money_safety_gates.py
+  BACKTEST: >-
+    tests/test_strategy_lab.py
+    tests/test_backtest_drift.py
+    tests/test_backtest_engine.py
+    tests/test_backtest_metrics.py
+    tests/test_backtest_server.py
+    tests/test_backtest_tool.py
+    tests/test_experiments.py
+    tests/test_history.py
+    tests/test_walk_forward.py
+    tests/test_research_ws.py
+  ADAPTERS: >-
+    tests/test_paper_adapters.py
+
 jobs:
   watermark-gate:
     name: Watermark Gate
@@ -53,211 +82,70 @@ jobs:
   engine-tests:
     name: Engine Tests (Python)
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 30
     strategy:
       matrix:
         python-version: ["3.11", "3.12"]
     steps:
       - uses: actions/checkout@v7
-
       - name: Set up Python ${{ matrix.python-version }}
         uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python-version }}
-
       - name: Install Python dependencies
-        # bcrypt<4.0 — passlib 1.7.4 reads bcrypt.__about__ which was removed in
-        # bcrypt 4.x, triggering AttributeError + fallback-path truncation errors
-        # during hydra_auth init_db() on import. Pin until passlib ships a 1.7.5
-        # (or we migrate off passlib).
         run: pip install -r requirements.txt
-
-      # Execution, then portfolio, then account and companion, then research.
-      # The CI layer test fails if a new test file is not named in one step.
-
-      - name: Run Kraken CLI wrapper tests
-        run: python -m pytest tests/test_kraken_cli.py -q --tb=line
-      - name: Run ExecutionStream health and restart tests
-        run: python -m pytest tests/test_execution_stream.py -q --tb=line
-      - name: Run status gate tests
-        run: python -m pytest tests/test_status_gate.py -q --tb=line
-      - name: Run reconciliation tests
-        run: python -m pytest tests/test_reconciliation.py -q --tb=line
-      - name: Run resume reconciliation tests
-        run: python -m pytest tests/test_resume_reconcile.py tests/test_resume_seed_order.py -q --tb=line
-      - name: Run partial-fill reconciliation tests
-        run: python -m pytest tests/test_partial_fill_reconcile.py -q --tb=line
-      - name: Run stream tests (candle, ticker, balance, book)
-        run: python -m pytest tests/test_candle_stream.py tests/test_ticker_stream.py tests/test_balance_stream.py tests/test_book_stream.py tests/test_candle_finalization.py -q --tb=line
-      - name: Run Kraken REST-floor spacing tests
-        run: python -m pytest tests/test_rest_floor_spacing.py -q --tb=line
-      - name: Run order hygiene tests (one resting order, journal cap)
-        run: python -m pytest tests/test_one_inflight.py tests/test_order_hygiene.py tests/test_journal_trim.py -q --tb=line
-      - name: Run derivatives stream tests
-        run: python -m pytest tests/test_derivatives_stream.py -q --tb=line
-      - name: Run live-execution default-off contract tests
-        run: python -m pytest tests/test_live_execution_default_off.py -q --tb=line
-      - name: Run agent tuner fill tests
-        run: python -m pytest tests/test_agent_tuner_fill.py -q --tb=line
-      - name: Run cross-pair coordinator tests
-        run: python -m pytest tests/test_cross_pair.py -q --tb=line
-      - name: Run order book analyzer tests
-        run: python -m pytest tests/test_order_book.py -q --tb=line
-      - name: Run balance and asset conversion tests
-        run: python -m pytest tests/test_balance.py -q --tb=line
-      - name: Run portfolio covariance tests
-        run: python -m pytest tests/test_covariance.py -q --tb=line
-      - name: Run portfolio-edge tests (bridge drain, auto pairs, relay, trend overlay)
-        run: python -m pytest tests/test_bridge_policy.py tests/test_portfolio_auto.py tests/test_candle_relay.py tests/test_trend_overlay.py -q --tb=line
-      - name: Run pair constants and registry tests
-        run: python -m pytest tests/test_pair_constants.py tests/test_pair_registry.py -q --tb=line
-      - name: Run companion mode-label scrub tests
-        run: python -m pytest tests/test_companion_mode_scrub.py -q --tb=line
-      - name: Run companion compiler tests
-        run: python -m pytest tests/test_companion_compiler.py tests/test_companion_compiler_errors.py -q --tb=line
-      - name: Run companion router, classifier, and memory tests
-        run: python -m pytest tests/test_companion_router.py tests/test_companion_classifier.py tests/test_companion_memory.py -q --tb=line
-      - name: Run companion proposal and live-executor tests
-        run: python -m pytest tests/test_companion_proposals.py tests/test_companion_live_executor.py -q --tb=line
-      - name: Run companion ladder, nudge, rollover, and transcript tests
-        run: python -m pytest tests/test_companion_ladder_watcher.py tests/test_companion_nudges.py tests/test_companion_rollover.py tests/test_companion_clear_transcript.py -q --tb=line
-      - name: Run companion read-only tools and provider tests
-        run: python -m pytest tests/test_companion_tools_readonly.py tests/test_companion_providers.py -q --tb=line
-      - name: Run apex tools tests
-        run: python -m pytest tests/test_apex_tools.py -q --tb=line
-      - name: Run experiment store tests
-        run: python -m pytest tests/test_experiments.py -q --tb=line
-      - name: Run agent, config, registry, and auth tests
-        run: python -m pytest tests/test_agent_balance_history.py tests/test_agent_journal_persistence.py tests/test_agent_rm_features_wiring.py tests/test_agent_snapshot_migration_integration.py tests/test_auth.py tests/test_account_hardening.py tests/test_first_run.py tests/test_profiles.py tests/test_config.py tests/test_rm_features.py tests/test_ws_token_files.py tests/test_platform_paths.py tests/test_paper_state_isolation.py tests/test_secret_file_gate.py tests/test_watermark_gate.py tests/test_ci_layers.py -q --tb=line
-      - name: Run brain prompt, tax, model, and heartbeat advisory tests
-        run: python -m pytest tests/test_brain_rm_features_prompt.py tests/test_brain_tax_friction.py tests/test_brain_tool_use.py tests/test_brain_model_effort.py tests/test_brain_heartbeat_advisory.py -q --tb=line
-      - name: Run research-surface tests (S3 and heartbeat, no order path)
-        run: python -m pytest tests/test_s3_shadow.py tests/test_s3_signal.py tests/test_heartbeat_surface.py tests/test_mcp.py -q --tb=line
-      - name: Verify runtime modules import cleanly
+      - name: Every test file the other jobs do not name
         run: |
-          python -c "import hydra_engine"
-          python -c "import hydra_tuner"
-          python -c "import hydra_brain"
-          python -c "import hydra_derivatives_stream"
-          python -c "import hydra_quant_rules"
-          python -c "import hydra_agent"
-          python -c "import hydra_flywheel"
-          python -c "import hydra_history_store"
-          python -c "import hydra_backtest"
-
-      - name: Run live-execution harness (smoke + mock)
+          skip=""
+          for f in $LOGIC $BACKTEST $ADAPTERS; do test -f "$f"; skip="$skip --ignore=$f"; done
+          python -m pytest tests -q -n auto --tb=short $skip
+      - name: Order-path harness
         run: |
           python tests/live_harness/harness.py --mode smoke
           python tests/live_harness/harness.py --mode mock
-
-      - name: Run engine synthetic demo
+      - name: Engine demo
         run: python hydra_engine.py
-      # Last in this job: installing heartbeat adds packages, and no earlier
-      # step should run with them.
-      # The heartbeat and s3bounce sub-packages carry their own suites, which
-      # CI never ran (audit L17). Heartbeat needs its own deps (requests,
-      # pyarrow), so it is installed here rather than added to requirements.txt.
-      - name: Install heartbeat package
-        run: pip install -e heartbeat
-      - name: Run heartbeat package tests
-        run: python -m pytest heartbeat/tests -q --tb=line
-      - name: Run s3bounce package tests
-        run: python -m pytest s3bounce/tests -q --tb=line
+      # Last: the heartbeat brings packages no other step may depend on.
+      - name: Heartbeat package tests
+        run: |
+          pip install -e heartbeat
+          python -m pytest heartbeat/tests -q -n auto --tb=short
 
   logic-tests:
     name: Logic Tests (Python)
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 20
     strategy:
       matrix:
         python-version: ["3.11", "3.12"]
     steps:
       - uses: actions/checkout@v7
-
       - name: Set up Python ${{ matrix.python-version }}
         uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python-version }}
-
       - name: Install Python dependencies
         run: pip install -r requirements.txt
-
-      # Product layer: indicators, Wilder, and trading rules.
-
-      - name: Run engine test suite
-        run: python -m pytest tests/test_engine.py -q --tb=line
-      - name: Run engine CVD divergence tests
-        run: python -m pytest tests/test_engine_cvd.py -q --tb=line
-      - name: Run engine audit fixes
-        run: python -m pytest tests/test_engine_audit_fixes.py -q --tb=line
-      - name: Run self-tuning parameter tests
-        run: python -m pytest tests/test_tuner.py -q --tb=line
-      - name: Run Wilder smoothing reference tests
-        run: python -m pytest tests/test_wilder_reference.py -q --tb=line
-      - name: Run quant rules R1-R10 tests
-        run: python -m pytest tests/test_quant_rules.py -q --tb=line
-      - name: Run trading-mechanics tests (exit, caps, true-up, Kelly, warmup, hold-through)
-        run: python -m pytest tests/test_exit_guarantees.py tests/test_position_caps.py tests/test_fill_trueup.py tests/test_kelly_edge.py tests/test_warmup_unified.py tests/test_hold_through.py -q --tb=line
-      - name: Run money-safety gate tests (market reject, throttle, CB boundary, paper refusal)
-        run: python -m pytest tests/test_money_safety_gates.py -q --tb=line
-      - name: Run go-live invariant tests
-        run: python -m pytest tests/test_go_live_invariants.py -q --tb=line
-      - name: Run breaker, guardrail, and verdict tests
-        run: python -m pytest tests/test_breaker_capital_flows.py tests/test_guardrails_resilience.py tests/test_phantom_halt_release.py tests/test_decision_cycle.py tests/test_llm_verdict_merge.py tests/test_brain_free_execution.py tests/test_ai_cost_size.py tests/test_buy_limit_offset.py -q --tb=line
-      - name: Import indicator and quant modules
-        run: |
-          python -c "import hydra_engine"
-          python -c "import hydra_quant_rules"
-
-      - name: Run go-live plumbing gates
-        run: |
-          python scripts/go_live_gates.py --invariants-only
-          if [ -f hydra_history.sqlite ]; then
-            python scripts/go_live_gates.py
-          else
-            echo "No operator hydra_history.sqlite in this checkout. The 90d archive matrix was not run. The invariant check above did run."
-          fi
+      - name: Trading rules
+        run: python -m pytest $LOGIC -q -n auto --tb=short
 
   backtest-sqlite:
     name: Backtest SQLite (Python)
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 20
     strategy:
       matrix:
         python-version: ["3.11", "3.12"]
     steps:
       - uses: actions/checkout@v7
-
       - name: Set up Python ${{ matrix.python-version }}
         uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python-version }}
-
       - name: Install Python dependencies
         run: pip install -r requirements.txt
-
-      # Product layer: backtest truth and the SQLite history store.
-
-      - name: Run backtest engine tests
-        run: python -m pytest tests/test_backtest_engine.py -q --tb=line
-      - name: Run backtest drift regression
-        run: python -m pytest tests/test_backtest_drift.py -q --tb=line
-      - name: Run backtest metrics tests
-        run: python -m pytest tests/test_backtest_metrics.py -q --tb=line
-      - name: Run backtest server tests
-        run: python -m pytest tests/test_backtest_server.py -q --tb=line
-      - name: Run backtest tool-use dispatcher tests
-        run: python -m pytest tests/test_backtest_tool.py -q --tb=line
-      - name: Run history store, walk-forward, tape, and sqlite source tests
-        run: python -m pytest tests/test_history_store.py tests/test_history_store_migrations.py tests/test_walk_forward.py tests/test_walk_forward_folds.py tests/test_wilcoxon.py tests/test_tape_capture.py tests/test_backtest_sqlite_source.py tests/test_research_ws.py tests/test_research_params_current.py tests/test_bootstrap_history.py tests/test_refresh_history.py -q --tb=line
-      - name: Run flywheel, friction, and demo-mode tests
-        run: python -m pytest tests/test_flywheel.py tests/test_friction_fee.py tests/test_demo_mode.py -q --tb=line
-      - name: Run grok paper emulation tests
-        run: python -m pytest tests/test_grok_paper_emulation.py tests/test_grok_paper_ledger.py tests/test_grok_paper_walk.py -q --tb=line
-      - name: Import history store and backtest modules
-        run: |
-          python -c "import hydra_history_store"
-          python -c "import hydra_backtest"
+      - name: Backtests, history store and strategy lab
+        run: python -m pytest $BACKTEST -q -n auto --tb=short
 
   cex-adapters:
     name: CEX Adapters (Python)
@@ -268,22 +156,15 @@ jobs:
         python-version: ["3.11", "3.12"]
     steps:
       - uses: actions/checkout@v7
-
       - name: Set up Python ${{ matrix.python-version }}
         uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python-version }}
-
       - name: Install Python dependencies
         run: pip install -r requirements.txt
-
-      # Paper only. These steps must not read a real exchange key.
-
-      - name: Kraken paper adapter (no auth)
-        run: python -m pytest tests/test_kraken_paper_adapter.py -q --tb=short
-
-      - name: Coinbase paper adapter (no auth)
-        run: python -m pytest tests/test_coinbase_paper_adapter.py -q --tb=short
+      # Paper only. These must not read a real exchange key.
+      - name: Paper adapters
+        run: python -m pytest $ADAPTERS -q -n auto --tb=short
 
   dashboard-build:
     name: Dashboard Build (Node)
@@ -297,13 +178,8 @@ jobs:
         with:
           node-version: "22"
 
-      # `npm ci`, not `npm install`: install RE-RESOLVES from the package.json
-      # ranges, so a stale or internally inconsistent package-lock.json still
-      # builds green and CI can never detect it. That is exactly how a
-      # react-without-react-dom bump could have gone green here while
-      # `npm run dev` threw "Incompatible React versions" — the lockfile was
-      # incoherent but install quietly re-resolved past it. `npm ci` installs
-      # the lockfile verbatim and fails if it disagrees with package.json.
+      # `npm ci` fails when the lockfile disagrees with package.json; `npm
+      # install` would quietly resolve past it.
       - name: Install dependencies
         working-directory: dashboard
         run: npm ci

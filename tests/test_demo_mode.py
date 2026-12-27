@@ -9,12 +9,9 @@ from __future__ import annotations
 import atexit
 import os
 import shutil
-import sys
 import tempfile
 import unittest
 from unittest import mock
-
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 # Isolate auth DB so import side-effects never touch the operator DB.
 # Use a real temp dir (auto-cleaned) — never leave tests/_demo_tmp in the tree.
@@ -179,7 +176,3 @@ class TestDemoMode(unittest.TestCase):
         usd = dash.get("balance_usd") or {}
         self.assertEqual(usd.get("assets") or [], [])
         self.assertEqual(float(usd.get("total_usd") or 0), 0.0)
-
-
-if __name__ == "__main__":
-    unittest.main()

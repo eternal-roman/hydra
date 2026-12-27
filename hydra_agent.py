@@ -77,11 +77,11 @@ from hydra_engine import (
     HydraEngine,
     OrderBookAnalyzer,
     PositionSizer,
+    Strategy,
     is_entry_veto,
     is_protected_flatten_reason,
-    session_confidence_delta,
 )
-from hydra_tuner import ParameterTracker
+from hydra_tuner import load_params, reset_params as reset_saved_params
 
 try:
     from hydra_brain import HydraBrain
@@ -266,55 +266,43 @@ def state_dir_for_mode(paper: bool) -> str:
 
 
 PREFERENCES_FILE = "hydra_preferences.json"
-# The Settings dial. 0 is off. A number in this range sells the open book
-# and blocks new buys once the book is that far under its peak.
-DRAWDOWN_LIMIT_MIN = 5.0
-DRAWDOWN_LIMIT_MAX = 50.0
+# The Settings dial: how much of a pair's book the trend may commit at normal
+# volatility. It scales return and drawdown together (research/EVIDENCE.md).
+POSITION_CAP_MIN = 10.0
+POSITION_CAP_MAX = 95.0
 
 
-def parse_drawdown_limit(value: Any) -> Optional[float]:
-    """A Settings drawdown limit, or None when it is off.
-
-    Missing, zero, and non-numeric values are off. A number outside
-    5–50 is rejected (None) so a bad payload cannot pick a limit the
-    dial does not offer.
-    """
+def parse_position_cap(value: Any) -> Optional[float]:
+    """A Settings position cap in percent, or None for the mode's preset."""
     if value is None or isinstance(value, bool) or value == "":
         return None
     try:
         pct = float(value)
     except (TypeError, ValueError):
         return None
-    if not math.isfinite(pct) or pct <= 0:
-        return None
-    pct = float(round(pct))
-    if pct < DRAWDOWN_LIMIT_MIN or pct > DRAWDOWN_LIMIT_MAX:
-        return None
-    return pct
+    return pct if POSITION_CAP_MIN <= pct <= POSITION_CAP_MAX else None
 
 
 def load_trading_prefs(directory: str) -> Dict[str, Any]:
-    """Cancel-on-exit and the drawdown limit. Both default off."""
-    prefs: Dict[str, Any] = {"cancel_orders_on_exit": False, "drawdown_limit_pct": None}
-    path = os.path.join(directory, PREFERENCES_FILE)
+    """The saved Settings dials. A missing or unreadable file means defaults."""
     try:
-        with open(path, encoding="utf-8") as f:
+        with open(os.path.join(directory, PREFERENCES_FILE), encoding="utf-8") as f:
             raw = json.load(f)
-    except (OSError, json.JSONDecodeError, UnicodeError):
-        return prefs
+    except (OSError, ValueError):
+        raw = None
     if not isinstance(raw, dict):
-        return prefs
-    prefs["cancel_orders_on_exit"] = raw.get("cancel_orders_on_exit") is True
-    prefs["drawdown_limit_pct"] = parse_drawdown_limit(raw.get("drawdown_limit_pct"))
-    return prefs
+        raw = {}
+    if raw.get("drawdown_limit_pct"):
+        print(
+            "  [HYDRA] A saved drawdown limit was ignored: Hydra has no drawdown "
+            "kill switch. The position cap in Settings sets how much is at risk."
+        )
+    return {"position_cap_pct": parse_position_cap(raw.get("position_cap_pct"))}
 
 
 def save_trading_prefs(directory: str, prefs: Dict[str, Any]) -> Dict[str, Any]:
-    """Atomic write of the two trading limits. Returns what was stored."""
-    body = {
-        "cancel_orders_on_exit": prefs.get("cancel_orders_on_exit") is True,
-        "drawdown_limit_pct": parse_drawdown_limit(prefs.get("drawdown_limit_pct")),
-    }
+    """Atomic write of the Settings dials. Returns what was stored."""
+    body = {"position_cap_pct": parse_position_cap(prefs.get("position_cap_pct"))}
     os.makedirs(directory, exist_ok=True)
     path = os.path.join(directory, PREFERENCES_FILE)
     tmp = path + ".tmp"
@@ -416,27 +404,22 @@ def resting_order_decision(
     resting_side: Optional[str],
     desired_action: str,
     *,
-    buy_blocked: bool = False,
     entry_veto: bool = False,
 ) -> str:
     """One working order per pair.
 
     ``place`` when nothing is resting. ``skip`` for same-side or an
     ordinary HOLD. ``cancel`` for the opposite side, and also for a
-    resting BUY when the portfolio halt is on or the new HOLD is an
-    entry veto. A resting SELL is not cancelled by a HOLD, and a
-    forbidden BUY does not cancel a working exit. Nothing new is
-    placed on the cancel tick.
+    resting BUY when the new HOLD is an entry veto. A resting SELL is not
+    cancelled by a HOLD. Nothing new is placed on the cancel tick.
     """
     side = (resting_side or "").strip().upper()
     want = (desired_action or "HOLD").strip().upper()
     if side not in ("BUY", "SELL"):
         return "place"
-    if side == "BUY" and (buy_blocked or (want == "HOLD" and entry_veto)):
+    if side == "BUY" and want == "HOLD" and entry_veto:
         return "cancel"
     if want not in ("BUY", "SELL") or want == side:
-        return "skip"
-    if want == "BUY" and buy_blocked:
         return "skip"
     return "cancel"
 
@@ -458,18 +441,13 @@ def _apply_buy_limit_offset(pair: str, bid: float, regime: Optional[str]) -> tup
     return float(formatted), bps
 
 
-def _is_halt_flatten(state: dict) -> bool:
-    """True when this signal is the circuit-breaker's inventory flatten.
-
-    R10 and a brain OVERRIDE must not turn it into HOLD. The breaker
-    already decided the book is past the loss limit; a stale funding
-    print is not a reason to keep the position.
-    """
+def _is_protected_flatten(state: dict) -> bool:
+    """A SELL the rails already decided. Rules and the LLM may not hold it."""
     sig = state.get("signal") if isinstance(state, dict) else None
-    if not isinstance(sig, dict):
-        return False
-    return str(sig.get("action") or "") == "SELL" and str(sig.get("reason") or "").startswith(
-        "HALT FLATTEN"
+    return (
+        isinstance(sig, dict)
+        and str(sig.get("action") or "") == "SELL"
+        and is_protected_flatten_reason(sig.get("reason"))
     )
 
 
@@ -527,18 +505,12 @@ class HydraAgent:
         # overwritten to exchange tradable USD and must not be the yardstick.
         self._constructor_balance_split = float(initial_balance) / max(1, len(pairs))
         self._competition_start_balance = None  # Set once on first start, persisted across resumes
-        # Portfolio-level drawdown: a coordinated dip across every pair, which
-        # the per-engine breakers each see only a share of. Measured on the
-        # engine books (_books_equity_usd), the same thing the backtest sums.
+        # Portfolio drawdown, measured on the engine books (_books_equity_usd).
+        # Reported, never acted on: nothing sells or stops buying because of it.
         # Persisted across --resume.
         self._portfolio_peak_usd: float = 0.0
         self._portfolio_max_drawdown_pct: float = 0.0
         self._portfolio_current_drawdown_pct: float = 0.0
-        # PR-B / B4: portfolio-level BUY halt when current DD ≥ 15%. SELL
-        # always allowed (exit guarantee). Sticky until the operator reset;
-        # the flag itself is saved with the snapshot.
-        self._portfolio_buy_halted: bool = False
-        self.PORTFOLIO_CIRCUIT_BREAKER_PCT: float = 15.0
         self.interval = interval_seconds
         self.duration = duration_seconds
         self.mode = mode
@@ -570,7 +542,6 @@ class HydraAgent:
         # hydra_params_<pair>.json beside the live ones — the next live
         # --resume then restored the paper books over real positions.
         self._snapshot_dir = state_dir_for_mode(self.paper)
-        self._completed_trades_since_update = 0  # Counter for tuner update cadence
         self._last_brain_candle_ts: Dict[
             str, float
         ] = {}  # Per-pair: last candle timestamp brain evaluated
@@ -610,22 +581,9 @@ class HydraAgent:
         # Sizing config based on mode
         sizing = SIZING_COMPETITION if mode == "competition" else SIZING_CONSERVATIVE
 
-        # Self-tuning parameter trackers (one per pair). Same directory as the
-        # snapshot, so paper tuning never writes the live params files.
-        self.trackers: Dict[str, ParameterTracker] = {}
-        for pair in pairs:
-            tracker = ParameterTracker(pair=pair, save_dir=self._snapshot_dir)
-            if reset_params:
-                tracker.reset()
-                print(f"  [TUNER] Reset learned params for {pair}")
-            self.trackers[pair] = tracker
-
-        # One engine per pair — apply tuned params if available.
-        # Trading limits default off: a missing preferences file does not
-        # sell the book on a dip and does not cancel orders on exit.
+        # One engine per pair. Paper settings live in the paper directory.
         self._trading_prefs = load_trading_prefs(self._snapshot_dir)
-        self.cancel_orders_on_exit = self._trading_prefs["cancel_orders_on_exit"] is True
-        self.drawdown_limit_pct = self._trading_prefs["drawdown_limit_pct"]
+        self._preset_position_cap = float(sizing["max_position_pct"])
         self.engines: Dict[str, HydraEngine] = {}
         for pair in pairs:
             # Volatility thresholds are now adaptive (multiplier on median
@@ -637,28 +595,14 @@ class HydraAgent:
                 sizing=sizing,
                 candle_interval=candle_interval,
             )
-            self.engines[pair].circuit_breaker_pct = self.drawdown_limit_pct
-            # Apply any previously learned tuned params
-            tuned = self.trackers[pair].get_tunable_params()
-            self.engines[pair].apply_tuned_params(tuned)
-            if self.trackers[pair].update_count > 0:
-                print(
-                    f"  [TUNER] {pair}: loaded tuned params (update #{self.trackers[pair].update_count})"
-                )
+            # Hourly entries did not clear fees on 9 years of tape, so a pair
+            # waits for its daily trend.
+            self.engines[pair].intraday_entries = False
+            if reset_params:
+                reset_saved_params(pair, self._snapshot_dir)
+            self.engines[pair].apply_tuned_params(load_params(pair, self._snapshot_dir))
 
-        # ─── S3 bounce signal surface (s3bounce package via hydra_s3) ───
-        # Read-only signal input + env-gated shadow strategy; any init
-        # failure leaves the agent unaffected (surface stays absent).
-        # Kill switch: HYDRA_S3_DISABLED=1 (read per call inside adapter).
-        self.s3 = None
-        try:
-            from hydra_s3 import S3Adapter
-
-            self.s3 = S3Adapter(list(pairs), interval_min=candle_interval)
-            if self.s3.asset_by_pair:
-                print(f"  [S3] signal surface active for {sorted(self.s3.asset_by_pair)}")
-        except Exception as e:
-            print(f"  [WARN] S3 surface unavailable: {e}")
+        self._apply_position_cap()
 
         # ─── Heartbeat P(up) read-only surface (separate `heartbeat run`) ──
         # Polls status files; NO order path. Kill: HYDRA_HEARTBEAT_SURFACE=0.
@@ -901,7 +845,8 @@ class HydraAgent:
         # Restore from snapshot if requested (never in offline --demo).
         if resume and not self.demo:
             self._load_snapshot()
-        self._announce_trading_prefs()
+        cap = self._trading_prefs_payload()["position_cap_pct"]
+        print(f"  [HYDRA] Position cap {cap:g}% of each pair's book (Settings).")
 
         # Merge the on-disk rolling journal into self.order_journal regardless
         # of --resume. The snapshot only holds the last 200 entries; the
@@ -924,92 +869,22 @@ class HydraAgent:
 
         # Graceful shutdown. SIGBREAK is Windows CTRL_BREAK_EVENT, which the
         # dashboard sends to an agent it started (TerminateProcess would skip
-        # cancelling resting orders and flushing the snapshot).
+        # flushing the snapshot).
         sig.signal(sig.SIGINT, self._handle_shutdown)
         sig.signal(sig.SIGTERM, self._handle_shutdown)
         if hasattr(sig, "SIGBREAK"):
             sig.signal(sig.SIGBREAK, self._handle_shutdown)
 
-    def _active_drawdown_limit(self) -> Optional[float]:
-        """The operator's drawdown limit, or None when that sell is off.
-
-        A shell that never loaded preferences (the breaker tests) keeps
-        PORTFOLIO_CIRCUIT_BREAKER_PCT. The live agent always sets
-        drawdown_limit_pct, and None there means off.
-        """
-        if "drawdown_limit_pct" in self.__dict__:
-            return parse_drawdown_limit(self.drawdown_limit_pct)
-        raw = getattr(self, "PORTFOLIO_CIRCUIT_BREAKER_PCT", 15.0)
-        parsed = parse_drawdown_limit(raw)
-        if parsed is not None:
-            return parsed
-        try:
-            pct = float(raw)
-        except (TypeError, ValueError):
-            return None
-        if math.isfinite(pct) and pct > 0:
-            return pct
-        return None
-
-    def _apply_drawdown_limit(self) -> None:
-        """Push the saved limit onto every engine.
-
-        Off clears a halt the old 15% rule left behind, so resume does
-        not sell the book after the operator turned the limit off.
-        Test shells that never set drawdown_limit_pct are left alone.
-        """
-        if "drawdown_limit_pct" not in self.__dict__:
-            return
-        limit = self._active_drawdown_limit()
-        self.drawdown_limit_pct = limit
-        cleared = False
+    def _apply_position_cap(self) -> None:
+        """Push the Settings cap (or the mode's preset) onto every engine."""
+        pct = self._trading_prefs.get("position_cap_pct")
         for eng in self.engines.values():
-            lock = getattr(eng, "_breaker_lock", None)
-            if lock is not None:
-                with lock:
-                    eng.circuit_breaker_pct = limit
-                    if limit is None and getattr(eng, "halted", False):
-                        eng.halted = False
-                        eng.halt_reason = ""
-                        eng._halt_from_unfilled_buy = False
-                        cleared = True
-            else:
-                eng.circuit_breaker_pct = limit
-                if limit is None and getattr(eng, "halted", False):
-                    eng.halted = False
-                    eng.halt_reason = ""
-                    eng._halt_from_unfilled_buy = False
-                    cleared = True
-        if limit is None:
-            if self._portfolio_buy_halted:
-                cleared = True
-            self._portfolio_buy_halted = False
-        else:
-            self.PORTFOLIO_CIRCUIT_BREAKER_PCT = float(limit)
-        if cleared:
-            print(
-                "  [HYDRA] Drawdown limit is off — saved halt cleared. "
-                "A dip does not sell the book."
+            eng.sizer.max_position_pct = (
+                pct / 100.0 if pct is not None else self._preset_position_cap
             )
-
-    def _announce_trading_prefs(self) -> None:
-        if "drawdown_limit_pct" not in self.__dict__:
-            return
-        limit = self._active_drawdown_limit()
-        if limit is None:
-            print("  [HYDRA] Drawdown limit off. A dip does not sell the book or block buys.")
-        else:
-            print(
-                f"  [HYDRA] Drawdown limit {limit:.0f}%. At that loss the open book "
-                "is sold and new buys stop."
-            )
-        if getattr(self, "cancel_orders_on_exit", False):
-            print("  [HYDRA] Exit will cancel resting orders.")
-        else:
-            print("  [HYDRA] Exit leaves resting orders working.")
 
     def _handle_save_trading_prefs(self, payload: dict) -> dict:
-        """Settings write. Takes effect on the next tick and the next exit."""
+        """Settings write. Sizes the next entry or 30-day re-size."""
         import hydra_auth
 
         jwt_token = payload.get("jwt")
@@ -1021,76 +896,57 @@ class HydraAgent:
         caller = hydra_auth.get_user(user_info.get("sub") or "")
         if not caller:
             return {"success": False, "error": "User not found"}
-        cancel = payload.get("cancel_orders_on_exit") is True
-        raw_limit = payload.get("drawdown_limit_pct")
-        if raw_limit in (None, "", False, 0, 0.0):
-            limit = None
-        else:
-            limit = parse_drawdown_limit(raw_limit)
-            if limit is None:
-                return {
-                    "success": False,
-                    "error": "Drawdown limit must be from 5 to 50, or off",
-                }
-        if getattr(self, "demo", False):
-            # Demo never writes to disk (would touch .hydra-paper/).
-            saved = {
-                "cancel_orders_on_exit": cancel,
-                "drawdown_limit_pct": parse_drawdown_limit(limit),
+        raw_cap = payload.get("position_cap_pct")
+        cap = parse_position_cap(raw_cap)
+        if raw_cap is not None and cap is None:
+            return {
+                "success": False,
+                "error": f"Position cap must be from {POSITION_CAP_MIN:.0f} to {POSITION_CAP_MAX:.0f}",
             }
-        else:
+        saved = {"position_cap_pct": cap}
+        if not getattr(self, "demo", False):  # demo never writes to disk
             try:
-                saved = save_trading_prefs(
-                    self._snapshot_dir,
-                    {"cancel_orders_on_exit": cancel, "drawdown_limit_pct": limit},
-                )
+                saved = save_trading_prefs(self._snapshot_dir, saved)
             except OSError as e:
-                return {"success": False, "error": f"Could not save trading limits: {e}"}
-        self.cancel_orders_on_exit = saved["cancel_orders_on_exit"]
-        self.drawdown_limit_pct = saved["drawdown_limit_pct"]
+                return {"success": False, "error": f"Could not save the position cap: {e}"}
         self._trading_prefs = saved
-        self._apply_drawdown_limit()
-        self._announce_trading_prefs()
+        self._apply_position_cap()
         bc = getattr(self, "broadcaster", None)
         latest = getattr(bc, "latest_state", None)
         if isinstance(latest, dict) and latest:
-            latest["trading_prefs"] = dict(saved)
-        return {"success": True, **saved}
+            latest["trading_prefs"] = self._trading_prefs_payload()
+        return {"success": True, **self._trading_prefs_payload()}
 
-    def _finalize_exchange_orders_on_exit(self) -> None:
-        """Apply exit order policy once on clean shutdown or normal loop exit.
+    def _trading_prefs_payload(self) -> Dict[str, Any]:
+        """The cap in force, and whether the operator set it."""
+        cap = self._trading_prefs.get("position_cap_pct")
+        preset = self._preset_position_cap
+        return {
+            "position_cap_pct": cap if cap is not None else round(preset * 100.0, 2),
+            "position_cap_custom": cap is not None,
+        }
 
-        When ``cancel_orders_on_exit`` is on, cancel all open orders.
-        When it is off, disarm Kraken's server-side Dead Man's Switch
-        (``cancel_after(0)``) so Kraken does not cancel resting orders after
-        the loop stops refreshing the timer. Paper/demo never touch the
-        exchange book.
+    def _disarm_dead_mans_switch(self) -> None:
+        """Clean exit: stop Kraken's timer so it does not cancel resting orders.
+
+        Hydra never cancels orders because it is exiting. Paper and demo have
+        no exchange book.
         """
-        if self.paper or getattr(self, "_exit_orders_finalized", False):
+        if self.paper or getattr(self, "_dms_disarmed", False):
             return
-        self._exit_orders_finalized = True
-        if getattr(self, "cancel_orders_on_exit", False):
-            try:
-                result = KrakenCLI.cancel_all()
-                if isinstance(result, dict) and "error" in result:
-                    print(f"  [HYDRA] Cancel-all error: {result['error']}")
-                else:
-                    print("  [HYDRA] All open orders cancelled.")
-            except Exception as e:
-                print(f"  [HYDRA] Cancel-all failed: {e}")
-        else:
-            try:
-                result = KrakenCLI.cancel_after(0)
-                if isinstance(result, dict) and "error" in result:
-                    print(f"  [HYDRA] Dead-man switch disarm error: {result['error']}")
-            except Exception as e:
-                print(f"  [HYDRA] Dead-man switch disarm failed: {e}")
-            print("  [HYDRA] Resting orders left working. Cancel on exit is off.")
+        self._dms_disarmed = True
+        try:
+            result = KrakenCLI.cancel_after(0)
+            if isinstance(result, dict) and "error" in result:
+                print(f"  [HYDRA] Dead-man switch disarm error: {result['error']}")
+        except Exception as e:
+            print(f"  [HYDRA] Dead-man switch disarm failed: {e}")
+        print("  [HYDRA] Resting orders left working.")
 
     def _handle_shutdown(self, signum, frame):
         print("\n\n  [HYDRA] Shutdown signal received. Flushing snapshot...\n")
         self.running = False
-        self._finalize_exchange_orders_on_exit()
+        self._disarm_dead_mans_switch()
         # Tear down all WS stream subprocesses
         for stream, label in [
             (self.execution_stream, "ExecutionStream"),
@@ -1289,15 +1145,6 @@ class HydraAgent:
         if os.environ.get("HYDRA_RM_FEATURES_DISABLED") != "1":
             self._add_rm_features(pair, engine, quant_indicators)
 
-        # v2.30: S3 bounce signal surface (read-only; R10 tracks a fixed
-        # whitelist so this nested block can never trip the blackout).
-        # getattr: harness/test stubs construct agents without full init.
-        s3 = getattr(self, "s3", None)
-        if s3 is not None:
-            s3_block = s3.indicator_block(pair)
-            if s3_block:
-                quant_indicators["s3"] = s3_block
-
         # Heartbeat P(up) surface (read-only; nested → R10-safe). Present
         # even on HOLD ticks so the dashboard can show live probabilities.
         hb = getattr(self, "heartbeat_surface", None)
@@ -1407,14 +1254,6 @@ class HydraAgent:
 
     # ─── Session snapshot (atomic JSON; resumable across runs) ─────────────
 
-    @staticmethod
-    def _should_block_buy_for_portfolio_dd(
-        portfolio_buy_halted: bool,
-        action: str,
-    ) -> bool:
-        """PR-B / B4: portfolio circuit breaker blocks BUY only."""
-        return bool(portfolio_buy_halted) and str(action).upper() == "BUY"
-
     def _resting_entry(self, pair: str) -> Optional[Dict[str, Any]]:
         """Most recent non-terminal order for `pair`, or None."""
         want = (pair or "").upper()
@@ -1437,14 +1276,9 @@ class HydraAgent:
         resting = self._resting_entry(pair)
         if resting is None:
             return False
-        halt_on = bool(getattr(self, "_portfolio_buy_halted", False))
-        blocked = (
-            halt_on and str(resting.get("side") or "").upper() == "BUY"
-        ) or self._should_block_buy_for_portfolio_dd(halt_on, desired_action)
         decision = resting_order_decision(
             resting.get("side"),
             desired_action,
-            buy_blocked=blocked,
             entry_veto=is_entry_veto(desired_action, reason),
         )
         if decision == "place":
@@ -1480,8 +1314,6 @@ class HydraAgent:
             if eng is not None and isinstance(snap, dict):
                 try:
                     eng.restore_position(snap)
-                    if str(side or "").upper() == "BUY":
-                        eng.release_unfilled_buy_halt()
                 except Exception as e:
                     print(f"  [INFLIGHT] {pair}: paper cancel rollback failed: {e}")
             lifecycle = entry.setdefault("lifecycle", {})
@@ -1691,10 +1523,6 @@ class HydraAgent:
             "portfolio_drawdown": {
                 "peak_usd": getattr(self, "_portfolio_peak_usd", 0.0),
                 "max_pct": getattr(self, "_portfolio_max_drawdown_pct", 0.0),
-                # The halt itself. `max_pct` is a record that never falls,
-                # so reading the halt back from it re-armed on every resume
-                # after an operator reset.
-                "buy_halted": bool(getattr(self, "_portfolio_buy_halted", False)),
                 # What `peak_usd` measures. Without it the peak is from the
                 # whole-account era and cannot be compared to engine books.
                 "basis": PORTFOLIO_DD_BASIS,
@@ -1900,63 +1728,18 @@ class HydraAgent:
                 pdd = {}
 
             def _pdd_number(key: str) -> float:
-                # An unreadable number is 0. It must not raise past the halt
-                # flag below and drop a saved halt.
                 try:
                     value = float(pdd.get(key, 0.0))
                 except (TypeError, ValueError):
                     return 0.0
                 return value if math.isfinite(value) and value > 0 else 0.0
 
-            reset_asked = os.environ.get("HYDRA_RESET_CIRCUIT_BREAKER") == "1"
-            limit = self._active_drawdown_limit()
-            if reset_asked:
-                print(
-                    "  [HYDRA] HYDRA_RESET_CIRCUIT_BREAKER=1 is set: every saved "
-                    "halt is cleared on this start AND on each later start while "
-                    "it stays set. Unset it once this start has cleared the halt."
-                )
             self._portfolio_max_drawdown_pct = _pdd_number("max_pct")
-            if pdd.get("basis") == PORTFOLIO_DD_BASIS:
-                self._portfolio_peak_usd = _pdd_number("peak_usd")
-                halted = pdd.get("buy_halted") is True
-            else:
-                # Written before the halt flag and the basis were saved.
-                # That peak is whole-account dollars: against engine books
-                # it reads as an instant breach, so the peak restarts at the
-                # first equity note. The halt is read the old way, from the
-                # record, and stays until the operator reset; an upgrade
-                # never clears a halt by itself.
-                self._portfolio_peak_usd = 0.0
-                halted = limit is not None and self._portfolio_max_drawdown_pct >= limit
-            if limit is None:
-                halted = False
-            # `max_pct` is a record that never falls. Arming resume on it
-            # re-halted every later start after a reset, even at a new
-            # equity peak; the saved flag is what carries the halt now.
-            if halted and reset_asked:
-                print(
-                    f"  [HYDRA] Portfolio circuit breaker CLEARED by "
-                    f"HYDRA_RESET_CIRCUIT_BREAKER=1 (recorded max DD "
-                    f"{self._portfolio_max_drawdown_pct:.2f}%). New drawdown "
-                    f"epoch: the peak restarts at current engine-book equity; "
-                    f"the recorded max stays. BUYs are blocked again {limit:.0f}% "
-                    f"below the new peak."
-                )
-                halted = False
-                # Kept, the old peak re-armed on the first tick: the books
-                # are still 15% under it and blocked BUYs cannot recover.
-                self._portfolio_peak_usd = 0.0
-            elif halted:
-                print(
-                    f"  [HYDRA] RESUMED WITH PORTFOLIO BUY HALT ACTIVE — "
-                    f"recorded max DD {self._portfolio_max_drawdown_pct:.2f}%. "
-                    f"New BUYs blocked portfolio-wide; SELL "
-                    f"still allowed. Set HYDRA_RESET_CIRCUIT_BREAKER=1 to "
-                    f"clear once reviewed."
-                )
-            self._portfolio_buy_halted = halted
-            self._apply_drawdown_limit()
+            # A peak without the basis mark is whole-account dollars and
+            # cannot be compared to engine books: it restarts.
+            self._portfolio_peak_usd = (
+                _pdd_number("peak_usd") if pdd.get("basis") == PORTFOLIO_DD_BASIS else 0.0
+            )
             # Carry the persisted userref floor into _userref_counter. The
             # _reseed_userref_from_history() call in __init__ will raise it
             # further if the journal reveals higher values.
@@ -2195,23 +1978,14 @@ class HydraAgent:
                     )
                 else:
                     print(f"  [WARN] {pair}: no historical data")
-                if self.s3 is not None:
-                    self.s3.seed_boot(pair, daily or [], candles or [])
                 time.sleep(2)  # Respect rate limits
 
-            # S3 breadth universe: seed members with no running engine
-            # (their daily bars feed the breadth feature only).
-            if self.s3 is not None:
-                self.s3.seed_absent_members(lambda a: KrakenCLI.ohlc(a, interval=1440))
-
             # Reconcile stale PLACED journal entries from previous sessions
-            # BEFORE seeding balances. Shutdown cancel-all (or the dead man's
-            # switch) has already released a resting BUY's hold into the free
+            # BEFORE seeding balances. The dead man's switch has already released a resting BUY's hold into the free
             # pool; seeding first kept that engine's post-buy cash as "locked",
             # split the rest across siblings, and the rollback afterwards
             # handed the buy's cost back — engines held more quote than the
-            # exchange, and inflated sibling peaks armed their breakers on the
-            # next restart. register() is safe before the stream starts.
+            # exchange. register() is safe before the stream starts.
             if not self.paper:
                 self._reconcile_stale_placed()
 
@@ -2422,7 +2196,9 @@ class HydraAgent:
                         signal_action = state["signal"].get("action", "HOLD")
                         book_analysis = OrderBookAnalyzer.analyze(depth, signal_action)
                         state["order_book"] = book_analysis
-                        # Apply modifier to signal confidence
+                        # Shown for a daily-trend pair, never applied to it.
+                        if state.get("strategy") == Strategy.TREND.value:
+                            continue
                         old_conf = state["signal"]["confidence"]
                         new_conf = max(
                             0.0, min(1.0, old_conf + book_analysis["confidence_modifier"])
@@ -2438,39 +2214,8 @@ class HydraAgent:
                                 f"{' [ASK WALL]' if book_analysis['ask_wall'] else ''}"
                             )
 
-                # Phase 1.8: FOREX session-aware confidence weighting
-                # Crypto volume clusters around traditional FX sessions.
-                # London/NY overlap (12-16 UTC) is peak liquidity → signals more reliable.
-                # Dead zone (21-00 UTC) is thinnest → signals less reliable.
-                utc_hour = datetime.now(timezone.utc).hour
-                session_mod = session_confidence_delta(utc_hour)
-                if 12 <= utc_hour < 16:
-                    session_label = "London/NY"
-                elif 7 <= utc_hour < 12:
-                    session_label = "London"
-                elif 16 <= utc_hour < 21:
-                    session_label = "New York"
-                elif 0 <= utc_hour < 7:
-                    session_label = "Asian"
-                else:
-                    session_label = "dead zone"
-
-                for pair in self.pairs:
-                    state = engine_states.get(pair)
-                    if not state or session_mod == 0:
-                        continue
-                    old_conf = state["signal"]["confidence"]
-                    new_conf = max(0.0, min(1.0, old_conf + session_mod))
-                    if old_conf != new_conf and state["signal"]["action"] != "HOLD":
-                        state["signal"]["confidence"] = new_conf
-                        if abs(session_mod) >= 0.03:  # Only log notable adjustments
-                            print(
-                                f"  [SESSION] {pair}: {session_label} ({utc_hour:02d}:xx UTC), "
-                                f"conf {old_conf:.2f} → {new_conf:.2f} ({session_mod:+.2f})"
-                            )
-
                 # ── Total modifier cap ──────────────────────────────────
-                # External modifiers (cross-pair + order book + session) can reduce confidence
+                # External modifiers (cross-pair + order book) can reduce confidence
                 # without limit but cannot boost it more than +0.15 above the engine's original
                 # signal.  This prevents stacking modifiers from inflating weak signals into
                 # high-conviction trades that get oversized via Kelly criterion.
@@ -2478,7 +2223,7 @@ class HydraAgent:
                 for pair in self.pairs:
                     state = engine_states.get(pair)
                     orig = original_signals.get(pair)
-                    if not state or not orig:
+                    if not state or not orig or state.get("strategy") == Strategy.TREND.value:
                         continue
                     orig_conf = orig["confidence"]
                     if state["signal"]["confidence"] > orig_conf + MAX_TOTAL_MODIFIER_BOOST:
@@ -2496,8 +2241,7 @@ class HydraAgent:
                     ):
                         sig["action"] = "HOLD"
                         sig["reason"] = (
-                            "[CONFIDENCE] below execution floor after book/session"
-                            f"|{sig.get('reason', '')}"
+                            f"[CONFIDENCE] below execution floor after book|{sig.get('reason', '')}"
                         )
 
                 # Phase 1.9: Compute aggregate portfolio context for brain
@@ -2507,7 +2251,7 @@ class HydraAgent:
                     self._current_portfolio_summary = {}
 
                 # Phase 1.92: Quant surfaces on EVERY pair every tick (HOLD
-                # included) so dashboard shows heartbeat P(up) + S3 without
+                # included) so dashboard shows heartbeat P(up) without
                 # requiring a brain fire. _apply_brain re-calls this later
                 # for non-HOLD pairs — idempotent. Nested blocks are R10-safe.
                 for pair in self.pairs:
@@ -2671,7 +2415,7 @@ class HydraAgent:
                 if not self.paper:
                     self._reprice_stale_resting()
 
-                self._arm_portfolio_before_orders()
+                self._note_portfolio_before_orders()
 
                 # Phase 2.5: Execute finalized signals on engines (deferred from
                 # generate_only=True). Always runs so coordinator overrides apply
@@ -2717,24 +2461,14 @@ class HydraAgent:
                     if self._hold_for_resting_order(pair, _action, sig.get("reason", "")):
                         continue
                     pre_trade_snap = engine.snapshot_position()
-                    if self._should_block_buy_for_portfolio_dd(
-                        getattr(self, "_portfolio_buy_halted", False), _action
-                    ):
-                        trade = None
-                        print(
-                            f"  [PORTFOLIO CB] {pair}: BUY blocked "
-                            f"(portfolio max DD "
-                            f"{getattr(self, '_portfolio_max_drawdown_pct', 0.0):.1f}%)"
-                        )
-                    else:
-                        trade = engine.execute_signal(
-                            action=_action,
-                            confidence=sig.get("confidence", 0),
-                            reason=sig.get("reason", ""),
-                            strategy=state.get("strategy", "MOMENTUM"),
-                            size_multiplier=_final_mult,
-                            decision_cost_usd=float(ai.get("decision_cost_usd") or 0.0),
-                        )
+                    trade = engine.execute_signal(
+                        action=_action,
+                        confidence=sig.get("confidence", 0),
+                        reason=sig.get("reason", ""),
+                        strategy=state.get("strategy", "MOMENTUM"),
+                        size_multiplier=_final_mult,
+                        decision_cost_usd=float(ai.get("decision_cost_usd") or 0.0),
+                    )
                     if trade is None and sig.get("action") in ("BUY", "SELL") and ai:
                         print(
                             f"  [BRAIN] {pair}: {sig['action']} signal did not execute "
@@ -2779,33 +2513,11 @@ class HydraAgent:
                                         f"  [ROLLBACK] {pair}: engine state rolled back after failed placement"
                                     )
 
-                # Phase 2.6: S3 shadow strategy (HYDRA_S3_STRATEGY=1).
-                # Paper proposals + per-arm shadow position marking only —
-                # structurally no order path (see tests/test_s3_shadow.py
-                # grep guard). Also keeps absent breadth members fresh
-                # (one CLI daily fetch per member per UTC day).
-                s3 = getattr(self, "s3", None)
-                if s3 is not None:
-                    try:
-                        s3.refresh_absent_members(
-                            lambda a: KrakenCLI.ohlc(a, interval=1440), time.time()
-                        )
-                        for pair in self.pairs:
-                            state = all_states.get(pair)
-                            mark = state.get("price", 0.0) if state else 0.0
-                            s3.shadow_step(pair, mark)
-                    except Exception as e:
-                        print(f"  [WARN] S3 shadow phase error (ignored): {e}")
-
                 # Phase 3: Execute coordinated swaps, then check regime transitions
                 if pending_swaps:
                     for swap in pending_swaps:
                         self._execute_coordinated_swap(swap, all_states)
                 self._log_regime_transitions(all_states)
-
-                # Tuner win/loss is recorded on the confirmed sell fill
-                # (_record_confirmed_tuner_outcome), not when the SELL is placed.
-                # A cancel restores the engine and must not leave an observation.
 
                 # Strip `_pre_trade_snapshot`, refresh books, broadcast.
                 self._publish_tick_state(tick, all_states, elapsed)
@@ -2891,10 +2603,7 @@ class HydraAgent:
             if sleep_time > 0 and self.running:
                 time.sleep(sleep_time)
         # Apply exit order policy on normal loop exit too (idempotent if signal already ran).
-        self._finalize_exchange_orders_on_exit()
-
-        # Final tuner update on shutdown
-        self._run_tuner_update()
+        self._disarm_dead_mans_switch()
 
         # Final report
         self._print_final_report()
@@ -2911,7 +2620,13 @@ class HydraAgent:
         for pair in self.pairs:
             state = engine_states.get(pair)
             if state:
-                if state["signal"]["action"] != "HOLD" and self.brain:
+                if state.get("strategy") == Strategy.TREND.value:
+                    # The daily trend is decided on completed UTC days and
+                    # sized by volatility. An LLM verdict or an intraday rule
+                    # on a multi-week hold is noise (research/EVIDENCE.md),
+                    # so neither runs, and no tokens are spent.
+                    state["decision_layer"] = "daily_trend"
+                elif state["signal"]["action"] != "HOLD" and self.brain:
                     brain_pairs.append((pair, state))
                 elif state["signal"]["action"] != "HOLD":
                     # Actionable signal but NO brain configured. The
@@ -2958,21 +2673,16 @@ class HydraAgent:
     ) -> List[dict]:
         """Phase 1.5: write coordinator overrides onto the tick states.
 
-        A protected flatten (circuit-breaker HALT FLATTEN, hold-through trend
-        exit) is never rewritten: relabelling its reason to [CROSS-PAIR]
-        stripped the marker that keeps R10 and the brain from turning it into
-        HOLD, and the position rode the downtrend. Returns pending swaps.
+        A daily-trend decision and a protected flatten are never rewritten:
+        relabelling a reason to [CROSS-PAIR] strips the marker that keeps R10
+        and the brain from turning an exit into HOLD. Returns pending swaps.
         """
         pending_swaps: List[dict] = []
         for pair, override in cross_overrides.items():
             state = engine_states.get(pair)
             if not state:
                 continue
-            sig = state.get("signal") or {}
-            if _is_halt_flatten(state) or (
-                sig.get("action") == "SELL" and is_protected_flatten_reason(sig.get("reason"))
-            ):
-                print(f"  [CROSS] {pair}: protected flatten kept — override skipped")
+            if state.get("strategy") == Strategy.TREND.value or _is_protected_flatten(state):
                 continue
             print(
                 f"  [CROSS] {pair}: {override['action']} → {override['signal']} "
@@ -3033,6 +2743,19 @@ class HydraAgent:
         for pair in self.pairs:
             if pair not in self._demo_prices:
                 self._demo_prices[pair] = self._demo_seed_price(pair)
+            # A year of daily closes rising to today's price, so the demo
+            # opens with a warm daily trend and shows an entry, not a wait.
+            price, today = self._demo_prices[pair], int(time.time() // 86400)
+            days = HydraEngine.MAX_DAILY_CLOSES
+            self.engines[pair].seed_daily_closes(
+                [
+                    {
+                        "timestamp": (today - k) * 86400,
+                        "close": price * (1.0 - 0.4 * k / days) * (1.0 + 0.02 * math.sin(k)),
+                    }
+                    for k in range(days, 0, -1)
+                ]
+            )
             # Space synthetic history backwards so timestamps are ordered.
             base_ts = time.time() - n * float(self.candle_interval) * 60.0
             for i in range(n):
@@ -3057,13 +2780,10 @@ class HydraAgent:
         """
         engine = self.engines[pair]
         candle_ingested = False
-        fed_candle = None  # same dict the engine saw, for the S3 feed
-        fed_closed = None  # previous bar's final state, when known
 
         # Offline demo: always synthesize a fresh bar (no exchange I/O).
         if getattr(self, "demo", False):
-            fed_candle = self._make_synthetic_candle(pair, advance=True)
-            engine.ingest_candle(fed_candle)
+            engine.ingest_candle(self._make_synthetic_candle(pair, advance=True))
             candle_ingested = True
         else:
             # Try WS candle stream first (no API call, no rate-limit sleep)
@@ -3077,16 +2797,13 @@ class HydraAgent:
                 closer = getattr(self.candle_stream, "latest_closed_candle", None)
                 closed = closer(pair) if callable(closer) else None
                 if isinstance(closed, dict):
-                    closed_candle = _ws_candle_to_engine(closed)
-                    engine.ingest_candle(closed_candle)
-                    fed_closed = closed_candle
-                fed_candle = _ws_candle_to_engine(ws_candle)
-                engine.ingest_candle(fed_candle)
+                    engine.ingest_candle(_ws_candle_to_engine(closed))
+                engine.ingest_candle(_ws_candle_to_engine(ws_candle))
                 candle_ingested = True
 
             # No pushed candle — paper streams never push, and a dead live
             # stream used to return None here, which skipped the pair's tick
-            # entirely: no exits and no halt flatten for the whole outage.
+            # entirely: no exits for the whole outage.
             # The kraken CLI ohlc call is allowed market data (CLI-or-WS).
             if not candle_ingested:
                 candles = KrakenCLI.ohlc(pair, interval=getattr(self, "candle_interval", 60))
@@ -3095,9 +2812,6 @@ class HydraAgent:
                     # is the just-finished bar in its final form.
                     for c in candles[-2:]:
                         engine.ingest_candle(c)
-                    if len(candles) >= 2:
-                        fed_closed = candles[-2]
-                    fed_candle = candles[-1]
                     candle_ingested = True
                 time.sleep(KRAKEN_REST_FLOOR_S)
 
@@ -3106,33 +2820,10 @@ class HydraAgent:
             # retains previous candle data from warmup / prior ticks.
             return None
 
-        # S3 daily-bar feed: same candles the engine ingested (adapter is
-        # inert on error and folds only on close-confirmation). The final
-        # previous bar goes first so S3 folds the true bar, not a truncation.
-        s3 = getattr(self, "s3", None)
-        if s3 is not None:
-            if fed_closed is not None:
-                s3.on_candle(pair, fed_closed)
-            if fed_candle is not None:
-                s3.on_candle(pair, fed_candle)
-
         # Always generate_only so coordinator can mutate the signal before
         # phase-2.5 execute_signal. Pre-trade snapshots are taken in phase 2.5
         # immediately before execute (not here).
-        was_halted = bool(engine.halted)
-        state = engine.tick(generate_only=True)
-        self._note_unfilled_buy_halt(pair, engine, was_halted)
-        return state
-
-    def _note_unfilled_buy_halt(self, pair: str, engine, was_halted: bool) -> None:
-        """Mark a new halt that the pre-buy book does not explain."""
-        dd = None
-        resting = self._resting_entry(pair)
-        if resting and str(resting.get("side") or "").upper() == "BUY":
-            snap = resting.get("pre_trade_snapshot")
-            if isinstance(snap, dict):
-                dd = engine.pretrade_drawdown_pct(snap)
-        engine.note_unfilled_buy_halt(was_halted, dd)
+        return engine.tick(generate_only=True)
 
     def _brain_fallback_state(self, pair, snapshots, engine_states, all_states) -> None:
         restored = snapshots.get(pair) or engine_states.get(pair)
@@ -3292,25 +2983,20 @@ class HydraAgent:
         final_size_multiplier = max(
             0.0, min(1.5, rules_size_mult * (brain_size if keep_brain else 1.0))
         )
-        if rules_force_hold and not (
-            _is_halt_flatten(state)
-            or is_protected_flatten_reason((state.get("signal") or {}).get("reason"))
-        ):
+        protected = _is_protected_flatten(state)
+        if rules_force_hold and not protected:
             final_size_multiplier = 0.0
             state["signal"]["action"] = "HOLD"
             state["signal"]["reason"] = f"[QUANT RULES FORCE_HOLD] {rules_force_hold_reason}"
             print(f"  [QUANT RULES] {pair}: force_hold — {rules_force_hold_reason}")
         elif rules_force_hold:
-            print(f"  [QUANT RULES] {pair}: {rules_force_hold_reason} — HALT FLATTEN still sells")
+            print(f"  [QUANT RULES] {pair}: {rules_force_hold_reason} — protected exit still sells")
 
         # Same-candle replay of the LLM verdict, by the same rule as the fresh
         # deliberation (merge_llm_verdict): it may veto or turn an entry into
         # an exit, never open a position. Before QFE, so QFE can still rescue
         # a profitable exit the cached verdict vetoed. Never on a protected
-        # flatten — the breaker and trend exits are already the decision.
-        protected = _is_halt_flatten(state) or is_protected_flatten_reason(
-            (state.get("signal") or {}).get("reason")
-        )
+        # flatten: that is already the decision.
         if keep_brain and cached is not None and not protected:
             current = str(state["signal"]["action"] or "HOLD").upper()
             merged_action = merge_llm_verdict(current, cached.get("final_signal"))
@@ -3596,10 +3282,7 @@ class HydraAgent:
             pre_clamp_product = brain_size * rules_size_mult
             final_size_multiplier = max(0.0, min(1.5, pre_clamp_product))
             size_clamp_applied = pre_clamp_product != final_size_multiplier
-            protected_flatten = _is_halt_flatten(state) or (
-                is_protected_flatten_reason((state.get("signal") or {}).get("reason"))
-                and str((state.get("signal") or {}).get("action") or "") == "SELL"
-            )
+            protected_flatten = _is_protected_flatten(state)
             if rules_force_hold and not protected_flatten:
                 final_size_multiplier = 0.0
 
@@ -3664,11 +3347,8 @@ class HydraAgent:
             # preserved in state["ai_decision"] for dashboard/logging.
             if blocked_by_api_down:
                 pass  # state["signal"] already rewritten above; skip OVERRIDE/ADJUST below
-            elif _is_halt_flatten(state) or (
-                is_protected_flatten_reason((state.get("signal") or {}).get("reason"))
-                and str((state.get("signal") or {}).get("action") or "") == "SELL"
-            ):
-                # Breaker flatten and the trend flatten are already the exit.
+            elif protected_flatten:
+                # The rails already decided this exit.
                 # R10 and an OVERRIDE to HOLD would leave the inventory open.
                 pass
             elif rules_force_hold:
@@ -3756,8 +3436,7 @@ class HydraAgent:
             if (
                 state["signal"]["action"] == "SELL"
                 and final_size_multiplier <= 0.0
-                and not _is_halt_flatten(state)
-                and not is_protected_flatten_reason(state["signal"].get("reason"))
+                and not _is_protected_flatten(state)
             ):
                 state["signal"]["action"] = "HOLD"
                 state["signal"]["reason"] = (
@@ -3992,8 +3671,7 @@ class HydraAgent:
         before the stream `ensure_healthy()` block later in the tick body, so
         the dead CandleStream that caused it was never restarted, and the next
         tick died at the same line. The agent stopped signalling, stopped
-        placing, and — critically — stopped EXITING, including circuit-breaker
-        flattens. `or {}` is the fix; the guard below already tolerates a
+        placing, and — critically — stopped EXITING. `or {}` is the fix; the guard below already tolerates a
         missing engine.
         """
         ps = dict(self._current_portfolio_summary)
@@ -4494,10 +4172,9 @@ class HydraAgent:
             if isinstance(state, dict)
             else None,
         )
-        # Paper fee-true (v2.27): inject Kraken base maker tier (16 bps) so
-        # paper PnL matches live/backtest accounting instead of fee-free fills.
+        # Charge paper fills the same maker fee the engine and backtest use.
         notional = float(amount) * float(limit_price or 0.0)
-        paper_fee = notional * 0.0016 if notional > 0 else 0.0
+        paper_fee = notional * self.engines[pair].maker_fee_bps / 1e4 if notional > 0 else 0.0
         synthetic_fill = {
             "exec_type": "trade",
             "exec_id": f"{paper_order_id}-fill",
@@ -4716,8 +4393,7 @@ class HydraAgent:
         Boot reconciliation runs once; a later boot query error, an
         execution-stream sequence gap, or a cancel answered "Unknown order"
         left a PLACED row that nothing would ever finalize. `_resting_entry`
-        then held every later signal on the pair — exits and halt flattens
-        included — for good. Untracked rows and rows flagged by a failed
+        then held every later signal on the pair — exits included — for good. Untracked rows and rows flagged by a failed
         cancel are queried every tick; rows the stream still tracks are
         queried once they are older than STALE_PLACED_REQUERY_S.
         """
@@ -4810,9 +4486,7 @@ class HydraAgent:
 
         Hydra books every fill optimistically at placement and never
         expired or re-priced a post-only order. A protective SELL left at
-        the old ask while price fell kept the engine flat on paper — its
-        drawdown and 15% breaker blind to coins still on the exchange —
-        for as long as the fall lasted. After `rest_s` with the touch at
+        the old ask while price fell kept the engine flat on paper for as long as the fall lasted. After `rest_s` with the touch at
         least `min_bps` beyond the limit, the order is cancelled; the
         execution stream rolls the book back and the next tick re-decides
         at the current touch (still limit post-only).
@@ -5042,8 +4716,6 @@ class HydraAgent:
                                     else " (arithmetic fallback; avg_entry may drift "
                                     "slightly if original was an average-in)"
                                 )
-                                if str(side).upper() == "BUY":
-                                    engine.release_unfilled_buy_halt()
                                 print(f"  [HYDRA] {pair} {side} engine adjusted{note}")
                             except Exception as e:
                                 print(
@@ -5054,8 +4726,6 @@ class HydraAgent:
                         if engine and snap is not None:
                             try:
                                 engine.restore_position(snap)
-                                if str(side).upper() == "BUY":
-                                    engine.release_unfilled_buy_halt()
                                 print(
                                     f"  [HYDRA] {pair} {side} was never filled — "
                                     f"engine rolled back to pre-order book"
@@ -5182,12 +4852,8 @@ class HydraAgent:
         # Length does not change. The tick loop snapshots when this is set
         # so a restart does not reload the pre-fill engine book.
         self._books_dirty = True
-        # Lifecycle is replaced wholesale. tuner_recorded has to be copied
-        # forward or a replayed fill appends a second observation. fee_applied
-        # is intentionally not copied: true-up restores the pre-fee book, so
-        # the fee must be debited again on the rewritten books.
-        prev_lc = entry.get("lifecycle") if isinstance(entry.get("lifecycle"), dict) else {}
-        tuner_already = bool(entry.get("tuner_recorded") or prev_lc.get("tuner_recorded"))
+        # Lifecycle is replaced wholesale, fee_applied included: true-up
+        # restores the pre-fee book, so the fee must be debited again.
         entry["lifecycle"] = {
             "state": state_name,
             "vol_exec": event["vol_exec"],
@@ -5197,9 +4863,6 @@ class HydraAgent:
             "terminal_reason": event.get("terminal_reason"),
             "exec_ids": event.get("exec_ids") or [],
         }
-        if tuner_already:
-            entry["tuner_recorded"] = True
-            entry["lifecycle"]["tuner_recorded"] = True
 
         engine = event.get("engine_ref")
         pre_snap = event.get("pre_trade_snapshot")
@@ -5237,7 +4900,6 @@ class HydraAgent:
                 except Exception as e:
                     print(f"  [EXEC] {pair} {side} FILLED: true-up failed ({e}); fee still applied")
             self._deduct_fill_fee(engine, entry)
-            self._record_confirmed_tuner_outcome(engine, entry, side=side)
             return
         if state_name in ("CANCELLED_UNFILLED", "REJECTED"):
             snap = pre_snap
@@ -5245,8 +4907,6 @@ class HydraAgent:
                 snap = entry.get("pre_trade_snapshot")
             if engine is not None and snap is not None:
                 engine.restore_position(snap)
-                if str(side or "").upper() == "BUY":
-                    engine.release_unfilled_buy_halt()
                 print(
                     f"  [EXEC] {pair} {side} {state_name}: engine rolled back "
                     f"(reason: {event.get('terminal_reason') or 'n/a'})"
@@ -5283,21 +4943,14 @@ class HydraAgent:
                         f"filled {vol_exec:.8f}/{placed_amount:.8f} ({ratio:.1%}) — "
                         f"engine reconciled to actual fill"
                     )
-                    if str(side or "").upper() == "BUY":
-                        # The unfilled remainder was optimistic inventory too.
-                        # Only the full-cancel path released a halt it armed,
-                        # so a 1% fill left a phantom-armed breaker sticky.
-                        engine.release_unfilled_buy_halt()
                 except Exception as e:
                     print(
                         f"  [EXEC] {pair} {side} PARTIALLY_FILLED: "
                         f"reconcile failed ({e}); engine may be over-committed"
                     )
                 # Fee is independent of reconcile success — terminal fill
-                # still paid the exchange fee. Tuner outcome is too: only a
-                # fill that actually flattens the book is recorded.
+                # still paid the exchange fee.
                 self._deduct_fill_fee(engine, entry)
-                self._record_confirmed_tuner_outcome(engine, entry, side=side)
             else:
                 print(
                     f"  [EXEC] {pair} {side} PARTIALLY_FILLED: "
@@ -5340,119 +4993,10 @@ class HydraAgent:
             engine.balance = max(0.0, engine.balance - fee)
         lifecycle["fee_applied"] = True
 
-    def _record_confirmed_tuner_outcome(self, engine, entry, side: Optional[str] = None) -> None:
-        """Record one tuner outcome after a confirmed sell fill, net of fees.
-
-        Called only from the FILLED / PARTIALLY_FILLED paths, after
-        ``_deduct_fill_fee``. Not called for PLACED, cancel, or reject.
-        Win/loss uses the close P&L on the engine's post-true-up trade
-        minus this fill's ``lifecycle.fee_quote``. A zero, missing, or
-        non-numeric fee stays gross. Partial sells that leave inventory
-        open are skipped; the closing fill carries accumulated realized
-        P&L. ``tuner_recorded`` on the entry stops a replay from appending
-        a second observation (the lifecycle dict itself is replaced on
-        every apply).
-        """
-        if not isinstance(entry, dict):
-            return
-        lifecycle = entry.get("lifecycle") if isinstance(entry.get("lifecycle"), dict) else {}
-        if entry.get("tuner_recorded") or lifecycle.get("tuner_recorded"):
-            return
-        applied = str(side or entry.get("side") or "").upper()
-        if applied != "SELL":
-            return
-        if engine is None or not hasattr(engine, "position"):
-            return
-        # Full close only. A partial leg's P&L stays on realized_pnl until
-        # the position is flat, same as the old place-time gate.
-        if engine.position.size > 0:
-            return
-        trades = getattr(engine, "trades", None) or []
-        if not trades:
-            return
-        last = trades[-1]
-        if getattr(last, "action", None) != "SELL" or last.profit is None:
-            return
-        try:
-            gross = float(last.profit)
-        except (TypeError, ValueError):
-            return
-        if not math.isfinite(gross):
-            return
-        try:
-            filled = float(lifecycle.get("vol_exec") or 0.0)
-        except (TypeError, ValueError):
-            return
-        if filled <= 0:
-            intent = entry.get("intent") if isinstance(entry.get("intent"), dict) else {}
-            try:
-                filled = float((intent or {}).get("amount") or 0.0)
-            except (TypeError, ValueError):
-                return
-        if filled <= 0:
-            return
-        try:
-            amount = float(last.amount)
-        except (TypeError, ValueError):
-            return
-        # The last SELL must be this fill, not an older round trip that
-        # happened to leave the book flat.
-        if abs(amount - filled) > max(1e-8, abs(filled) * 1e-4):
-            return
-        # Fee lives on the lifecycle written from the terminal event. A
-        # zero, missing, or non-numeric fee does not change the gross.
-        try:
-            fee = float(lifecycle.get("fee_quote") or 0.0)
-        except (TypeError, ValueError):
-            fee = 0.0
-        if not math.isfinite(fee) or fee <= 0:
-            fee = 0.0
-        net = gross - fee
-        params = getattr(last, "params_at_entry", None)
-        if not isinstance(params, dict) or not params:
-            decision = entry.get("decision") if isinstance(entry.get("decision"), dict) else {}
-            params = decision.get("params_at_entry") if isinstance(decision, dict) else None
-        if not isinstance(params, dict) or not params:
-            snap_params = getattr(engine, "snapshot_params", None)
-            params = snap_params() if callable(snap_params) else None
-        if not isinstance(params, dict) or not params:
-            return
-        pair = entry.get("pair") or getattr(engine, "asset", None)
-        tracker = self.trackers.get(pair) if pair else None
-        if tracker is None:
-            return
-        outcome = "win" if net > 0 else "loss"
-        tracker.record_trade(params, "SELL", outcome, net)
-        lifecycle["tuner_recorded"] = True
-        entry["tuner_recorded"] = True
-        self._completed_trades_since_update += 1
-        # Same cadence as the old place-time path, but it now fires when
-        # the confirming fill is applied (during the tick drain), so the
-        # next tick's entry sees the updated params.
-        if self._completed_trades_since_update >= 50:
-            self._run_tuner_update()
-
-    def _run_tuner_update(self):
-        """Run Bayesian parameter update across all pair trackers."""
-        for pair in self.pairs:
-            tracker = self.trackers[pair]
-            if len(tracker.observations) < 20:
-                continue
-            old_params = tracker.get_tunable_params()
-            new_params = tracker.update()
-            changes = tracker.get_changes_log(old_params)
-            if changes:
-                print(f"  [TUNER] {pair}: parameter update #{tracker.update_count}")
-                for line in changes:
-                    print(f"  [TUNER] {line}")
-                # Apply to engine
-                self.engines[pair].apply_tuned_params(new_params)
-        self._completed_trades_since_update = 0
-
     def _rules_block_order(self, state: dict, action: str) -> bool:
         """True when R1–R11 force-hold this swap leg.
 
-        A hold-through or halt flatten is not blocked. Missing indicators
+        A protected flatten is not blocked. Missing indicators
         are passed through; the rules fail safe on a covered pair.
         """
         if os.environ.get("HYDRA_QUANT_INDICATORS_DISABLED") == "1":
@@ -5617,9 +5161,6 @@ class HydraAgent:
 
         # Engine sizes the buy via Kelly criterion — execute_signal handles
         # position sizing, balance check, and minimum order enforcement internally.
-        if self._should_block_buy_for_portfolio_dd(self._portfolio_buy_halted, "BUY"):
-            _cancel_orphan_sell("portfolio circuit breaker blocks BUY leg")
-            return
         if self._rules_block_order(buy_state, "BUY"):
             _cancel_orphan_sell("rules force_hold on buy leg")
             return
@@ -5631,7 +5172,7 @@ class HydraAgent:
             strategy=buy_state.get("strategy", "MOMENTUM"),
         )
         if not buy_trade_obj:
-            _cancel_orphan_sell("engine rejected buy (halted or insufficient balance)")
+            _cancel_orphan_sell("engine rejected buy")
             return
 
         # Use the engine's actual executed amount for the exchange order
@@ -5765,8 +5306,7 @@ class HydraAgent:
         rescaled so the drawdown fraction is the same before and after.
 
         Keeping the old peak (``max(old_peak, equity)``) did both wrong
-        things. A smaller slice read as a loss and armed the 15% breaker
-        on the next tick, on a flat engine that had lost nothing. A larger
+        things. A smaller slice read as a loss on a flat engine. A larger
         slice lifted equity to or past the peak and erased a real
         drawdown. With no flow, this leaves the peak where it was.
 
@@ -5811,7 +5351,7 @@ class HydraAgent:
     def _books_equity_usd(self, strict: bool = True, real_only: bool = False) -> Optional[float]:
         """USD value of the engine books: quote cash plus held positions.
 
-        This is what the portfolio breaker measures, and what the backtest
+        This is what portfolio drawdown is measured on, and what the backtest
         sums. Coins the operator holds outside the engine books are not in
         it, and neither is a deposit or withdrawal until a seed puts it on
         a book (where it is handled as a flow, not a result).
@@ -5915,7 +5455,7 @@ class HydraAgent:
         # equal split moved a banked gain from one flat engine to its
         # siblings at every restart and left the winner under its own peak:
         # an engine that banked ~29% over two flat siblings came back
-        # 15% "down" and its breaker halted it, again after every reset.
+        # 15% "down" having lost nothing.
         # Live, the real pool still sets the total: a surplus (a deposit,
         # or every book on a fresh start) is shared equally, a shortfall
         # (fees, a withdrawal) shrinks every restored book by the same
@@ -5993,7 +5533,7 @@ class HydraAgent:
             # by default: on real 1h tape the bridge produced zero trades in
             # 1y and its only 2y trade lost money while dragging portfolio
             # Sharpe from -0.63 to -0.99 (isolation study, fees-on realistic
-            # fills; evidence in .hydra-flywheel/bridge_isolation.json).
+            # fills).
             # Its candles still stream for cross-pair confluence and the
             # synthetic derivatives signal. Existing inventory drains via
             # exit_only (SELLs flow, BUYs refused) so a held bridge position
@@ -6051,8 +5591,8 @@ class HydraAgent:
         REST call). Transitions are logged exactly once (False→True and
         True→False). When a pair flips False→True — e.g. a stable_btc BUY
         just filled, so we now hold BTC — the engine's balance and equity
-        baseline are re-seeded from the real holding so its circuit
-        breaker and P&L calculations start clean from that point.
+        baseline are re-seeded from the real holding so its
+        P&L calculations start clean from that point.
 
         Stable-quoted pairs (USD/USDC/USDT) are skipped because their
         tradability depends on the shared tradable USD pool, not on
@@ -6351,6 +5891,13 @@ class HydraAgent:
             result["pair_fees"][friendly] = {"maker_pct": maker_pct, "taker_pct": taker_pct}
         return result
 
+    def _apply_fee_tier(self) -> None:
+        """Give each engine the account's own maker fee for its pair."""
+        for pair, fees in (self._fee_tier_cache.get("pair_fees") or {}).items():
+            maker = (fees or {}).get("maker_pct")
+            if pair in self.engines and maker is not None and 0.0 <= maker <= 2.0:
+                self.engines[pair].maker_fee_bps = maker * 100.0
+
     def _compute_balance_usd(self, balance: dict) -> dict:
         """Convert raw Kraken balance to USD breakdown with staked asset handling.
 
@@ -6455,12 +6002,11 @@ class HydraAgent:
         )
 
     def _note_portfolio_equity(self, total_usd: float) -> None:
-        """Arm the portfolio buy halt on current drawdown, before orders.
+        """Record portfolio peak and drawdown.
 
         `total_usd` is the engine-book equity (`_books_equity_usd`), not the
         Kraken account total. The account total counted coins no engine
-        held and every deposit or withdrawal, so a fall in the operator's
-        own BTC, or cash leaving the account, blocked every BUY.
+        held and every deposit or withdrawal.
         """
         if total_usd <= 0:
             return
@@ -6472,18 +6018,8 @@ class HydraAgent:
         self._portfolio_current_drawdown_pct = round(cur_dd, 4)
         if cur_dd > self._portfolio_max_drawdown_pct:
             self._portfolio_max_drawdown_pct = cur_dd
-        threshold = self._active_drawdown_limit()
-        if threshold is None:
-            return
-        if cur_dd >= threshold:
-            if not getattr(self, "_portfolio_buy_halted", False):
-                print(
-                    f"  [PORTFOLIO CB] drawdown {cur_dd:.1f}% ≥ {threshold:.0f}% — "
-                    f"blocking new BUYs (SELL still allowed)"
-                )
-            self._portfolio_buy_halted = True
 
-    def _arm_portfolio_before_orders(self) -> None:
+    def _note_portfolio_before_orders(self) -> None:
         ws_bal = (
             self.balance_stream.latest_balances()
             if not self.paper
@@ -6494,7 +6030,7 @@ class HydraAgent:
         if ws_bal:
             self._cached_balance = ws_bal
         # None: a held position has no price yet. Skip rather than count it
-        # as worth nothing, which would read as a breach and stick.
+        # as worth nothing, which would read as a drawdown.
         books_equity = self._books_equity_usd()
         if books_equity is not None:
             self._note_portfolio_equity(books_equity)
@@ -6650,7 +6186,7 @@ class HydraAgent:
 
         # Fee tier refresh — at most once per hour, live mode only (paper has no fee data).
         # On failure we leave the cache stale and do NOT advance _fee_tier_fetched_at,
-        # so the next tick will retry. Diagnostic-only: has no effect on trading.
+        # so the next tick will retry. The maker rate feeds the friction gate.
         if not self.paper:
             now = time.time()
             if now - self._fee_tier_fetched_at > 3600:
@@ -6658,6 +6194,7 @@ class HydraAgent:
                 vol = KrakenCLI.volume(self.pairs)
                 if isinstance(vol, dict) and "error" not in vol:
                     self._fee_tier_cache = self._extract_fee_tier(vol)
+                    self._apply_fee_tier()
                     self._fee_tier_fetched_at = now
                 else:
                     err = describe_error(vol) if isinstance(vol, dict) else str(vol)
@@ -6672,7 +6209,7 @@ class HydraAgent:
 
         # Portfolio-level drawdown: a coordinated dip across all pairs, which
         # the max-of-per-pair aggregation buried. Read from the engine books,
-        # as in _arm_portfolio_before_orders; `balance_usd` above is the
+        # as in _note_portfolio_before_orders; `balance_usd` above is the
         # whole account and is display only. An unpriced position (None) or
         # empty books are skipped so they never register as a drawdown.
         books_equity = self._books_equity_usd()
@@ -6848,16 +6385,8 @@ class HydraAgent:
                 "peak_usd": round(self._portfolio_peak_usd, 2),
                 "current_pct": round(self._portfolio_current_drawdown_pct, 4),
                 "max_pct": round(self._portfolio_max_drawdown_pct, 4),
-                # Sticky. current_pct can recover under 15% while new BUYs
-                # stay blocked until HYDRA_RESET_CIRCUIT_BREAKER=1.
-                "buy_halted": bool(getattr(self, "_portfolio_buy_halted", False)),
             },
-            "trading_prefs": {
-                "cancel_orders_on_exit": getattr(self, "cancel_orders_on_exit", False) is True,
-                "drawdown_limit_pct": self._active_drawdown_limit()
-                if "drawdown_limit_pct" in self.__dict__
-                else None,
-            },
+            "trading_prefs": self._trading_prefs_payload(),
             "fee_tier": self._fee_tier_cache,
             "pairs": pairs_data,
             "order_journal": self._journal_for_dashboard(20),
@@ -7214,7 +6743,7 @@ class HydraAgent:
 
         results = {
             "agent": "HYDRA",
-            "version": "2.37.1",
+            "version": "2.38.0",
             "mode": self.mode,
             "paper": self.paper,
             "timestamp_start": datetime.fromtimestamp(self.start_time, tz=timezone.utc).isoformat()
@@ -7491,7 +7020,7 @@ def main():
         help="Offline demo: synthetic candles + paper fills; no API keys, no WSL, no exchange I/O",
     )
     parser.add_argument(
-        "--reset-params", action="store_true", help="Reset learned tuning parameters to defaults"
+        "--reset-params", action="store_true", help="Delete the saved hourly-engine settings"
     )
     parser.add_argument(
         "--resume",

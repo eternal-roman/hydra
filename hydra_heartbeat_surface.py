@@ -1,14 +1,13 @@
 """Read-only heartbeat P(up) surface for the live agent + dashboard.
 
 Polls status files written by a separate `heartbeat run` process
-(see heartbeat/README.md Integration contract). Aligns the multi-pair
-filename convention used by `hydra_s3.S3Adapter._read_confirmer`:
+(see heartbeat/README.md Integration contract), one file per pair:
 
-    {HYDRA_S3_HEARTBEAT_STATUS_DIR}/heartbeat_status_{BASE}_{QUOTE}.json
+    {HYDRA_HEARTBEAT_STATUS_DIR}/heartbeat_status_{BASE}_{QUOTE}.json
 
 This module NEVER places orders, never mutates engine state, and never
 feeds R1–R11 force_hold. Nested under quant_indicators["heartbeat"] so
-R10's top-level field tracker ignores it (same pattern as s3).
+R10's top-level field tracker ignores it.
 
 Kill switch: HYDRA_HEARTBEAT_SURFACE=0 removes the block entirely
 (read per call — live-flippable). Default ON (display only).
@@ -25,8 +24,7 @@ from typing import Any, Deque, Dict, List, Optional
 
 # SOL and ZEC failed the flow promote gate. BTC and ETH also miss the
 # 0.70 bar on the leak-fixed rescore and stay display-only
-# (research/ORDER_FLOW_S3_RESULTS.md). Surface still shows p_up if a
-# process is running,
+# (research/EVIDENCE.md). Surface still shows p_up if a process is running,
 # but flags flow_gate_fail so the UI does not present them as edge.
 # Bases — quote does not change the verdict (ZEC/USDC is still ZEC flow).
 FLOW_GATE_FAIL_ASSETS = frozenset({"SOL/USD", "ZEC/USD"})
@@ -37,7 +35,7 @@ FLOW_GATE_FAIL_BASES = frozenset({"SOL", "ZEC"})
 _STABLE_QUOTES = frozenset({"USD", "USDC", "USDT"})
 
 DEFAULT_STATUS_DIR = os.environ.get(
-    "HYDRA_S3_HEARTBEAT_STATUS_DIR",
+    "HYDRA_HEARTBEAT_STATUS_DIR",
     str(Path("heartbeat") / "data"),
 )
 STALE_S = 300.0
@@ -45,7 +43,7 @@ HISTORY_MAX = 80
 
 
 def pair_status_filename(pair: str) -> str:
-    """Canonical multi-pair status filename (matches hydra_s3 confirmer)."""
+    """Canonical multi-pair status filename."""
     return f"heartbeat_status_{pair.replace('/', '_')}.json"
 
 
@@ -142,7 +140,7 @@ def read_status(
 
 
 class HeartbeatSurface:
-    """Per-agent poller. One instance; status_dir shared with S3 confirmer."""
+    """Per-agent poller. One instance;"""
 
     def __init__(
         self,

@@ -965,7 +965,7 @@ class KrakenCLI:
             if k in ("error", "result", "balances"):
                 continue
             # Gross, not free. Holds stay in this map so equity and the
-            # drawdown breaker still count resting-order funds as ours.
+            # drawdown still count resting-order funds as ours.
             # free_balance() is the spendable view.
             amount = KrakenCLI._extract_gross(v)
             if amount is None:
@@ -1297,11 +1297,6 @@ class KrakenCLI:
     def cancel_after(seconds: int = 60) -> dict:
         """Dead man's switch — cancel all orders after timeout."""
         return KrakenCLI._run(["order", "cancel-after", str(seconds)])
-
-    @staticmethod
-    def cancel_all() -> dict:
-        """Cancel all open orders."""
-        return KrakenCLI._run(["order", "cancel-all", "--yes"])
 
     # ─── Paper Trading ───
 

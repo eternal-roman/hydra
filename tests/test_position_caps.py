@@ -90,27 +90,3 @@ class TestPeakEquityNoDownRebase:
         agent._get_real_quote_balance = lambda q: 100.0
         agent._set_engine_balances(100.0)
         assert eng.peak_equity == 150.0
-
-
-class TestPortfolioBuyHalt:
-    def test_portfolio_halt_flag_blocks_buy_semantics(self):
-        """Agent-level gate: when portfolio_buy_halted, BUY must not execute.
-
-        Unit-level stand-in: engine still executes; agent wraps the check.
-        We test the pure helper used by the agent.
-        """
-        from hydra_agent import HydraAgent
-
-        # Lightweight: call the static-like check via a minimal instance path
-        assert (
-            HydraAgent._should_block_buy_for_portfolio_dd(portfolio_buy_halted=True, action="BUY")
-            is True
-        )
-        assert (
-            HydraAgent._should_block_buy_for_portfolio_dd(portfolio_buy_halted=True, action="SELL")
-            is False
-        )
-        assert (
-            HydraAgent._should_block_buy_for_portfolio_dd(portfolio_buy_halted=False, action="BUY")
-            is False
-        )

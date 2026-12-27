@@ -229,15 +229,6 @@ class Harness:
                 )
         self._stashed_state_files = []
 
-    def isolate_tuner(self, agent: HydraAgent) -> None:
-        """Monkey-patch each ParameterTracker._save method on the agent to a no-op.
-
-        This prevents the harness from writing to hydra_params_*.json files.
-        Safe because the harness does not care about save persistence."""
-        for pair, tracker in agent.trackers.items():
-            tracker._save = lambda: None
-            self._vprint(f"  [ISOLATE] tuner._save patched for {pair}")
-
     def isolate_broadcaster(self, agent: HydraAgent) -> None:
         """Ensure the dashboard broadcaster never starts. HydraAgent.__init__
         does not call .start() so this is already true, but we defensively
@@ -278,7 +269,10 @@ class Harness:
             reset_params=True,  # don't load real tuned params
             resume=False,
         )
-        self.isolate_tuner(agent)
+        # Order-path scenarios place their own signals; none of them warms a
+        # daily series, so let hourly signals through.
+        for engine in agent.engines.values():
+            engine.intraday_entries = True
         self.isolate_broadcaster(agent)
         # Swap in the fake stream — guaranteed no subprocess, instant events.
         agent.execution_stream = FakeExecutionStream()

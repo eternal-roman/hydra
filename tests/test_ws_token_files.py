@@ -6,13 +6,10 @@ the dashboard's token (H2, v2.36.0).
 
 import json
 import os
-import sys
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
-
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from hydra_ws_server import DashboardBroadcaster, token_file_names
 
@@ -125,7 +122,3 @@ class PerPortTokenTests(unittest.TestCase):
         body = json.loads((self.root / "dashboard/public/hydra_ws_token.json").read_text())
         self.assertEqual(body["token"], parent.browser_token)
         self.assertFalse((self.root / "hydra_ws_token_8766.json").exists())
-
-
-if __name__ == "__main__":
-    unittest.main()

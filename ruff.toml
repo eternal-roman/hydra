@@ -5,18 +5,17 @@
 required-version = "0.17.6"
 line-length = 100
 target-version = "py311"
-src = [".", "heartbeat/src", "s3bounce"]
+src = [".", "heartbeat/src"]
 
 extend-exclude = [
     ".env",
     "*.env",
     ".hydra-companions",
     ".hydra-experiments",
-    ".hydra-flywheel",
+    ".hydra-lab",
     ".hydra-memory",
     ".hydra-paper",
     ".hydra-research",
-    ".hydra-s3",
     ".superpowers",
     "credentials.json",
     "dashboard/dist",
@@ -44,16 +43,6 @@ select = ["E", "F", "W", "I"]
 # rebind, not a format fix.
 ignore = ["E402", "E501", "E741"]
 
-[lint.per-file-ignores]
-# Compact study statements. Splitting them is not a defect fix, and a bad
-# split would change the study. E731: local lambdas stay; a def rewrite is not
-# a behavior-preserving autofix.
-"heartbeat/tools/avalanche_burst_study.py" = ["E701", "E702", "E731"]
-"heartbeat/tools/exit_layer_lab.py" = ["E701", "E702"]
-"heartbeat/tools/overlay_vs_bh_study.py" = ["E702"]
-"heartbeat/tools/stophunt_control_study.py" = ["E701", "E702"]
-"tools/abi_trend_killtests.py" = ["E731"]
-
 [lint.isort]
 combine-as-imports = true
-known-first-party = ["heartbeat", "hydra_companions", "s3bounce"]
+known-first-party = ["heartbeat", "hydra_companions"]

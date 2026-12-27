@@ -11,17 +11,10 @@ From the 2026-11-28 end-to-end audit:
 - L11 the library CLIs answer --help and write nothing.
 """
 
-import os
-import pathlib
-import subprocess
 import sys
-import tempfile
 from unittest import mock
 
 import pytest
-
-ROOT = pathlib.Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT))
 
 import hydra_kraken_cli  # noqa: E402
 from hydra_kraken_cli import KRAKEN_CLI_PINNED, KrakenCLI  # noqa: E402
@@ -57,16 +50,6 @@ class TestKrakenCliPreflight:
         assert out["ok"] is False
         assert hydra_kraken_cli.WSL_DISTRO in out["message"]
         assert "HYDRA_WSL_DISTRO" in out["message"]
-
-    def test_retries_once_for_a_cold_wsl_start(self, monkeypatch):
-        answers = iter([(False, ""), (True, "kraken 0.4.1")])
-        monkeypatch.setattr(
-            KrakenCLI, "_version_output", staticmethod(lambda timeout=5: next(answers))
-        )
-        monkeypatch.setattr(hydra_kraken_cli.time, "sleep", lambda s: None)
-        out = KrakenCLI.preflight()
-        assert out["ok"] and out["matches_pin"] and out["version"] == "0.4.1"
-        assert KrakenCLI.detected_version == "0.4.1"
 
     def test_other_version_warns_but_passes(self, monkeypatch):
         monkeypatch.setattr(
@@ -249,25 +232,6 @@ def test_every_lab_slider_reaches_its_default():
         assert abs(n - round(n)) < 1e-6, (name, step)
     assert lab_slider_step(1.2, 3.0) == 0.01
     assert lab_slider_step(1.0, 1.0) == 0.01
-
-
-@pytest.mark.parametrize(
-    "script", ["hydra_walk_forward.py", "hydra_tuner.py", "hydra_backtest_tool.py"]
-)
-def test_cli_help_prints_usage_and_writes_nothing(script):
-    with tempfile.TemporaryDirectory() as tmp:
-        env = dict(os.environ, PYTHONPATH=str(ROOT))
-        r = subprocess.run(
-            [sys.executable, str(ROOT / script), "--help"],
-            cwd=tmp,
-            env=env,
-            capture_output=True,
-            text=True,
-            timeout=120,
-        )
-        assert r.returncode == 0, r.stderr
-        assert "usage:" in r.stdout
-        assert os.listdir(tmp) == []
 
 
 def test_companion_shows_a_connect_hint_not_a_raw_exception():

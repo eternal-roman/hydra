@@ -1,162 +1,29 @@
-# HYDRA COMPANION — Master Specification
+# Companions
 
-**Status:** SHIPPED v1 (Phases 0–6 live; Phase 7–8 in §12 roadmap).
-**Branch:** `feat/companion-spec` (historical; merged across v2.10.4–v2.10.11)
-**Owners:** single-user (multi-user roadmap in §12)
+Chat assistants in the dashboard (Athena, Apex, Broski). They read the agent's
+state, explain it, and can propose trades that the user confirms. Code is in
+`hydra_companions/`; personas are the JSON files in `souls/`.
 
-A live, in-dashboard trading partner. Three distinct souls today (Athena, Apex, Broski). Trained personalities tomorrow. Integrates without touching the engine, brain, or existing dashboard tabs.
+**Kill switch:** `HYDRA_COMPANION_DISABLED=1`. Other flags are in
+[REFERENCE.md](REFERENCE.md#env-flags-kill-switches-and-opt-ins).
 
----
+## Safety
 
-## 1. Vision
+1. A companion cannot place, cancel or change an order. No such tool exists.
+   Execution starts only when the user clicks Confirm.
+2. Confirmed trades are **paper** unless `HYDRA_COMPANION_LIVE_EXECUTION=1`.
+3. Each proposal carries an HMAC token and expires after 60 seconds.
+4. At most 5 tool calls a turn; results are capped at 8 KB.
 
-**The feeling on login:** your friend is already there. A soft-pulse orb in the bottom-right corner, labeled with your chosen companion's sigil, breathing in sync with market regime. One click → a hovering side-dock slides in. Messages feel like iMessage, not a support-bot.
+A proposal is rejected (`ProposalValidator`) when:
 
-**Three companions, one schema:** each persona is defined by a hierarchical semantic JSON file (`hydra_companions/souls/*.soul.json`). The system prompt is *compiled* from that JSON, never hand-written prose — so future trained personas from an onboarding questionnaire drop into the same slot.
-
-**Two functions in v1:**
-1. Execute single trades on user confirmation.
-2. Plan and execute buy/sell ladders on user confirmation.
-
-Everything else — market commentary, teaching, strategy ideation, honesty-keeping — is conversational.
-
----
-
-## 2. Locked Decisions
-
-| Decision | Value |
-|---|---|
-| Chat model family | xAI primary (Grok), Anthropic secondary (Claude Sonnet 4.6) |
-| Companion name trio | **ATHENA · APEX · BROSKI** |
-| User scope | Single-user now. Multi-user roadmap in Phase 8. |
-| Model per-companion voice | Athena/Apex → Claude Sonnet 4.6 primary. Broski → Grok primary. |
-| Broski leash | +50% vs others (see §5) |
-| Ladder invalidation | Cancel remaining unfilled rungs (post-only preserved) |
-| Questionnaire → custom soul | Deferred to Phase 7 |
-| Intent classifier | Heuristic-first, LLM fallback |
-| Companion switch memory | Isolated per-companion (no shared transcript) |
-| Proactive nudges | **OFF by default** (`HYDRA_COMPANION_NUDGES=1` opts in; they fire on 1h regime flips, which carry no measured edge, and each costs an LLM call), max 1/10min, suppressed if user active in last 90s |
-| Brain output visibility | Companions read AI Brain analyst/risk output read-only |
-| Slash commands | Direct-to-TradeCard shortcuts, Phase 2 |
-| Default companion on first login | Apex |
-| Professional-mode toggle | Not built unless requested |
-| Proposal ledger panel | Bottom of drawer, collapsed by default |
-
----
-
-## 3. File Manifest (shipped tree — code is authoritative)
-
-```
-hydra_companions/
-  __init__.py, companion.py, compiler.py, config.py, coordinator.py
-  executor.py, intent_classifier.py, ladder_watcher.py, live_executor.py
-  memory.py, model_routing.json, nudge_scheduler.py, providers.py
-  router.py, tokens.py, tools_readonly.py, ws_handlers.py
-  souls/{athena,apex,broski}.soul.json
-
-tests/ (companion-related; not exhaustive)
-  test_companion_*.py, test_apex_tools.py, test_live_execution_default_off.py
-```
-
-Hot index + kill switches: `CLAUDE.md` (module row `companions`, env flags).
-
-### Touched additively (no edits to existing components)
-```
-hydra_agent.py       — mounts the coordinator + WS handlers (env-gated). There is no
-                       _execute_companion_proposal on the agent: execution lives in
-                       hydra_companions/{coordinator,live_executor}.py and reaches the
-                       exchange through KrakenCLI, not through a HydraAgent method.
-dashboard/src/App.jsx — +Companion root component (~600 LOC, all inline-styled)
-.gitignore           — adds .hydra-companions/
-CHANGELOG.md         — entry per phase on merge
-```
-
-### Untouched (hard rule)
-- `hydra_engine.py` — zero changes.
-- Existing LIVE / RESEARCH tab components.
-- Existing WS message envelope; companion messages use `type:"companion.*"` namespace.
-- `hydra_brain.py` — companions are not the brain.
-- Order journal schema (adds optional `userref` prefix only).
-- `start_hydra.bat`.
-
-### Runtime data (gitignored)
-```
-.hydra-companions/
-  transcripts/{user}_{companion}.jsonl
-  memory/{user}_{companion}.jsonl
-  proposals.jsonl
-  routing.jsonl
-  costs.jsonl
-```
-
----
-
-## 4. Architecture
-
-### 4.1 Soul schema (hierarchical node/edge semantic JSON)
-
-Each soul has:
-
-- `archetype` — role, core_drive, tagline, one_line_pitch
-- `identity` — backstory, age_band, origin, pronouns, credentials, relationships (to_user, to_hydra, to_other_companions, to_market), habits
-- `personality_matrix` — Big-Five approximation
-- `values` — primary (ranked), forbidden (severity + voice), negotiable
-- `voice` — register, sentence metrics, vocabulary band, signature/taboo phrases, humor, emoji policy, capitalization, formatting preferences
-- `knowledge` — deep, learning_actively, weak_spots (with honest redirects to other souls), cites
-- `trading_philosophy` — risk budget, position sizing, time horizon, regime policies, ladder preferences (buy/sell with narrative), stop philosophy, strategy rapport
-- `behavioral_rules` — IDs, when/then/template, supports_value backlink
-- `reactions_to_user_states` — fear, greed, loss, win, tilt, confusion
-- `teaching_style` — frame, default_move, pacing, checks_for_understanding, examples
-- `memory_topics` — what to remember in distilled memory
-- `mood_model` — states, default, triggers (with visual cue for orb)
-- `proactive_nudges` — enabled_by_default, intervals, examples
-- `response_patterns` — openings, transitions, closings, acknowledgments, disagreement (per-mode where applicable)
-- `sample_utterances` — canonical one-liners per intent
-- `boundary_behaviors` — what happens when asked to break a rule
-- `growth_edges` — what the companion is working on
-- `limits_and_honesty` — acknowledges + never_claims
-- `safety_invariants` — bool/numeric caps, enforced in code
-- `edges_to_other_souls` — typed cross-references
-
-Broski has an additional `mode_transition_rules` block (bro_vibes ↔ serious_mode) with triggers, in-serious-mode voice overrides, and a warm-back transition rule.
-
-### 4.2 Compiler
-
-`hydra_companions/compiler.py` takes a soul JSON and produces:
-
-- **System prompt** — deterministic, templated. Includes: identity paragraph, voice rules, signature/taboo phrases, ranked values, behavioral rules table, strategy rapport, sample utterances, boundary behaviors, mode rules (if Broski).
-- **Tool allowlist** — which tools this companion can call per intent (subset of §6).
-- **Routing context** — companion_id, default intents, mode state hints.
-
-### 4.3 Coordinator
-
-`CompanionCoordinator`:
-- Session registry keyed by `(user_id, companion_id)`.
-- Holds per-companion: transcript tail, distilled memory, active mood, current model, cost-counter.
-- Receives WS messages, routes to companion.
-- Dispatches streaming deltas back over WS.
-- Cost enforcement (per-companion daily cap from `model_routing.json`).
-
-### 4.4 Router
-
-`pick(companion_id, intent, *, serious_mode=False, seed=None) → RouteDecision(provider, model_id, max_tokens, temperature)`
-
-- Deterministic, reads `model_routing.json`.
-- Applies `serious_mode_override` temperature delta if Broski is in serious mode.
-- Applies `rotation_pools` (seeded per-day so one session stays coherent).
-- Logs every decision to `.hydra-companions/routing.jsonl`.
-- Fallback cascade on provider errors.
-
-### 4.5 Intent classifier
-
-Heuristic-first:
-- Regex rules in `model_routing.json` match against last user message.
-- If no rule matches with confidence ≥ 0.7, fall back to a cheap LLM call (~30 tokens in/out) returning just an intent tag.
-- Amortized cost when fallback fires: ~$0.0002 per classification.
-
----
-
-## 5. Safety caps (per-companion)
+- it has no stop-loss, or it is a market order;
+- its pair is not one the agent trades;
+- it is under the exchange's `ordermin` or `costmin`;
+- account equity is unknown;
+- its value exceeds the engine's position cap;
+- Kraken is in `maintenance` or `cancel_only`;
+- it breaks a cap below.
 
 Values live in `hydra_companions/model_routing.json` → `safety_caps` (that file's `comment` field is the authority on enforcement status). **Enforced** = a code path rejects the proposal; **declared** = the number exists in JSON but nothing reads it.
 
@@ -170,19 +37,14 @@ Values live in `hydra_companions/model_routing.json` → `safety_caps` (that fil
 | Max concurrent risk (% equity) | 2.0% | 3.0% | **4.5%** | **Declared only** — no code reads this key |
 | VOLATILE regime | blocked or half-size | half-size | half-size allowed | **Declared only** — no code reads `volatile_regime_policy`; the soul's `avoided_regimes` reaches the prompt, which is persuasion, not a gate |
 
-Universal hard-blocks (all companions), in `ProposalValidator`:
-- No stop-loss → reject.
-- Pair not among the agent's live engines → reject.
-- Size < `ordermin` or cost < `costmin` (from `hydra_pair_registry`) → reject.
-- Equity unknown (empty snapshot at boot) → reject; the risk cap fails closed.
-- Notional > engine `max_position_pct` of equity → reject (a tight stop must not buy unbounded size).
-- System status `maintenance` / `cancel_only` → reject.
-- Any engine in circuit-breaker halt → reject; portfolio-wide BUY halt → reject BUY (SELL still allowed, per PR-A).
-- Market orders → never proposed, no tool exposes them.
+## From confirm to order
 
----
+Token check, validator, Kraken status, daily trade count, journal row, then a
+post-only order with a `userref` that names the companion. The normal
+execution stream handles fills. All ladder rungs are placed at once; if price
+crosses the ladder's invalidation level, unfilled rungs are cancelled.
 
-## 6. Tool surface (code-enforced allowlist)
+## Tools
 
 | Tool | Type | Available to |
 |---|---|---|
@@ -198,18 +60,48 @@ Universal hard-blocks (all companions), in `ProposalValidator`:
 | `recall_memory(topic)` | read | all (own memory only) |
 | `remember(topic, fact)` | write | all (own memory only) |
 
-**Critical invariants:**
+| Tool | Purpose |
+|---|---|
+| `get_order_journal(pair?, side?, strategy?, state?, since_iso?, limit=50)` | Full journal read with filters. Memory-first (broadcast snapshot tail), disk-fallback (`hydra_order_journal.json`). **Always returns ascending by `placed_at`** — matches Apex's chronological-before-indictment protocol. Limit capped at 200 with `truncated: bool` flag. |
+| `get_chart_snapshot(pair)` | Ultra-tight structural fingerprint — regime, strategy, last signal, RSI / ATR% / BB position, BB touch recency, ATR expansion ratio vs median. No raw OHLCV. |
+| `get_chart_summary(pair, lookback_n=50)` | Richer timeframe metrics — swing H/L, realized range, RSI range, ATR% median + current, BB touch counts, directional bias (linear fit slope). Lookback capped at 200. No raw OHLCV. |
 
-1. **No direct execution tool exists.** Companions cannot call `place_order`, `cancel_order`, or any CLI wrapper. Execution is ONLY triggered by a `companion.trade.confirm` / `companion.ladder.confirm` WS message from the client — i.e. the user clicks Confirm.
-2. **Tool iteration cap:** 5 per turn. Structured-truncation envelope (8KB) on all tool results (`{truncated: true, ...}` rather than naive byte-slice).
-3. **Proposal confirmation tokens:** server generates HMAC(proposal_id + nonce + session_key) on emit. Client echoes on confirm. Prevents replay/spoofing.
-4. **Proposal TTL:** 60 seconds. Stale confirms are rejected; the user must ask again (prevents acting on stale prices).
+Each persona's `capabilities.tool_access` lists what it may call. A persona
+without that block has no tools.
 
----
+## Personas
 
-## 7. WebSocket Protocol
+`compiler.py` turns a persona file into a system prompt. Beyond the basic
+blocks (identity, voice, values, rules, trading philosophy):
 
-All messages use `type: "companion.*"` — fully namespaced, zero interference with existing LIVE snapshot shape.
+| Section | Compiled? | Purpose | Shape |
+|---|---|---|---|
+| `intellectual_lineage` | ✓ `## Where my rules come from` | Mentors / authors / sources with what was taken and what was rejected | Array of CBP entity nodes: `{id, type:"entity", val:{author,key_work,chapter_or_concept,what_*_took,what_*_rejected}, w, decay, tags}` |
+| `formative_incidents` | ✓ `## How I got here` (top 3 by `w`) | Dated, weighted narratives with explicit lessons | Array of CBP state nodes: `{id, type:"state", val:{date,title,narrative,lesson}, w, decay, tags}` |
+| `beliefs` | **No** — read into a local, never rendered | Weighted, decay-tagged held convictions | Array of CBP state nodes: `{id, type:"state", val:"<statement>", w, decay, decay_trigger?, tags}` |
+| `past_selves` | **No** — read into a local, never rendered | Prior versions of the persona linked via `supersedes` edges | Array of CBP entity nodes |
+| `provenance_edges` | **No** — the compiler never reads this key | Typed, directional, optionally conditional edges connecting rules → incidents → mentors | Array of CBP edges using the standard-8 vocab (`causes, correlates, contradicts, qualifies, supersedes, requires, inhibits, amplifies`) with `strength ∈ [-1,1]` and `conditional` expressions |
+| `conditional_rules` | ✓ `## Gated rules` | Behavioral rules with CBP `conditional` activation expressions | Array of `{base_rule_id, condition_label, conditional, modified_template, note?, invokes_protocol?}` |
+| `fallibility` | ✓ `## Known fallibilities` | Self-correction protocol for known biases | `{stance, known_biases[], self_correction_protocol:{id, title, triggered_when, protocol, recovery_phrase}}` |
+| `non_trading_interests` | ✓ `## Human texture` | Interests that bear on the companion's thinking | Array of `{interest, depth, bears_on_trading}` |
+| `internal_tensions` | ✓ `## Human texture` | Honest tradeoffs / costs of the persona | Array of `{tension, cost, honest_acknowledgment}` |
+| `capabilities` | ✓ as `CompiledSoul.tool_access` (allowlist, not prose) | Per-soul tool allowlist | `{tool_access:[], tool_access_note?, preferred_intents_for_tool_use:[]}` |
+| `voice.modes` | ✓ `## Voice modes` | Multi-mode voice register with switching rules | `{default_mode_id, modes_available:[{id,when,register,median_words,capitalization,example}], switching_rules:[]}` |
+
+Sections marked **No** change nothing until `compile_soul()` reads them.
+
+## Memory
+
+Per companion and per user; one companion never sees another's.
+
+- `.hydra-companions/transcripts/`: every turn. The last 20 are sent.
+- `.hydra-companions/memory/`: facts the companion chose to keep, up to 4 KB,
+  least recently used dropped first.
+
+Nudges (`HYDRA_COMPANION_NUDGES=1`) are off by default: at most one in ten
+minutes, and none while the user is active.
+
+## WebSocket messages
 
 **Client → server:**
 - `companion.connect { user_id, companion_id, last_seen_message_id? }`
@@ -234,240 +126,3 @@ All messages use `type: "companion.*"` — fully namespaced, zero interference w
 - `companion.typing { companion_id, state }`
 - `companion.cost_alert { companion_id, daily_cost_usd, threshold_usd, action }`
 - `companion.system_note { text }` (rare — for degradation notices, e.g. fallback model used)
-
----
-
-## 8. Execution pipeline (confirmed proposal → live order)
-
-Every confirmed trade funnels through this gauntlet:
-
-1. **Token/TTL check** (ws handler rejects stale/mismatched tokens).
-2. **Proposal validator** (`executor.py`):
-   - Pair ∈ the agent's live `engines` map.
-   - Size ≥ `ordermin`, cost ≥ `costmin` — read from `hydra_pair_registry.default_registry()`, the single source of truth.
-   - Limit price within ±max_price_band_from_mid (per-companion cap).
-   - Risk as % of equity ≤ companion's cap; unknown equity rejects.
-   - Notional ≤ engine `max_position_pct` of equity.
-   - Stop-loss present and non-zero.
-3. **System status gate** — reuses `kraken status` check.
-4. **Circuit breaker check** — any engine halted → reject; portfolio BUY halt → reject BUY.
-5. **Per-companion daily trade-count** check (`coordinator.confirm_trade`, live-execution path).
-6. **Journal write** — `COMPANION_PROPOSAL_CONFIRMED` entry, regardless of outcome.
-7. **Place** via `KrakenCLI.order_buy/sell` with `userref` prefix `COMPANION_<id>_<proposal_id>` — so ExecutionStream fills are attributable to the companion.
-8. **ExecutionStream lifecycle** — existing infrastructure handles fills, rollbacks, reconciliation. No new code path on fills.
-9. **Companion reaction** — on `companion.trade.executed`, the companion is prompted in-character (cheap tier) to acknowledge the outcome. This message auto-appears in the drawer without user input.
-
-### Ladder-specific
-- On `companion.ladder.confirm`, ALL rungs are placed immediately as individual post-only limits, each with its own `userref` (`..._R1`, `..._R2`, ...).
-- A lightweight `LadderWatcher` (daemon thread, same pattern as `BaseStream`) monitors `invalidation_price` on each tick: if crossed, cancels remaining unfilled rungs and emits a `companion.system_note`.
-- Partial fills are tracked against `total_size` for exit-ladder construction later.
-- Ladder modification (`companion.ladder.modify`) before confirmation is allowed for rung prices/sizes — validator runs again.
-
----
-
-## 9. UI Plan (single-file `App.jsx` additions)
-
-All inline-styled, matching existing `COLORS`/`mono`/`heading` constants. Mounted at root as `<Companion />` sibling to `<TabSwitcher />`. Zero changes to existing components.
-
-### Components
-
-- **`<CompanionOrb />`** — fixed bottom-right (24, 24). 56×56 circle. Soul-colored. Pulses with regime/mood. Click → toggle drawer. Long-press → radial companion switcher.
-- **`<CompanionDrawer />`** — fixed right, 380×100vh. Slides in. Resizable. Remembers width + open state in localStorage.
-- **`<CompanionSwitcher />`** — top bar of drawer. 3-avatar strip. Active highlighted in its theme color. Unread dots.
-- **`<MessageList />`** — virtualized after 200 messages. Streams `text_delta` in place. Companion-switch events render as thin divider rows.
-- **`<Composer />`** — multiline, ↵ send, ⇧↵ newline. Slash-command autocomplete (`/trade`, `/ladder`, `/state`, `/positions`, `/switch`, `/ledger`, `/forget`).
-- **`<TradeCard />`** — structured card, not prose. Fields: pair, side, size, limit, est. cost, stop-loss, risk $ and %, rationale, TTL countdown. Two-step Confirm (arm → send). Transforms to status pill post-confirm.
-- **`<LadderCard />`** — rung table with inline editor (Modify mode). Same Confirm/Reject affordances.
-- **`<ProposalLedger />`** — collapsed accordion at drawer bottom. Last 20 proposals: accepted / rejected / expired / executed. Filterable by companion.
-- **`<MoodGlow />`** — subscribes to `companion.mood.change`, drives CSS `box-shadow` + pulse rate of the Orb.
-
-### LocalStorage keys
-- `hydra.companion.active` — currently selected companion.
-- `hydra.companion.drawer.open` / `hydra.companion.drawer.width`.
-- `hydra.companion.proactive.muted` (user opt-out if they get tired of nudges).
-
----
-
-## 10. Memory
-
-Two tiers, both per-companion per-user:
-
-### Transcript (`.hydra-companions/transcripts/{user}_{companion}.jsonl`)
-- Append-only. Each line = one turn.
-- Last 20 turns loaded as conversation context (~4K tokens).
-- User can purge via `companion.memory.forget` or directly deleting the file.
-
-### Distilled memory (`.hydra-companions/memory/{user}_{companion}.jsonl`)
-- Companion-authored via `remember` tool.
-- Topic-bucketed: `risk_tolerance`, `goals`, `life_context`, `prior_losses`, `recurring_mistakes`, `user_questions_pending`, etc.
-- Loaded in full into system prompt (cap 4KB, LRU on eviction).
-- This is how Athena remembers you're saving for a daughter's college; how Apex remembers you keep moving your stops; how Broski remembers you tilt after two losses.
-- Shipped in Phase 5, not v1.
-
-**Switching companions mid-thread:** each companion sees only their own transcript + memory. Broski does not know what you said to Apex. This is deliberate — maintains character authenticity. Future option (Phase 7+): shared "user facts" layer that all three read.
-
----
-
-## 11. Phasing
-
-| Phase | Scope | Ship criteria |
-|---|---|---|
-| **0** | Spec: soul JSONs + routing + this doc (this PR) | Review and sign-off |
-| **1** | Read-only chat: companions chat, reference live state, teach. No proposals. | All unit tests green; `mock` harness smoke passes. (Phase-1 shipped behind an opt-in; the surviving gate is the kill switch `HYDRA_COMPANION_DISABLED` below — there is no `HYDRA_COMPANION_ENABLED` in the code.) |
-| **2** | Proposals (trade + ladder) emit as cards. Confirm is a no-op mock execution. | Proposal validator full coverage; UI cards render/confirm/reject |
-| **3** | Live single-trade execution via `_place_order`. Per-companion caps live. | `live_harness --mode mock` passes with companion scenarios; manual validate on paper account |
-| **4** | Live ladder execution + `LadderWatcher` invalidation cancels | Ladder lifecycle test suite green; partial-fill paths covered |
-| **5** | Memory distillation — `remember`/`recall_memory` tools, system-prompt injection | Memory persistence tests; across-session continuity |
-| **6** | Proactive nudges + mood model integration in UI | Rate-limit tests, silence detection |
-| **7** | Onboarding questionnaire → custom soul.json generation | 20-question flow; LLM fills schema; user review/edit UI |
-| **8** | Multi-user (user_id, auth, per-user state) | Auth layer; per-user keyed storage; existing seams already in place |
-| **9** (stretch) | Council mode — a single multi-agent model call yields all three companions' takes in one API round (model TBD) | New `<Council />` UI affordance |
-
-### Kill switch
-`HYDRA_COMPANION_DISABLED=1` → coordinator doesn't mount, Orb doesn't render. v2.10.x behavior exactly.
-
----
-
-## 12. Multi-user roadmap stub (Phase 1 seams)
-
-Even though single-user-only today, Phase 1 will quietly plant these seams so Phase 8 doesn't require a rewrite:
-
-1. All transcript/memory paths keyed by `user_id` (default `"local"`).
-2. `confirmation_token` HMAC derives from a `session_key` that's already per-session in today's agent — trivially becomes per-user later.
-3. WS handlers accept a `user_id` arg from connection context (defaults to `"local"`).
-4. Cost budgets keyed by `(user_id, companion_id)` in the counter, not just `companion_id`.
-5. Soul JSONs are read-only; user-customized souls go to `.hydra-companions/souls/{user_id}/`, never to the ones in this repo.
-
-No auth, no DB, no multi-tenancy yet — just doors that open the right direction.
-
----
-
-## 13. Testing plan
-
-### Unit
-- `test_companion_compiler.py` — soul JSON → system prompt deterministic; all three souls produce valid non-empty prompts; mode-transitions compile for Broski.
-- `test_companion_router.py` — every (companion, intent) pair resolves; fallback cascade fires on provider error; rotation pool seeded-per-day consistency; serious-mode temperature delta.
-- `test_companion_tools.py` — tool allowlist enforcement; read-only tools return structured data; 8KB truncation envelope.
-- `test_companion_proposals.py` — validator hard-blocks (no stop, below ordermin, above risk cap, price band, halted engine, maintenance status); token HMAC validation; TTL expiry.
-- `test_companion_execution_guard.py` — no direct execution tool exists; `place_order` is never reachable from a tool call; confirmation path is the only route.
-- `test_companion_memory.py` — transcript append, memory distillation, LRU eviction, forget purge.
-
-### Integration
-- WS handler round-trip (connect → message → tool call → proposal → confirm → executed → reaction).
-- Companion switch mid-thread preserves per-companion transcripts.
-- Live harness scenario addition: `companion_trade_proposal_and_execute` runs through existing `_place_order` with companion-flavored `userref`.
-
-### Manual / exploratory
-- Persona coherence review: generate 20 messages from each companion across all intents, check for voice drift.
-- Cost-accounting dry-run: run a 1-hour conversation across all three companions, verify `costs.jsonl` matches expected model prices.
-
----
-
-## 14. Open items for future work (deliberately NOT in v1)
-
-- Onboarding questionnaire → custom soul (Phase 7).
-- Companion-to-companion council / voting mode (Phase 9 stretch).
-- Voice input / TTS output.
-- Shared "user facts" cross-companion layer.
-- Professional-mode voice toggle (only if user requests).
-- Backtest-aware companions (ask a companion to design a backtest and iterate).
-- Per-asset rapport — companions warming to a specific pair over time based on outcomes.
-- Multi-user auth (Phase 8).
-
----
-
-## 15. Glossary
-
-- **Soul JSON** — hierarchical persona definition (`hydra_companions/souls/*.soul.json`).
-- **Mode** — companion state (Broski: bro_vibes ↔ serious; others: mood states only).
-- **Intent** — classified user-message type driving model selection.
-- **Tier** — model capability bucket (fast / reasoning / top / multi_agent).
-- **R** — risk unit, one 1R stop loss is the risked amount per trade.
-- **Rung** — one leg of a ladder order.
-- **Invalidation price** — cancel-remaining threshold on a ladder.
-- **Confirmation token** — HMAC gate between proposal emission and live execution.
-- **Proactive nudge** — unsolicited in-character message when market conditions warrant.
-
----
-
-*End of spec. Phase 0 complete upon merge. No runtime change until Phase 1.*
-
----
-
-## 16. v1.1 — CBP-hybrid soul schema (2026-04-18)
-
-Soul JSON schema bumped from 1.0 → 1.1 for all three companions. Additive only — no legacy keys removed. The upgrade introduces a CBP-inspired graph shape inside each soul file so provenance, conditional rule activation, fallibility, and intellectual lineage are first-class.
-
-**Schema provenance (no runtime dependency).** The soul graph borrows its *shape* — provenance, conditional gates, weighted nodes/edges, intellectual lineage — from a Context-Binding-Protocol-style node/edge model, but it is **pure hand-authored flat JSON with zero runtime dependency on any CBP service.** The compiler (`hydra_companions/compiler.py`) reads the soul files in `hydra_companions/souls/` directly. Node/edge ids are hand-authored semantic slugs; soul graphs stay hand-editable and version-controlled by design. (The optional CBP *sidecar* that once mirrored per-companion distilled memory cross-session was removed in v2.26.0 — companion memory is now local JSONL only. See CHANGELOG v2.26.0.)
-
-Not every section reaches a compiled prompt. The **Compiled** column below is the truth as of this revision — verify against `compile_soul()` before relying on one.
-
-### New top-level sections (all optional)
-
-| Section | Compiled? | Purpose | Shape |
-|---|---|---|---|
-| `intellectual_lineage` | ✓ `## Where my rules come from` | Mentors / authors / sources with what was taken and what was rejected | Array of CBP entity nodes: `{id, type:"entity", val:{author,key_work,chapter_or_concept,what_*_took,what_*_rejected}, w, decay, tags}` |
-| `formative_incidents` | ✓ `## How I got here` (top 3 by `w`) | Dated, weighted narratives with explicit lessons | Array of CBP state nodes: `{id, type:"state", val:{date,title,narrative,lesson}, w, decay, tags}` |
-| `beliefs` | **No** — read into a local, never rendered | Weighted, decay-tagged held convictions | Array of CBP state nodes: `{id, type:"state", val:"<statement>", w, decay, decay_trigger?, tags}` |
-| `past_selves` | **No** — read into a local, never rendered | Prior versions of the persona linked via `supersedes` edges | Array of CBP entity nodes |
-| `provenance_edges` | **No** — the compiler never reads this key | Typed, directional, optionally conditional edges connecting rules → incidents → mentors | Array of CBP edges using the standard-8 vocab (`causes, correlates, contradicts, qualifies, supersedes, requires, inhibits, amplifies`) with `strength ∈ [-1,1]` and `conditional` expressions |
-| `conditional_rules` | ✓ `## Gated rules` | Behavioral rules with CBP `conditional` activation expressions | Array of `{base_rule_id, condition_label, conditional, modified_template, note?, invokes_protocol?}` |
-| `fallibility` | ✓ `## Known fallibilities` | Self-correction protocol for known biases | `{stance, known_biases[], self_correction_protocol:{id, title, triggered_when, protocol, recovery_phrase}}` |
-| `non_trading_interests` | ✓ `## Human texture` | Interests that bear on the companion's thinking | Array of `{interest, depth, bears_on_trading}` |
-| `internal_tensions` | ✓ `## Human texture` | Honest tradeoffs / costs of the persona | Array of `{tension, cost, honest_acknowledgment}` |
-| `capabilities` | ✓ as `CompiledSoul.tool_access` (allowlist, not prose) | Per-soul tool allowlist | `{tool_access:[], tool_access_note?, preferred_intents_for_tool_use:[]}` |
-| `voice.modes` | ✓ `## Voice modes` | Multi-mode voice register with switching rules | `{default_mode_id, modes_available:[{id,when,register,median_words,capitalization,example}], switching_rules:[]}` |
-
-The three uncompiled sections are authored in all three souls and are inert: editing them changes no prompt and no behavior. Wire them into `compile_soul()` before treating them as live persona.
-
-### Conditional expression syntax
-
-Mirrors `spec/schemas/edge.schema.json` in the CBP repo:
-- Literal `"always"` = unconditional.
-- Leaf: `{field:"<type>:<id>.<path>", op, value}` with ops `eq|ne|lt|lte|gt|gte|in|contains|matches|exists`.
-- Combinators: `{all:[...]}`, `{any:[...]}`, `{not:...}`.
-
-The compiler renders these to plain English via `_render_condition_plain` for prompt inclusion. Runtime evaluation lands when the CBP resolver lands.
-
-### Compiler additions (`hydra_companions/compiler.py`)
-
-Rendered blocks are the ✓ rows of the section table above; every one is gated on field presence.
-
-`CompiledSoul` gained five v1.1 fields: `tool_access` (frozenset), `voice_modes` (tuple), `has_formative_incidents`, `has_intellectual_lineage`, `has_fallibility_protocol`. All backwards-compatible defaults. (v1.2 later added `has_curiosity_about_user`, `has_inner_life`, `has_bonding_cadence`.)
-
-### New read-only tools (`hydra_companions/tools_readonly.py`)
-
-| Tool | Purpose |
-|---|---|
-| `get_order_journal(pair?, side?, strategy?, state?, since_iso?, limit=50)` | Full journal read with filters. Memory-first (broadcast snapshot tail), disk-fallback (`hydra_order_journal.json`). **Always returns ascending by `placed_at`** — matches Apex's chronological-before-indictment protocol. Limit capped at 200 with `truncated: bool` flag. |
-| `get_chart_snapshot(pair)` | Ultra-tight structural fingerprint — regime, strategy, last signal, RSI / ATR% / BB position, BB touch recency, ATR expansion ratio vs median. No raw OHLCV. |
-| `get_chart_summary(pair, lookback_n=50)` | Richer timeframe metrics — swing H/L, realized range, RSI range, ATR% median + current, BB touch counts, directional bias (linear fit slope). Lookback capped at 200. No raw OHLCV. |
-
-### Per-soul allowlist enforcement
-
-`check_tool_access(soul, tool_name)` and `enforce_tool_access(soul, tool_name)` read `capabilities.tool_access` from the soul JSON. Deny-by-default: a soul without a `capabilities` block has no tool access. In v1.1 all three souls grant the full 9-tool set; future revocations take effect without code changes.
-
-`compose_context_blob` (the Phase-1 injection path) honors the allowlist: chart and journal data are only injected for souls granted the corresponding tools.
-
-### Routing changes (`hydra_companions/model_routing.json` v1.0 → v1.1)
-
-- **New intent:** `chart_analysis` (`depth: medium`, `tools: true`, `default_max_tokens: 500`). Classifier heuristic matches chart / candles / tape-read language.
-- **Apex migration:** `market_state_query`, `teaching_explanation`, `trade_proposal`, `ladder_proposal`, `chart_analysis` use `xai:grok-4.7` at `reasoning_effort=xhigh`. Athena's deep intents use `anthropic:claude-opus-5-5` at effort `max`. Greetings, banter, and acks stay on `xai:grok-4.3`.
-- **New Apex rotation pools:** `apex.teaching_explanation`, `apex.market_state_query`, `apex.chart_analysis` rotate between Grok reasoning (≥0.75 weight) and Grok fast (≤0.25). Execution-class intents (`trade_proposal`, `ladder_proposal`) stay 100% reasoning — no variance on trade-building calls.
-
-### Companion turn flow (`hydra_companions/companion.py`)
-
-`respond()` now passes the soul's tool_access list into `compose_context_blob` and enables chart / journal inclusion flags when the intent is `chart_analysis`, `trade_proposal`, or `ladder_proposal`. Data injection is still gated by the allowlist.
-
-### Test coverage
-
-Run `python -m pytest tests/test_companion_*.py tests/test_apex_tools.py -q` for the live count.
-
-- `tests/test_companion_compiler.py` — v1.1 hybrid-section presence, voice modes, condition rendering, per-soul content checks.
-- `tests/test_companion_router.py` — `chart_analysis` routing, Apex Grok migration, Sonnet retention for Athena.
-- `tests/test_apex_tools.py` — journal filters + chronological sort, chart snapshot shape, chart summary shape + lookback clamp, allowlist grant/deny, `compose_context_blob` gating + max_bytes.
-
-### Storage note
-
-Soul graphs are flat, hand-authored JSON in `hydra_companions/souls/`, read directly by `hydra_companions/compiler.py` — there is no serialization backend and no sidecar. Node/edge ids are hand-authored semantic slugs; `id` is a plain string field, so the format stays human-editable and version-controlled. (The optional CBP memory sidecar that once mirrored companion *runtime* memory was removed in v2.26.0 and never touched these soul files.)
-

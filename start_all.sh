@@ -9,9 +9,8 @@ echo "========================================"
 echo " HYDRA - Starting All Services"
 echo "========================================"
 echo
-echo " Agent path = capital-preservation rails (not growth-alpha claim)."
+echo " Trades the daily trend of each pair, long or in cash (docs/TRADE_PLAN.md)."
 echo " Heartbeat P(up) research: set HYDRA_START_HEARTBEAT=1 to start it."
-echo " S3 shadow: set HYDRA_S3_STRATEGY=1 (still no orders)."
 echo
 # M10 (v2.36.0): this is the production watchdog, not a demo.
 echo " LIVE: this starts the production agent, which places REAL limit orders"

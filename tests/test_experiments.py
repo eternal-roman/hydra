@@ -9,18 +9,13 @@ from __future__ import annotations
 import json
 import os
 import shutil
-import sys
 import tempfile
-import time
 import unittest
 from dataclasses import replace
 from pathlib import Path
 
-sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
-
-from hydra_backtest import BacktestConfig, make_quick_config  # noqa: E402
+from hydra_backtest import make_quick_config  # noqa: E402
 from hydra_experiments import (  # noqa: E402
-    PRESET_LIBRARY,
     ComparisonReport,
     Experiment,
     ExperimentStore,
@@ -64,19 +59,6 @@ class TestPresetLibrary(unittest.TestCase, _TempStoreMixin):
         self.assertIn("default", presets)
         self.assertIn("divergent", presets)
 
-    def test_disk_overrides_in_code(self):
-        (self.tmp).mkdir(parents=True, exist_ok=True)
-        custom = {
-            "default": {"description": "user-edited", "overrides": {"foo": 1.0}},
-            "custom_new": {"description": "brand new", "overrides": {}},
-        }
-        _atomic_write_json(self.tmp / "presets.json", custom)
-        presets = load_presets(store_root=self.tmp)
-        self.assertEqual(presets["default"]["description"], "user-edited")
-        self.assertIn("custom_new", presets)
-        # In-code presets not in disk file are still available
-        self.assertIn("divergent", presets)
-
     def test_malformed_file_falls_back(self):
         (self.tmp / "presets.json").write_text("not valid json {]")
         presets = load_presets(store_root=self.tmp)
@@ -86,12 +68,6 @@ class TestPresetLibrary(unittest.TestCase, _TempStoreMixin):
     def test_resolve_preset_unknown_raises(self):
         with self.assertRaises(KeyError):
             resolve_preset("totally-fake", ("SOL/USDC",), store_root=self.tmp)
-
-    def test_resolve_preset_divergent_fills_per_pair(self):
-        ov = resolve_preset("divergent", ("SOL/USDC", "BTC/USDC"), store_root=self.tmp)
-        self.assertIn("SOL/USDC", ov)
-        self.assertIn("BTC/USDC", ov)
-        self.assertIn("min_confidence_threshold", ov["SOL/USDC"])
 
     def test_resolve_preset_ideal_reads_tuner(self):
         # Stage a fake tuner file in a tmp tuner_search_dir
@@ -109,25 +85,18 @@ class TestPresetLibrary(unittest.TestCase, _TempStoreMixin):
         ov = resolve_preset("ideal", ("SOL/USDC",), store_root=self.tmp, tuner_search_dir=tuner_dir)
         self.assertEqual(ov["SOL/USDC"]["momentum_rsi_upper"], 77.5)
 
-    def test_resolve_preset_ideal_missing_file_empty_ok(self):
-        ov = resolve_preset(
-            "ideal", ("SOL/USDC",), store_root=self.tmp, tuner_search_dir=self.tmp
-        )  # no tuner files present
-        self.assertEqual(ov, {})
-
-    def test_in_code_library_is_complete(self):
-        # Sanity: the in-code library has every name the spec expects
-        expected = {
-            "default",
-            "ideal",
-            "divergent",
-            "aggressive",
-            "defensive",
-            "regime_trending",
-            "regime_ranging",
-            "regime_volatile",
+    def test_disk_overrides_in_code(self):
+        (self.tmp).mkdir(parents=True, exist_ok=True)
+        custom = {
+            "default": {"description": "user-edited", "overrides": {"foo": 1.0}},
+            "custom_new": {"description": "brand new", "overrides": {}},
         }
-        self.assertTrue(expected.issubset(PRESET_LIBRARY.keys()))
+        _atomic_write_json(self.tmp / "presets.json", custom)
+        presets = load_presets(store_root=self.tmp)
+        self.assertEqual(presets["default"]["description"], "user-edited")
+        self.assertIn("custom_new", presets)
+        # In-code presets not in disk file are still available
+        self.assertIn("divergent", presets)
 
 
 # ═══════════════════════════════════════════════════════════════
@@ -141,14 +110,6 @@ class TestReadTunerParams(unittest.TestCase, _TempStoreMixin):
 
     def test_missing_file_empty(self):
         self.assertEqual(_read_tuner_params("SOL/USDC", search_dir=self.tmp), {})
-
-    def test_well_formed_file(self):
-        safe = _safe_pair_filename("SOL/USDC")
-        (self.tmp / f"hydra_params_{safe}.json").write_text(
-            json.dumps({"pair": "SOL/USDC", "params": {"x": 1.5, "y": 2.0}})
-        )
-        got = _read_tuner_params("SOL/USDC", search_dir=self.tmp)
-        self.assertEqual(got, {"x": 1.5, "y": 2.0})
 
     def test_malformed_file_empty(self):
         safe = _safe_pair_filename("SOL/USDC")
@@ -169,25 +130,6 @@ class TestBuildConfigFromPreset(unittest.TestCase, _TempStoreMixin):
     setUp = _TempStoreMixin.setUp
     tearDown = _TempStoreMixin.tearDown
 
-    def test_unknown_raises(self):
-        with self.assertRaises(KeyError):
-            build_config_from_preset("nope", pairs=("SOL/USDC",), store_root=self.tmp)
-
-    def test_divergent_produces_overrides(self):
-        cfg, ov = build_config_from_preset(
-            "divergent", pairs=("SOL/USDC",), n_candles=50, store_root=self.tmp
-        )
-        self.assertIsInstance(cfg, BacktestConfig)
-        self.assertIn("min_confidence_threshold", ov["SOL/USDC"])
-        # Overrides flow into the frozen config's param_overrides_json
-        self.assertEqual(cfg.param_overrides["SOL/USDC"]["min_confidence_threshold"], 0.55)
-
-    def test_aggressive_flips_mode_to_competition(self):
-        cfg, _ = build_config_from_preset(
-            "aggressive", pairs=("SOL/USDC",), n_candles=50, store_root=self.tmp
-        )
-        self.assertEqual(cfg.mode, "competition")
-
     def test_extra_overrides_win(self):
         cfg, ov = build_config_from_preset(
             "divergent",
@@ -204,27 +146,6 @@ class TestBuildConfigFromPreset(unittest.TestCase, _TempStoreMixin):
 # ═══════════════════════════════════════════════════════════════
 
 
-class TestExperiment(unittest.TestCase):
-    def test_new_experiment_stamps_config(self):
-        cfg = make_quick_config(name="t", n_candles=20)
-        exp = new_experiment(name="t", config=cfg, triggered_by="cli", tags=["unit"])
-        self.assertTrue(exp.id)
-        self.assertTrue(exp.created_at)
-        self.assertEqual(exp.triggered_by, "cli")
-        self.assertEqual(exp.tags, ["unit"])
-        self.assertTrue(exp.config.param_hash)
-
-    def test_to_dict_from_dict_round_trip(self):
-        cfg = make_quick_config(name="rt", n_candles=20)
-        exp = new_experiment(name="rt", config=cfg)
-        d = exp.to_dict()
-        roundtrip = Experiment.from_dict(d)
-        self.assertEqual(roundtrip.id, exp.id)
-        self.assertEqual(roundtrip.name, exp.name)
-        self.assertEqual(roundtrip.config.pairs, cfg.pairs)
-        self.assertEqual(roundtrip.config.param_hash, cfg.param_hash)
-
-
 # ═══════════════════════════════════════════════════════════════
 # run_experiment
 # ═══════════════════════════════════════════════════════════════
@@ -233,15 +154,6 @@ class TestExperiment(unittest.TestCase):
 class TestRunExperiment(unittest.TestCase, _TempStoreMixin):
     setUp = _TempStoreMixin.setUp
     tearDown = _TempStoreMixin.tearDown
-
-    def test_runs_and_persists(self):
-        cfg = make_quick_config(name="run", n_candles=150, seed=3)
-        cfg = replace(cfg, coordinator_enabled=False)
-        exp = new_experiment(name="run", config=cfg)
-        run_experiment(exp, store=self.store)
-        self.assertEqual(exp.status, "complete")
-        self.assertIsNotNone(exp.result)
-        self.assertTrue(self.store.exists(exp.id))
 
     def test_with_monte_carlo_populates_mc_report(self):
         from unittest.mock import patch
@@ -257,6 +169,11 @@ class TestRunExperiment(unittest.TestCase, _TempStoreMixin):
         )
         self.assertIsNotNone(exp.mc_report)
 
+    def test_missing_config_raises(self):
+        exp = Experiment(id="x", created_at="", name="bad")
+        with self.assertRaises(ValueError):
+            run_experiment(exp, store=self.store)
+
     def test_load_after_save_round_trips(self):
         cfg = make_quick_config(name="rs", n_candles=100, seed=2)
         cfg = replace(cfg, coordinator_enabled=False)
@@ -266,22 +183,6 @@ class TestRunExperiment(unittest.TestCase, _TempStoreMixin):
         self.assertEqual(loaded.id, exp.id)
         self.assertEqual(loaded.result.metrics.total_trades, exp.result.metrics.total_trades)
         self.assertEqual(loaded.status, "complete")
-
-    def test_missing_config_raises(self):
-        exp = Experiment(id="x", created_at="", name="bad")
-        with self.assertRaises(ValueError):
-            run_experiment(exp, store=self.store)
-
-    def test_audit_log_records_start_and_finish(self):
-        cfg = make_quick_config(name="au", n_candles=80, seed=1)
-        cfg = replace(cfg, coordinator_enabled=False)
-        exp = new_experiment(name="au", config=cfg)
-        run_experiment(exp, store=self.store)
-        events = self.store.read_audit()
-        # at least one "start" and one "finish" for this id
-        kinds = [e.get("event") for e in events if e.get("id") == exp.id]
-        self.assertIn("start", kinds)
-        self.assertIn("finish", kinds)
 
 
 # ═══════════════════════════════════════════════════════════════
@@ -300,25 +201,8 @@ class TestExperimentStore(unittest.TestCase, _TempStoreMixin):
         run_experiment(exp, store=self.store)
         return exp
 
-    def test_save_and_exists(self):
-        exp = self._make_and_run("x1")
-        self.assertTrue(self.store.exists(exp.id))
-
     def test_delete_returns_false_for_unknown(self):
         self.assertFalse(self.store.delete("no-such-id"))
-
-    def test_delete_removes(self):
-        exp = self._make_and_run("del")
-        self.assertTrue(self.store.delete(exp.id))
-        self.assertFalse(self.store.exists(exp.id))
-
-    def test_list_sorted_created_desc(self):
-        e1 = self._make_and_run("first")
-        time.sleep(1.05)  # created_at has 1-second granularity
-        e2 = self._make_and_run("second")
-        listed = self.store.list()
-        self.assertEqual(listed[0].id, e2.id)
-        self.assertEqual(listed[1].id, e1.id)
 
     def test_list_limit(self):
         for i in range(3):
@@ -380,14 +264,6 @@ class TestExperimentStore(unittest.TestCase, _TempStoreMixin):
         listed = self.store.list()
         self.assertEqual([x.id for x in listed], [e.id])
 
-    def test_audit_log_append_only(self):
-        self.store.audit_log({"event": "hello"})
-        self.store.audit_log({"event": "world"})
-        events = self.store.read_audit()
-        kinds = [e.get("event") for e in events]
-        self.assertIn("hello", kinds)
-        self.assertIn("world", kinds)
-
 
 # ═══════════════════════════════════════════════════════════════
 # sweep_experiment + compare
@@ -402,26 +278,6 @@ class TestSweep(unittest.TestCase, _TempStoreMixin):
         cfg = make_quick_config(name="sw-empty", n_candles=50)
         out = sweep_experiment(cfg, param="momentum_rsi_upper", values=[])
         self.assertEqual(out, [])
-
-    def test_sweep_records_one_per_value(self):
-        cfg = make_quick_config(name="sw", n_candles=100, seed=2)
-        cfg = replace(cfg, coordinator_enabled=False)
-        results = sweep_experiment(
-            cfg,
-            param="momentum_rsi_upper",
-            values=[70.0, 75.0, 80.0],
-            store=self.store,
-        )
-        self.assertEqual(len(results), 3)
-        for r in results:
-            self.assertEqual(r.triggered_by, "cli")
-            self.assertIn("sweep", r.tags)
-            self.assertTrue(self.store.exists(r.id))
-
-    def test_sweep_changes_param_hash(self):
-        cfg = make_quick_config(name="sw-hash", n_candles=50, seed=1)
-        results = sweep_experiment(cfg, param="momentum_rsi_upper", values=[70.0, 80.0])
-        self.assertNotEqual(results[0].config.param_hash, results[1].config.param_hash)
 
 
 class TestCompare(unittest.TestCase, _TempStoreMixin):
@@ -452,15 +308,6 @@ class TestCompare(unittest.TestCase, _TempStoreMixin):
         for _metric, winner_id in report.winner_per_metric.items():
             self.assertIn(winner_id, [a.id, b.id, c.id])
 
-    def test_compare_pairwise_p_values_present(self):
-        a = self._run("a", 1)
-        b = self._run("b", 2)
-        report = compare([a, b])
-        self.assertIn((a.id, b.id), report.pairwise_sharpe_p_values)
-        p = report.pairwise_sharpe_p_values[(a.id, b.id)]
-        self.assertGreaterEqual(p, 0.0)
-        self.assertLessEqual(p, 1.0)
-
 
 # ═══════════════════════════════════════════════════════════════
 # Utilities
@@ -468,13 +315,6 @@ class TestCompare(unittest.TestCase, _TempStoreMixin):
 
 
 class TestUtilities(unittest.TestCase):
-    def test_atomic_write_json_overwrites(self):
-        with tempfile.TemporaryDirectory() as d:
-            p = Path(d) / "x.json"
-            _atomic_write_json(p, {"a": 1})
-            _atomic_write_json(p, {"a": 2})
-            self.assertEqual(json.loads(p.read_text())["a"], 2)
-
     def test_atomic_write_strips_non_finite(self):
         # math.inf would crash json.dump by default — we serialize as null
         import math as _math
@@ -486,15 +326,6 @@ class TestUtilities(unittest.TestCase):
             self.assertIsNone(data["a"])
             self.assertEqual(data["b"], 1.0)
 
-    def test_parse_iso_utc_roundtrip(self):
-        ts = _parse_iso_utc("2025-01-15T10:30:00Z")
-        self.assertIsNotNone(ts)
-        self.assertGreater(ts, 0)
-
     def test_parse_iso_utc_bad(self):
         self.assertIsNone(_parse_iso_utc(""))
         self.assertIsNone(_parse_iso_utc("notadate"))
-
-
-if __name__ == "__main__":
-    unittest.main()

@@ -267,7 +267,6 @@
       "drawdown_session_threshold_hit",
       "user_shows_tilt_signals",
       "narrative_trade_exceeding_time_stop",
-      "system_circuit_breaker_armed",
       "any_talk_of_un_stopped_leverage"
     ],
     "in_serious_mode": {
