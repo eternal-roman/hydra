@@ -150,6 +150,8 @@ def test_resting_buy_is_pulled_by_a_veto_and_not_by_a_plain_hold():
     assert resting_order_decision("BUY", "HOLD", entry_veto=True) == "cancel"
     assert resting_order_decision("SELL", "HOLD", entry_veto=True) == "skip"
     assert is_entry_veto("HOLD", "[QUANT RULES FORCE_HOLD] R1")
+    assert is_entry_veto("HOLD", "TREND:flat|daily score 0.4, long at 0.6")
+    assert not is_entry_veto("HOLD", "TREND:ride|daily score 0.8, long at 0.6")
     assert not is_entry_veto("HOLD", "no edge")
     assert not is_entry_veto("BUY", "[AI OVERRIDE] add")
 

@@ -176,5 +176,53 @@
   },
   "yearly_gap_low_pct": -5.98,
   "alpha": 0.0045
+ },
+ {
+  "idea": "breakout_only",
+  "what": "The 55-day in, 20-day out channel alone, on new data.",
+  "code": "f312f4bf37a2",
+  "tested": "2026-12-27",
+  "verdict": "FAIL",
+  "note": "286 coins listed before 2022, 130 since dropped. Sharpe 1.01 against 0.72, 5.5% a year against 4.3%; lower bound of the yearly gap -1.43% at alpha 0.0028. BTC+ETH: 8.2% against 8.5%."
+ },
+ {
+  "idea": "yearly_trend",
+  "what": "Long while the 12-month return is positive, checked every 30 days.",
+  "code": null,
+  "tested": "2026-12-27",
+  "verdict": "FAIL",
+  "note": "286 coins: 2.8% a year, Sharpe 0.69, against 4.3% and 0.72. BTC+ETH: Sharpe 0.55 against 0.87."
+ },
+ {
+  "idea": "entry_stop",
+  "what": "The daily trend with a stop 5, 10 or 20% under the entry.",
+  "code": null,
+  "tested": "2026-12-27",
+  "verdict": "FAIL",
+  "note": "286 coins: Sharpe 0.60 at 10% and 0.61 at 20%, against 0.72. BTC+ETH at 5%: 0.53 against 0.87."
+ },
+ {
+  "idea": "drawdown_ladder",
+  "what": "Halve at 5% under the peak, quarter at 10%, stop at 15%.",
+  "code": null,
+  "tested": "2026-12-27",
+  "verdict": "FAIL",
+  "note": "286 coins: 2.4% a year, Sharpe 0.70, against 4.3% and 0.72. BTC+ETH: 5.2% and 0.86 against 8.5% and 0.87."
+ },
+ {
+  "idea": "ewma_volatility",
+  "what": "Size on EWMA (0.94) volatility instead of 21 days.",
+  "code": null,
+  "tested": "2026-12-27",
+  "verdict": "FAIL",
+  "note": "286 coins: Sharpe 0.71 re-sized every 30 days and 0.64 daily, against 0.72."
+ },
+ {
+  "idea": "weekly_reversal",
+  "what": "Buy last week's worst tenth of coins and hold a week.",
+  "code": null,
+  "tested": "2026-12-27",
+  "verdict": "FAIL",
+  "note": "296 coins, 401 weeks: -1.41% a week against the average coin before costs, t=-4.5."
  }
 ]

@@ -37,6 +37,9 @@ TAPE_URL = "https://s3-ap-northeast-1.amazonaws.com/data.binance.vision"
 
 DESIGN = ("BTC", "ETH", "ZEC")
 HELD_OUT = ("SOL", "XRP", "LTC", "ADA", "LINK", "BNB", "DOGE")
+# The ten oldest listings Binance has since dropped that have two years of bars.
+# Coins that survived flatter every idea, and flatter holding most.
+HELD_OUT += ("EOS", "ICX", "NULS", "BTT", "WAVES", "XMR", "MATIC", "MITH", "NANO", "OMG")
 COST = 0.005  # per side: 40 bps maker fee (Kraken Pro tier 1) + 10 bps slippage
 CAP, TARGET_VOL, RESIZE_DAYS, RESIZE_TOL, WARMUP = 0.40, 30.0, 30, 0.10, 210
 
@@ -297,21 +300,22 @@ def fetch(coin: str, cache: Path = CACHE) -> Bars:
 
 
 def review(journal: List[dict]) -> List[str]:
-    """What fills cost against the price decided on, next to the assumption."""
+    """What fills cost against the daily close decided on, next to the assumption."""
     rows: Dict[str, List[tuple]] = {}
     unfilled = 0
     for e in journal:
         life, intent = e.get("lifecycle") or {}, e.get("intent") or {}
         if intent.get("paper"):
             continue
-        vol, px, limit = (
-            float(x or 0) for x in (life.get("vol_exec"), life.get("avg_fill_price"), intent.get("limit_price"))
-        )  # fmt: skip
+        decided = intent.get("daily_close") or intent.get("limit_price")
+        vol, px, decided = (
+            float(x or 0) for x in (life.get("vol_exec"), life.get("avg_fill_price"), decided)
+        )
         if vol <= 0 or px <= 0:
             unfilled += life.get("state") in ("CANCELLED_UNFILLED", "REJECTED")
             continue
         side = 1 if e.get("side") == "BUY" else -1
-        slip = side * (px / limit - 1) if limit else 0.0
+        slip = side * (px / decided - 1) if decided else 0.0
         rows.setdefault(e.get("pair", "?"), []).append(
             (vol * px, vol * px * slip, float(life.get("fee_quote") or 0))
         )

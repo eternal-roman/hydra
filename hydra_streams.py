@@ -819,7 +819,7 @@ class ExecutionStream(BaseStream):
             return []
 
         with self._lock:
-            order_ids = [oid for oid in self._known_orders if oid != "unknown"]
+            order_ids = [o for o in self._known_orders if not o.startswith(self.PENDING_PREFIX)]
         if not order_ids:
             return []
 

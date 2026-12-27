@@ -4,8 +4,8 @@ What was measured, how, and what it does not prove. Every number is net of
 costs. New ideas go through `python -m tools.strategy_lab`; verdicts are in
 [ledger.json](ledger.json).
 
-**Tape:** Binance spot bars, 2017-08 to 2026-11, ten coins. Kraken and Binance
-daily returns correlate at 0.9998 (median price gap 4 bps).
+**Tape:** Binance spot bars, 2017-08 to 2026-11. Kraken and Binance daily
+returns correlate at 0.9998 (median price gap 4 bps).
 **Cost:** 50 bps a side: Kraken Pro tier 1 maker fee of 40 bps (since
 2026-07-09) plus 10 bps slippage.
 
@@ -23,19 +23,39 @@ All six passed. At the default 40% cap:
 | Trend, with the old hourly exits | 0.7% | | |
 
 - All seven coins made money.
-- Bootstrap range for the yearly mean: 2.9% to 15.2%.
+- 95% bootstrap range for the yearly mean: 1.9% to 16.6% with 20-day blocks,
+  0.6% to 19.2% with 120-day blocks, which suit positions held for months.
 - By year, 2018 to 2026: −3, 6, 20, 42, −3, 5, 21, −4, −1%.
 - BTC and ETH together: 8.4% a year, Sharpe 0.87, worst drop 12.2%.
 - The shipped engine, replayed on this tape through `BacktestRunner`, matches
   the simulator. `tools/strategy_lab.py` is a separate implementation and
   gives 9.0%, 1.01 and 13.1%.
 
+**Coins that died.** Every coin above still trades, which flatters the rule.
+So it was run, unchanged, on every other Binance coin listed before 2022 with
+575 days of bars, each to its last bar: 286 coins, 130 of them since dropped.
+Stablecoins, wrapped and leveraged tokens are left out.
+
+| Equal weight | Yearly return | Sharpe | Worst drop |
+|---|---:|---:|---:|
+| Daily trend, all 286 | 4.3% | 0.72 | 10.7% |
+| Always in, all 286 | 4.2% | 0.43 | 25.1% |
+| Daily trend, the 130 dropped | 4.5% | 0.72 | 10.7% |
+| Always in, the 130 dropped | −0.2% | 0.04 | 49.7% |
+
+The rule protects, and survivorship did not create that. The return on a coin
+picked at random is about half of what the seven survivors showed, and 64% of
+coins made money.
+
 **What this is not.** It earns less than holding at the same size and falls
 about 40% less. The gap in return to holding is not significant. It is a
-managed way to own crypto, not a prediction. 2025 and 2026 were slightly
-negative. All ten coins still trade today, which flatters every row. An
-earlier registered gate on BTC, ETH and ZEC failed (ETH and ZEC did not beat
-their controls), and that is why the held-out test was run.
+managed way to own crypto, not a prediction. The edge has shrunk: on BTC and
+ETH the Sharpe was 1.17 in the first half of the tape and 0.55 in the second,
+and 2025 and 2026 were slightly negative. Sharpe here is measured over zero;
+over approximate Treasury bill yields it is about 0.7 on the seven coins and
+0.6 on BTC and ETH. An earlier registered gate on BTC, ETH and ZEC failed (ETH
+and ZEC did not beat their controls), and that is why the held-out test was
+run.
 
 ## Position cap
 
@@ -76,10 +96,17 @@ closes the position.
 | Funding extremes (R1, R2) | 15,156 prints over seven years stayed within −36 to +38 bps; the rules act at 80 |
 | Dip buying inside an uptrend | −1.6% a year on unseen coins |
 | 30/90/180 day momentum; sizing by trend strength | Close to the live rule, not better |
+| 12-month trend, checked monthly | 286 coins: 2.8% a year against 4.3% |
+| Stop 5, 10 or 20% under the entry | 286 coins: 2.4% a year at 10%, 3.2% at 20%, against 4.3%. BTC and ETH: 3.7% at 5%, against 8.5% |
+| Half size 5% under the peak, a quarter at 10%, stop at 15% | BTC and ETH: 5.2% a year against 8.5%, same Sharpe. A lower cap does that without the rule |
+| EWMA (0.94) volatility for sizing | Same Sharpe at a 30-day re-size; worse re-sized daily |
+| Buy last week's worst tenth of coins | They lose another 1.4% a week to the average coin before costs (t = −4.5) |
 
-**Closest challenger.** The 55-day breakout alone had a Sharpe of 1.19 against
-1.01 on the unseen coins and also led on the design coins. The difference could
-be luck, so it is not live. Changing to it needs new data.
+**Closest challenger.** The 55-day breakout alone. On the 286 coins it had a
+Sharpe of 1.01 against 0.72, and it led in both halves of the period. The pass
+mark was written first: the lower bound of the yearly gap had to be above zero,
+and it was −1.4%. On BTC and ETH it earned slightly less (8.2% against 8.5%).
+It is not live.
 
 ## Before this change
 

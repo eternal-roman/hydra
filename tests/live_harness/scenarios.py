@@ -514,8 +514,8 @@ def _live_success_scenario(
         assert entry["order_ref"]["order_id"] is None, (
             f"{code}: txid-less row should carry order_id None, got {entry['order_ref']}"
         )
-        assert entry["lifecycle"].get("accepted_without_txid") is True, (
-            f"{code}: row should be flagged accepted_without_txid"
+        assert entry["lifecycle"].get("unconfirmed") is True, (
+            f"{code}: row should be flagged unconfirmed"
         )
         assert list(known.keys()) == [f"userref:{userref}"], (
             f"{code}: expected one userref placeholder, got {list(known.keys())}"

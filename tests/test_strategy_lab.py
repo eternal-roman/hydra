@@ -71,11 +71,11 @@ def _read(path):
 
 
 def test_review_reports_what_live_fills_cost():
-    def row(side, limit, fill, fee, state="FILLED", paper=False, vol=1.0):
+    def row(side, decided, fill, fee, state="FILLED", paper=False, vol=1.0):
         return {
             "pair": "BTC/USD",
             "side": side,
-            "intent": {"limit_price": limit, "paper": paper},
+            "intent": {"daily_close": decided, "limit_price": fill, "paper": paper},
             "lifecycle": {
                 "state": state,
                 "vol_exec": vol,
