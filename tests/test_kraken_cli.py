@@ -268,31 +268,6 @@ class TestShellInjection:
             self._assert_payload_cannot_escape(payload)
 
 
-class TestPaperArgv:
-    """v2.32: `kraken paper buy|sell` takes VOLUME positionally.
-
-    Hydra previously sent `--volume <V>`, which the CLI rejects (unexpected
-    argument + missing required positional), so every paper order failed at
-    the CLI boundary. Nothing caught it because the whole suite — and the
-    live harness — stubs `KrakenCLI._run`, i.e. above the argv construction.
-    These tests assert on the argv itself, which is the contract that
-    actually has to match upstream (agents/tool-catalog.json).
-    """
-
-    def test_limit_order_carries_price(self):
-        args = KrakenCLI._paper_args("sell", "BTC/USD", 0.5, "limit", 70000.0)
-        assert "--type" in args and args[args.index("--type") + 1] == "limit"
-        # upstream rejects --type limit with no --price
-        assert "--price" in args, args
-        assert float(args[args.index("--price") + 1]) == 70000.0
-
-    def test_limit_without_price_degrades_to_market(self):
-        # Rather than emit a guaranteed-invalid `--type limit` with no price.
-        args = KrakenCLI._paper_args("buy", "BTC/USD", 0.01, "limit", None)
-        assert args[args.index("--type") + 1] == "market"
-        assert "--price" not in args, args
-
-
 class TestErrorEnvelope:
     """kraken-cli returns {"error": "<category>", ...} where `error` is a
     CATEGORY SLUG (AGENTS.md), not a sentence. Hydra must be able to tell a

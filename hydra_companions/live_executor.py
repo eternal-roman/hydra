@@ -22,6 +22,7 @@ from typing import TYPE_CHECKING, Optional
 
 from hydra_companions.config import PROPOSALS_LOG, live_execution_enabled
 from hydra_companions.executor import engine_order_block
+from hydra_kraken_cli import describe_error
 
 if TYPE_CHECKING:
     from hydra_companions.executor import LadderProposal, TradeProposal
@@ -122,8 +123,8 @@ class LiveExecutor:
         )
 
         if result.get("error"):
-            self._broadcast_failed(p.proposal_id, p.companion_id, result["error"])
-            return {"ok": False, "error": result["error"]}
+            self._broadcast_failed(p.proposal_id, p.companion_id, describe_error(result))
+            return {"ok": False, "error": describe_error(result)}
 
         # Register with the agent's ExecutionStream so fills are not dropped
         # (unknown order_id). Engine/journal still do not book this path —
@@ -223,12 +224,12 @@ class LiveExecutor:
                 self._broadcast_failed(
                     p.proposal_id,
                     p.companion_id,
-                    f"rung {i}: {result['error']} — "
+                    f"rung {i}: {describe_error(result)} — "
                     f"rolled back {len(cancelled)}/{len(placed)} placed rungs",
                 )
                 return {
                     "ok": False,
-                    "error": result["error"],
+                    "error": describe_error(result),
                     "placed_rungs": placed,
                     "cancelled_userrefs": cancelled,
                 }

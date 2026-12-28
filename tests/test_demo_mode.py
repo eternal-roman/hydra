@@ -102,11 +102,8 @@ class TestDemoMode(unittest.TestCase):
             "confidence": 0.8,
         }
         # Ensure CLI paper paths are never hit.
-        with mock.patch.object(KrakenCLI, "paper_buy", side_effect=AssertionError("paper_buy")):
-            with mock.patch.object(
-                KrakenCLI, "paper_sell", side_effect=AssertionError("paper_sell")
-            ):
-                ok = agent._place_paper_order("SOL/USD", trade, state)
+        with mock.patch.object(KrakenCLI, "_run", side_effect=AssertionError("kraken")):
+            ok = agent._place_paper_order("SOL/USD", trade, state)
         self.assertTrue(ok)
         self.assertTrue(
             any(

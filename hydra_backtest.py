@@ -49,7 +49,7 @@ from hydra_engine import (
     is_protected_flatten_reason,
 )
 
-HYDRA_VERSION = "2.38.2"
+HYDRA_VERSION = "2.38.3"
 
 # Reasonable defaults; enforced at config construction and runtime.
 DEFAULT_MAX_TICKS = 200_000

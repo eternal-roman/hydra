@@ -483,8 +483,9 @@ class TestEngineScope(unittest.TestCase):
             "assert ack['success'] is False and ack['code'] == 'engine_not_yours', ack\n"
             "assert ws not in b.clients\n"
             "ws = WS(origin=None)\n"
-            "ack = run(ws, {'type': 'auth', 'jwt': adm})\n"
-            "assert ack['success'] is True and ws in b.clients, ack\n"
+            "run(ws, {'type': 'auth', 'jwt': adm})\n"
+            "assert ws.sent[0] == {'type': 'auth_ack', 'success': True}, ws.sent\n"
+            "assert ws.sent[-1]['type'] == 'state' and ws in b.clients, ws.sent\n"
         )
 
     def test_companions_use_the_engine_owner_not_the_payload(self):

@@ -60,9 +60,9 @@ _TRANSPORT_RETRYABLE = {
 }
 
 # Read-only commands that are safe to retry on a retryable failure. Order
-# placement, cancellation and paper trades are deliberately EXCLUDED: a retry
-# after an ambiguous timeout can double-place, and no idempotency key on the
-# spot order path protects against it.
+# placement and cancellation are deliberately EXCLUDED: a retry after an
+# ambiguous timeout can double-place, and no idempotency key on the spot
+# order path protects against it.
 _RETRY_SAFE_HEADS = frozenset(
     {
         "status",
@@ -197,7 +197,6 @@ class KrakenCLI:
     Linux and macOS run ``kraken`` from PATH and never call ``wsl``.
 
     Contract alignment carried forward from the v0.3.2 pin:
-      - `paper buy|sell` take VOLUME positionally, not via `--volume`.
       - errors are category slugs with a `retryable` hint (see
         `_normalize_error`), not human sentences.
       - the CLI does not pre-throttle or retry; Hydra owns the 2s floor.
@@ -557,7 +556,7 @@ class KrakenCLI:
 
     @classmethod
     def _is_retry_safe(cls, args: list) -> bool:
-        """True only for read-only commands (never order/cancel/paper).
+        """True only for read-only commands (never order/cancel).
 
         A retry after an ambiguous timeout on a placement call can double-
         place: the first invocation may have reached Kraken even though we
@@ -1199,6 +1198,13 @@ class KrakenCLI:
             }
         return None
 
+    @staticmethod
+    def _with_txid(result: dict) -> dict:
+        """v0.4.1 answers an order with a receipt that names it `order_id`."""
+        if isinstance(result, dict) and result.get("order_id") and not result.get("txid"):
+            result["txid"] = result["order_id"]
+        return result
+
     @classmethod
     def order_buy(
         cls,
@@ -1230,7 +1236,7 @@ class KrakenCLI:
             args.extend(["--userref", str(int(userref))])
         if validate:
             args.append("--validate")
-        return cls._run(args)
+        return cls._with_txid(cls._run(args))
 
     @classmethod
     def order_sell(
@@ -1263,7 +1269,7 @@ class KrakenCLI:
             args.extend(["--userref", str(int(userref))])
         if validate:
             args.append("--validate")
-        return cls._run(args)
+        return cls._with_txid(cls._run(args))
 
     @staticmethod
     def query_orders(*txids, userref: int = None, trades: bool = False) -> dict:
@@ -1307,53 +1313,3 @@ class KrakenCLI:
         args.extend([str(t) for t in txids])
         args.append("--yes")
         return KrakenCLI._run(args)
-
-    # ─── Paper Trading ───
-
-    @classmethod
-    def _paper_args(
-        cls, side: str, pair: str, volume: float, order_type: str = "limit", price: float = None
-    ) -> list:
-        """Build argv for `kraken paper buy|sell`.
-
-        Upstream contract (agents/tool-catalog.json, AGENTS.md, CONTEXT.md all
-        agree): `kraken paper buy <PAIR> <VOLUME> [--type T] [--price P]`.
-        VOLUME is POSITIONAL. Hydra previously passed it as `--volume`, which
-        the CLI rejects as an unexpected argument with the required positional
-        missing — every paper order failed at the CLI boundary. The whole test
-        suite stubs `_run`, so no test ever saw the malformed argv.
-
-        A limit order additionally requires `--price`; sending `--type limit`
-        with no price is a validation error upstream. Callers that cannot
-        supply a price fall back to `market` so paper mode still transacts.
-        Note the spot paper engine models neither post-only nor partial fills
-        (upstream "Limitations"), so paper fills remain an approximation of
-        the live maker path — that gap is unchanged by this fix.
-        """
-        p = cls._resolve_pair(pair)
-        ot = (order_type or "limit").strip().lower()
-        if ot == "limit" and (price is None or float(price) <= 0):
-            ot = "market"
-        args = ["paper", side, p, f"{volume:.8f}", "--type", ot]
-        if ot == "limit":
-            args.extend(["--price", cls._format_price(pair, price)])
-        return args
-
-    @classmethod
-    def paper_buy(
-        cls, pair: str, volume: float, order_type: str = "limit", price: float = None
-    ) -> dict:
-        """Paper trade buy — no API keys needed."""
-        return cls._run(cls._paper_args("buy", pair, volume, order_type, price))
-
-    @classmethod
-    def paper_sell(
-        cls, pair: str, volume: float, order_type: str = "limit", price: float = None
-    ) -> dict:
-        """Paper trade sell — no API keys needed."""
-        return cls._run(cls._paper_args("sell", pair, volume, order_type, price))
-
-    @staticmethod
-    def paper_balance() -> dict:
-        """Get paper trading balance."""
-        return KrakenCLI._run(["paper", "balance"])

@@ -696,8 +696,8 @@ def plan_run(
                     "Live state is still in the repo root ("
                     + ", ".join(legacy)
                     + "). Starting this empty profile would run flat on an account that may "
-                    "hold coins. Stop the agent and move that state into the profile first "
-                    "(hydra migrate, planned), or keep using start_hydra."
+                    f"hold coins. Stop the agent and run `hydra migrate --account {account} "
+                    "--apply` first, or keep using start_hydra."
                 )
         env["HYDRA_STATE_DIR"] = str(state_dir)
         env["HYDRA_STATE_MODE"] = mode
@@ -732,7 +732,14 @@ def run(args) -> int:
     if state_dir is not None:
         state_dir.mkdir(parents=True, exist_ok=True)
         print(f"hydra run: {args.profile} state in {state_dir}")
-    return subprocess.call(argv, env=env, cwd=str(Path(argv[1]).parent))
+    proc = subprocess.Popen(argv, env=env, cwd=str(Path(argv[1]).parent))
+    while True:
+        try:
+            return proc.wait()
+        except KeyboardInterrupt:
+            # The agent got the same Ctrl+C and is saving its state.
+            # subprocess.call would kill it a quarter second in.
+            pass
 
 
 MIGRATE_LIVE_PATTERNS = (

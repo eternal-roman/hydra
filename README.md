@@ -51,7 +51,7 @@ The installer creates `.venv`, installs Hydra and the dashboard's npm packages, 
 
 `--demo` never calls kraken-cli or loads API keys. Paper and live check for kraken-cli at start and exit with the fix when it is missing.
 
-**Paper and live** need [kraken-cli](https://github.com/krakenfx/kraken-cli) 0.4.1+. Windows calls it through WSL Ubuntu. Linux and macOS call `kraken` on PATH. Paper uses public OHLC and `kraken paper`, no keys. Live also needs Kraken API keys with spot trade and **no withdraw**. A Coinbase Advanced Trade view key can be saved on the same machine; Hydra does not place Coinbase orders. The dashboard needs Node.js 20.19+.
+**Paper and live** need [kraken-cli](https://github.com/krakenfx/kraken-cli) 0.4.1+. Windows calls it through WSL Ubuntu. Linux and macOS call `kraken` on PATH. Paper uses public prices and simulates its own fills, no keys. Live also needs Kraken API keys with spot trade and **no withdraw**. A Coinbase Advanced Trade view key can be saved on the same machine; Hydra does not place Coinbase orders. The dashboard needs Node.js 20.19+.
 
 A new install keeps `hydra_users.db` and `hydra_auth_state.json` outside the repo: Windows `%APPDATA%\Hydra`, Linux and macOS `$XDG_CONFIG_HOME/hydra` or `~/.config/hydra`. A file that is already in the repo stays there. The first sign-in sets the local username and password. Kraken and Coinbase keys saved from Settings are encrypted in that database and loaded into the process on start. They are not written to a file.
 

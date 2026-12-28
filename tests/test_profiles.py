@@ -110,13 +110,29 @@ class TestHydraRun:
         with pytest.raises(hydra_cli.RunError, match="already running"):
             hydra_cli.plan_run("jon/paper", home=str(tmp_path))
 
-    def test_live_needs_the_typed_word(self, clean_env, tmp_path, monkeypatch):
+    def test_live_needs_the_typed_word_and_ctrl_c_waits_for_the_agent(
+        self, clean_env, tmp_path, monkeypatch
+    ):
         # The operator's real checkout holds a live snapshot; use an empty repo.
         fake_repo = tmp_path / "repo"
         fake_repo.mkdir()
         monkeypatch.setattr(hydra_cli.hydra_platform, "repo_root", lambda: fake_repo)
         started = []
-        monkeypatch.setattr(hydra_cli.subprocess, "call", lambda *a, **k: started.append(a) or 0)
+
+        class Agent:
+            """Takes one Ctrl+C, saves its state, then exits 0."""
+
+            def __init__(self, *args, **kwargs):
+                started.append(args)
+                self.interrupted = False
+
+            def wait(self):
+                if self.interrupted:
+                    return 0
+                self.interrupted = True
+                raise KeyboardInterrupt
+
+        monkeypatch.setattr(hydra_cli.subprocess, "Popen", Agent)
         monkeypatch.setattr("builtins.input", lambda prompt="": "yes")
         code = hydra_cli.main(["run", "--profile", "jon/live", "--home", str(tmp_path / "h")])
         assert code == 2 and started == []

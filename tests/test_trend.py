@@ -312,9 +312,15 @@ def test_position_cap_is_saved_applied_and_bounded(agent, tmp_path, monkeypatch)
     assert save(None)["success"] and sizer.max_position_pct == preset
 
 
-def test_exit_sends_nothing_to_the_exchange(agent, monkeypatch):
-    calls = []
+def test_exit_is_prompt_and_sends_nothing_to_the_exchange(agent, monkeypatch):
+    calls, naps = [], []
     monkeypatch.setattr(hydra_agent.KrakenCLI, "_run", lambda *a, **k: calls.append(a) or {})
-    agent.paper = False
-    agent._handle_shutdown(None, None)
-    assert calls == [] and agent.running is False
+    agent.paper, agent.running = False, True
+
+    def ctrl_c_during(seconds):
+        naps.append(seconds)
+        agent._handle_shutdown(None, None)
+
+    monkeypatch.setattr(hydra_agent.time, "sleep", ctrl_c_during)
+    agent._sleep(300)
+    assert calls == [] and agent.running is False and sum(naps) <= 1.0

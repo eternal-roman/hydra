@@ -834,6 +834,13 @@ class HydraAgent:
             "position_cap_custom": cap is not None,
         }
 
+    def _sleep(self, seconds: float) -> None:
+        """Wait between ticks in short steps: Python resumes a sleep after a
+        signal, so one long sleep held Ctrl+C until the next tick."""
+        while seconds > 0 and self.running:
+            time.sleep(min(seconds, 1.0))
+            seconds -= 1.0
+
     def _handle_shutdown(self, signum, frame):
         print("\n\n  [HYDRA] Shutdown signal received. Flushing snapshot...\n")
         self.running = False
@@ -1979,10 +1986,7 @@ class HydraAgent:
                 if not self.paper:
                     if self._check_exchange_status_gate():
                         # Sleep the full tick interval to avoid busy-looping
-                        next_tick_time = self.start_time + tick * self.interval
-                        _maint_sleep = next_tick_time - time.time()
-                        if _maint_sleep > 0 and self.running:
-                            time.sleep(_maint_sleep)
+                        self._sleep(self.start_time + tick * self.interval - time.time())
                         continue
                     time.sleep(2)  # Rate limit
 
@@ -2453,10 +2457,7 @@ class HydraAgent:
             self._checkpoint_tick(journal_size_start, tick)
 
             # Sleep until next tick
-            next_tick_time = self.start_time + tick * self.interval
-            sleep_time = next_tick_time - time.time()
-            if sleep_time > 0 and self.running:
-                time.sleep(sleep_time)
+            self._sleep(self.start_time + tick * self.interval - time.time())
 
         # Final report
         self._print_final_report()
@@ -3897,10 +3898,10 @@ class HydraAgent:
         else:
             val_result = KrakenCLI.order_sell(pair, amount, price=limit_price, validate=True)
         if "error" in val_result:
-            print(f"  [TRADE] Validation failed: {val_result['error']}")
+            print(f"  [TRADE] Validation failed: {describe_error(val_result)}")
             self._finalize_failed_entry(
                 entry,
-                terminal_reason=f"validation_failed:{val_result['error']}",
+                terminal_reason=f"validation_failed:{describe_error(val_result)}",
             )
             return False
 
@@ -3950,10 +3951,10 @@ class HydraAgent:
                 f"until userref {userref} is resolved"
             )
         else:
-            print(f"  [TRADE] FAILED: {result['error']}")
+            print(f"  [TRADE] FAILED: {describe_error(result)}")
             self._finalize_failed_entry(
                 entry,
-                terminal_reason=f"placement_error:{result['error']}",
+                terminal_reason=f"placement_error:{describe_error(result)}",
             )
             self._persist_rolling_journal()
             return False
@@ -3981,39 +3982,18 @@ class HydraAgent:
     def _place_paper_order(self, pair: str, trade: dict, state: dict) -> bool:
         """Place a paper-mode order.
 
-        Offline --demo synthesizes a fill immediately (no kraken-cli).
-        Paper mode with WSL uses `kraken paper` then synthesizes the same
-        fill event. Journal + ExecutionStream path stays identical so live
-        and paper share one lifecycle.
+        Hydra fills it at the limit price. `kraken paper` is not involved: it
+        keeps its own balance and refuses what that cannot cover. Journal +
+        ExecutionStream path stays identical so live and paper share one
+        lifecycle.
         """
         amount = trade["amount"]
         action_upper = trade["action"].upper()
         action = action_upper.lower()
         entry = self._build_journal_entry(pair, trade, state)
-        # Resolved up front: `kraken paper buy|sell --type limit` requires
-        # --price upstream, so the price has to reach the CLI call, not just
-        # the synthetic fill below.
         limit_price = entry["intent"]["limit_price"] or float(trade.get("price") or 0)
 
-        if getattr(self, "demo", False):
-            print(f"  [DEMO] Placing {action_upper} {amount:.8f} {pair} (synthetic fill)...")
-        else:
-            time.sleep(KRAKEN_REST_FLOOR_S)
-            print(f"  [PAPER] Placing {action_upper} {amount:.8f} {pair} (paper limit)...")
-            if action == "buy":
-                result = KrakenCLI.paper_buy(pair, amount, order_type="limit", price=limit_price)
-            else:
-                result = KrakenCLI.paper_sell(pair, amount, order_type="limit", price=limit_price)
-            if "error" in result:
-                detail = describe_error(result) or str(result.get("error"))
-                print(f"  [PAPER] FAILED: {detail}")
-                self._finalize_failed_entry(
-                    entry,
-                    terminal_reason=f"paper_failed:{result['error']}",
-                )
-                return False
-
-        # Success — paper/demo fills at the requested limit_price. Append the
+        # Paper and demo fill at the requested limit_price. Append the
         # entry as PLACED first (so it has a journal index), then synthesize
         # a FILLED execution event for the stream to emit on drain.
         tag = "DEMO" if getattr(self, "demo", False) else "PAPER"
@@ -6521,7 +6501,7 @@ class HydraAgent:
 
         results = {
             "agent": "HYDRA",
-            "version": "2.38.2",
+            "version": "2.38.3",
             "mode": self.mode,
             "paper": self.paper,
             "timestamp_start": datetime.fromtimestamp(self.start_time, tz=timezone.utc).isoformat()

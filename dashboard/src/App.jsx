@@ -1496,10 +1496,7 @@ export function HydraDashboard({ jwtToken, onLogout, keysStatus = "", role = "",
         const msg = JSON.parse(event.data);
 
         // Wrapped tick: {type:"state", data:{...}}. Apply only after this
-        // socket's auth_ack. On accept, the server replays latest_state
-        // (raw, then this wrapped form) before that ack, and both frames
-        // are dropped here. A sign-in after a tick was published waits
-        // for the next broadcast.
+        // socket's auth_ack. The server replays the latest one right after it.
         if (msg && msg.type === "state" && msg.data) {
           if (wsRef.current === ws && shouldApplyLiveState(liveAuthedRef.current)) {
             applyLiveState(msg.data);
@@ -2524,7 +2521,7 @@ export function HydraDashboard({ jwtToken, onLogout, keysStatus = "", role = "",
         </div>
       )}
 
-      {keysStatus && keysStatus !== "ready" && !state?.demo && (
+      {keysStatus && keysStatus !== "ready" && !state?.demo && !(keysStatus === "missing" && state?.balance_status?.ok) && (
         <div style={{
           margin: "12px 24px 0",
           padding: "10px 14px",
@@ -3348,7 +3345,7 @@ export function HydraDashboard({ jwtToken, onLogout, keysStatus = "", role = "",
       {/* Footer */}
       <div style={{ padding: "12px 24px", borderTop: `1px solid ${COLORS.panelBorder}`, display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
         <div style={{ fontSize: 11, color: COLORS.textMuted, fontFamily: mono }}>
-          HYDRA v2.38.2 | {krakenCliLabel(state)} | {wsUrl}
+          HYDRA v2.38.3 | {krakenCliLabel(state)} | {wsUrl}
           {jwtToken && (
             <span style={{ marginLeft: 16, cursor: "pointer", color: COLORS.warn }} onClick={onLogout}>
               [Logout]

@@ -127,15 +127,13 @@ def kraken_ticker_error(msg: str = "EAPI:Rate limit") -> dict:
     return {"error": msg}
 
 
-def kraken_order_success_list(txid: str) -> dict:
-    """Kraken order response with a list-wrapped txid (the common case).
-
-    This is the shape that commit 9e652d5 was about. _execute_trade at
-    hydra_agent.py:1192-1193 must unwrap it.
-    """
+def kraken_order_receipt(txid: str) -> dict:
+    """The receipt kraken-cli v0.4.1 prints for an accepted order."""
     return {
-        "descr": {"order": "buy 0.02 PAIR @ limit 100"},
-        "txid": [txid],
+        "mode": "live",
+        "status": "submitted",
+        "order_id": txid,
+        "venue": {"descr": {"order": "buy 0.02 PAIR @ limit 100"}, "txid": [txid]},
     }
 
 
@@ -198,18 +196,6 @@ def kraken_order_json_error() -> dict:
     }
 
 
-def kraken_paper_success() -> dict:
-    """Kraken paper_buy/paper_sell success response."""
-    return {
-        "status": "success",
-        "message": "Paper trade executed",
-    }
-
-
-def kraken_paper_error(msg: str) -> dict:
-    return {"error": msg}
-
-
 def kraken_validate_success() -> dict:
     """Response from kraken order ... --validate when the order is valid.
 
@@ -236,7 +222,7 @@ def build_dispatcher(responses: dict[str, Any]) -> Callable[[list], Any]:
         dispatcher = build_dispatcher({
             "ticker": kraken_ticker("SOL/USDC", 100, 101),
             "order_validate": kraken_validate_success(),
-            "order": kraken_order_success_list("ABC123"),
+            "order": kraken_order_receipt("ABC123"),
         })
 
     Routes args to responses based on these rules (first match wins):
@@ -244,8 +230,6 @@ def build_dispatcher(responses: dict[str, Any]) -> Callable[[list], Any]:
       - args[0] == 'order'         -> 'order'
       - args[0] == 'ticker'        -> 'ticker'
       - args[0] == 'balance'       -> 'balance'
-      - args[0:2] == ['paper','buy'] -> 'paper_buy'
-      - args[0:2] == ['paper','sell'] -> 'paper_sell'
       - args[0] == 'volume'        -> 'volume'
     """
 
@@ -257,8 +241,6 @@ def build_dispatcher(responses: dict[str, Any]) -> Callable[[list], Any]:
             key = "order_validate"
         elif head == "order" and len(args) >= 2 and args[1] in ("buy", "sell"):
             key = "order"
-        elif head == "paper" and len(args) >= 2:
-            key = f"paper_{args[1]}"
         elif head in ("ticker", "balance", "volume", "trades-history", "status"):
             key = head.replace("-", "_")
         else:

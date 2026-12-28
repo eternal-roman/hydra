@@ -150,9 +150,9 @@ def _token_root() -> Path:
 def _signal_stop(proc) -> None:
     """Ask a child agent to shut down through its own handler.
 
-    POSIX: SIGTERM, which the agent traps (cancel resting orders, flush
-    the snapshot). Windows: CTRL_BREAK_EVENT to the child's own process
-    group; `terminate()` there is TerminateProcess and skips shutdown.
+    POSIX: SIGTERM, which the agent traps to flush the snapshot. Windows:
+    CTRL_BREAK_EVENT to the child's own process group; `terminate()` there
+    is TerminateProcess and skips shutdown.
     """
     if proc.poll() is not None:
         return
@@ -1403,8 +1403,6 @@ class DashboardBroadcaster:
             if denied:
                 ok = False
                 self._hold_signed_in(websocket, denied)
-            if ok:
-                await self._promote_client(websocket)
             try:
                 body = {"type": "auth_ack", "success": ok}
                 if user_missing:
@@ -1419,6 +1417,9 @@ class DashboardBroadcaster:
                 import logging
 
                 logging.warning(f"Ignored exception: {e}")
+            # After the ack: the dashboard ignores state that arrives before it.
+            if ok:
+                await self._promote_client(websocket)
             return
 
         handler = self._handlers.get(msg_type) if msg_type else None
