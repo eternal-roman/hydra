@@ -1548,7 +1548,7 @@ class HydraEngine:
     TREND_VOL_LOOKBACK_DAYS = 21
     TREND_RESIZE_DAYS = 30  # entry-only sizing let a rally double the drawdown
     TREND_RESIZE_TOL = 0.10  # no trade when within 10% of the target
-    MAX_DAILY_CLOSES = 420  # ~14 months; sma200 + headroom
+    MAX_DAILY_CLOSES = 720  # all Kraken sends; 420 left EMA100 off the tested rule
 
     def __init__(
         self,

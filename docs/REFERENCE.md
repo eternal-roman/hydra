@@ -31,7 +31,7 @@ Modules, env flags and state files, kept out of CLAUDE.md so they load on demand
 | cli | `hydra_cli.py` | `hydra` command (`pip install -e .` → `hydra`; or `python hydra_cli.py`): `doctor` (read-only setup check, exits 1 on what the mode needs; also checks that Hydra Trader points at this install), `run --profile <account>/<mode>` (opt-in per-account state under `HYDRA_HOME`; live asks for `LIVE`, refuses a held profile and an empty live profile beside repo-root live state), `setup` (idempotent: npm packages, HYDRA_HOME, kraken-cli hint, doctor; the installers call it), `shortcuts [--apply]` (Hydra Trader must point at this checkout: Windows desktop and Start Menu `.lnk` with `favicon.ico`, Linux Freedesktop desktop and applications entries with `favicon.png`, macOS `Hydra Trader.app` in `~/Applications` and on the desktop; `--apply` removes old Hydra shortcuts and writes these; does not delete a source tree), and `migrate --account <name> [--apply]` (dry run by default; refuses while an agent runs; back up, copy, verify, delete, leave a marker). Stdlib only |
 | mcp | `hydra_mcp.py` | stdio MCP server for an external agent (Claude Code / Desktop on the operator's own plan): five read-only tools (`hydra_status`, `hydra_pair`, `hydra_journal`, `hydra_trade_plan`, `hydra_dataset_coverage`) that read the running agent over its WS with the per-process token. **No order, engine-control or settings path** (grep-guarded in `tests/test_mcp.py`). `--print-config` prints client snippets. Stdlib + `websockets` |
 | auth | `hydra_auth.py` | users DB + JWT/session; saved exchange and AI provider keys (`AI_PROVIDER_ENV`, `apply_ai_keys_to_environ`: encrypted, loaded at start). A name already in the process environment before `.env` is read wins; the saved profile then wins over `.env`. Settings does not write the key into `.env`. An engine started from Settings does not inherit the parent process key; it loads the saved profile itself. Secrets persist in `hydra_auth_state.json` (env overrides); both open on first use, never at import; usernames unique case-insensitively; one credential rule (`username_ok`, `password_problem`) |
-| strategy_lab | `tools/strategy_lab.py` | judges a trading idea on unseen coins, delisted ones included, and records it in `research/ledger.json`; `evidence` prints the tables in `research/EVIDENCE.md`; `review` compares live fills, measured from the daily close decided on, with the assumed 50 bps |
+| strategy_lab | `tools/strategy_lab.py` | judges a trading idea on unseen coins, dropped ones included, and records it in `research/ledger.json`; `review` compares live fills, measured from the daily close decided on, with the assumed 50 bps |
 | history_store | `hydra_history_store.py` | canonical OHLC sqlite (`hydra_history.sqlite`) for backtest/research — not for trading decisions |
 | tape_capture | `hydra_tape_capture.py` | CandleStream → history sqlite writer; bounded queue, drops on full (never stalls the tick) |
 | kraken_trades | `hydra_kraken_trades.py` | sqlite of every Kraken fill (`hydra_kraken_trades.sqlite`) — accounting/P&L truth, ≠ order journal |
@@ -57,8 +57,7 @@ Modules, env flags and state files, kept out of CLAUDE.md so they load on demand
 | `HYDRA_BRIDGE_TRADING` | agent | `=1` lets the SOL/BTC bridge open positions. Default off: it only drains |
 | `HYDRA_TREND_OVERLAY` | engine | **Default on**: the daily trend decides (`docs/TRADE_PLAN.md`). `=0` returns every pair to the hourly engine, which has no measured edge |
 | `HYDRA_TREND_TARGET_VOL` | engine | Yearly volatility, in percent, at which a position reaches the full cap. Default `30` |
-| `HYDRA_AUTO_SATELLITES` | agent | `=1` makes `--pairs auto` also trade the other coins you hold, except ZEC, each with an equal share of the cash BTC and ETH use. Default off (`research/EVIDENCE.md`). A pair left out while Hydra still holds a position or has an order in it stays loaded for exits only (`pairs_left_to_exit`); once it is sold, a start gives its cash to the BTC and ETH books that are flat, as it does a deposit |
-| `HYDRA_AUTO_QUOTE` | agent | Forces the quote of those extra pairs (`USD`/`USDC`/`USDT`). Default unset: prefer USDC when funded, else `--quote`/`HYDRA_QUOTE`. USD stays required for USD-only listings (e.g. NIGHT/USD). |
+| `HYDRA_AUTO_QUOTE` | agent | Forces the satellite quote for `--pairs auto` (`USD`/`USDC`/`USDT`). Default unset: prefer USDC when funded, else `--quote`/`HYDRA_QUOTE`. USD stays required for USD-only listings (e.g. NIGHT/USD). |
 | `HYDRA_TAPE_CAPTURE` | history | `=1` (default) wires CandleStream candle-close pushes into a bounded-queue writer that upserts to `hydra_history.sqlite` (`source='tape'`). Set `=0` to disable (e.g. paper-mode tests on a shared DB). |
 | `HYDRA_HISTORY_DB` | history | Path override for the canonical OHLC store. Defaults to `hydra_history.sqlite` in the working directory. Used by the agent (tape capture), `tools/refresh_history.py`, and the SqliteSource backtest path. |
 | `HYDRA_WSL_DISTRO` | cli | WSL distribution name for all `kraken` CLI invocations. Defaults to `Ubuntu`. Override if your distro is named differently (e.g. `Ubuntu-24.04`). Single source of truth: `hydra_kraken_cli.WSL_DISTRO`; isolated modules read the env var directly. |
@@ -82,26 +81,6 @@ Modules, env flags and state files, kept out of CLAUDE.md so they load on demand
 | `HYDRA_ENV_PATH` | auth | Env file the agent may load. Settings does not write API keys into it. A Kraken or AI key saved on the account replaces the same name from this file; a name already set in the process environment is left alone. Unset: the repo `.env` when that file exists, otherwise `<runtime>/.env`. Never commit. |
 | `HYDRA_AUTH_DB_PATH` / `HYDRA_AUTH_STATE_PATH` | auth | Override `hydra_users.db` / `hydra_auth_state.json` when that file exists. A value that names a missing file does not hide a profile already in the repo or the runtime directory. Unset: the repo file when it exists, otherwise the same name under the runtime directory. |
 | `HYDRA_JWT_SECRET` / `HYDRA_ENCRYPTION_KEY` / `HYDRA_ADMIN_PASSWORD` / `HYDRA_NEW_USER_PASSWORD` | auth | Secrets: JWT/encryption keys (env overrides the persisted state file); admin seed + new-user passwords. See `hydra_auth.py` docstring. Never commit. |
-
-## Idle cash
-
-BTC and ETH use at most the position cap, so most of the account is cash.
-Paying it is worth 1.4 to 2.6% a year (`research/EVIDENCE.md`). You set
-either one up yourself; neither changes a trade decision.
-
-**A. Keep most of it in T-bills, elsewhere.** Put 42% of the money on Kraken,
-set the position cap to 95%, and hold the rest in 3-month T-bills or a fund of
-them. Together that is the default 40% cap. Move money only when Kraken's share
-leaves 37–47%. The dashboard sees only the Kraken part, so its drops look about
-2.4 times larger than those of the whole.
-
-**B. Hold it as USDC with Kraken Stablecoin Rewards.** Convert the dollars to
-USDC, set `HYDRA_QUOTE=USDC`, and turn on Stablecoin Rewards in Kraken's
-settings; BTC and ETH then trade against USDC. Hydra reads the balance Kraken
-lists as `USDC.F` as cash it can spend. [Kraken's
-page](https://support.kraken.com/articles/stablecoin-rewards) (10 December
-2026) gives up to 2.00% a year, or 4.25% with Kraken+. The rate can change, not
-every country has it, and USDC is not an insured deposit.
 
 ## State files
 

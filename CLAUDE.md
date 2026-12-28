@@ -29,13 +29,12 @@ rest. One fact lives in one place; link to it.
   `research/EVIDENCE.md` does: managed crypto exposure, not proven alpha.
 - One `HydraEngine` per pair, no shared state. The engine is standard library
   only.
-- `--pairs auto` trades BTC and ETH in the funded stable quote. Other held coins
-  need `HYDRA_AUTO_SATELLITES=1` (never ZEC): each takes an equal share of the
-  cash. A pair left out with an open position or order stays loaded, exits only.
+- `--pairs auto` seeds BTC and ETH in the funded stable quote and adds other
+  held coins, not ZEC. A launcher's explicit `--pairs` overrides the default.
 - kraken-cli is pinned to v0.4.1. Windows runs it through WSL
   (`HYDRA_WSL_DISTRO`), Linux and macOS from PATH.
 - Dashboard WS :8765, Vite :3000 (strict port). Python 3.11+.
-- **Version pin:** v2.39.0
+- **Version pin:** v2.38.2
 
 ## Never break (HIGH severity)
 

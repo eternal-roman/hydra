@@ -2,7 +2,6 @@
 
     python -m tools.strategy_lab list             # ideas and past verdicts
     python -m tools.strategy_lab test <idea>      # download tape, judge, record
-    python -m tools.strategy_lab evidence         # the tables in research/EVIDENCE.md
     python -m tools.strategy_lab review [journal] # what live fills really cost
 
 An idea is a function from daily bars to a wish in [0, 1] per day: how much of
@@ -30,28 +29,18 @@ import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Callable, Dict, List, NamedTuple, Optional
-from urllib.parse import quote
 
 ROOT = Path(__file__).resolve().parent.parent
 CACHE = ROOT / ".hydra-lab"
 LEDGER = ROOT / "research" / "ledger.json"
-TBILLS = ROOT / "research" / "tbill_3m.csv"  # FRED TB3MS, percent a year by month
 TAPE_URL = "https://s3-ap-northeast-1.amazonaws.com/data.binance.vision"
 
 DESIGN = ("BTC", "ETH", "ZEC")
-SURVIVORS = ("SOL", "XRP", "LTC", "ADA", "LINK", "BNB", "DOGE")
-# Ten old tickers delisted from Binance. Coins that survived flatter every idea,
-# and flatter holding most. Four of the ten live on under a new ticker: EOS (A),
-# MATIC (POL), NANO (XNO) and BTT (BTTC, 1,000 for 1). XMR trades elsewhere.
-DELISTED = ("EOS", "ICX", "NULS", "BTT", "WAVES", "XMR", "MATIC", "MITH", "NANO", "OMG")
-HELD_OUT = SURVIVORS + DELISTED
+HELD_OUT = ("SOL", "XRP", "LTC", "ADA", "LINK", "BNB", "DOGE")
+# The ten oldest listings Binance has since dropped that have two years of bars.
+# Coins that survived flatter every idea, and flatter holding most.
+HELD_OUT += ("EOS", "ICX", "NULS", "BTT", "WAVES", "XMR", "MATIC", "MITH", "NANO", "OMG")
 COST = 0.005  # per side: 40 bps maker fee (Kraken Pro tier 1) + 10 bps slippage
-KLINES = "data/spot/monthly/klines/"
-# Not coins of their own: pegged to money or metal, or a wrapper of another coin.
-PEGGED = set(
-    "USDC BUSD TUSD USDP PAX DAI FDUSD UST USTC SUSD USDS USDSB EUR GBP AUD AEUR EURI USD1 XUSD "
-    "BFUSD USDE RLUSD PAXG XAUT WBTC WBETH BNSOL BETH BKRW IDRT BIDR NGN RUB TRY BRL UAH BVND U".split()
-)
 CAP, TARGET_VOL, RESIZE_DAYS, RESIZE_TOL, WARMUP = 0.40, 30.0, 30, 0.10, 210
 
 
@@ -140,42 +129,15 @@ def dip_in_uptrend(bars: Bars) -> List[float]:
     return [on * (x < sum(c[max(0, i - 9) : i + 1]) / 10) for i, (x, on) in enumerate(zip(c, live))]
 
 
-def trend_breakout_blend(bars: Bars) -> List[float]:
-    """Half the live vote, half the 55-day in, 20-day out channel."""
-    return [(a + b) / 2 for a, b in zip(trend(bars), breakout_only(bars))]
-
-
 IDEAS: Dict[str, Idea] = {
-    f.__name__: f
-    for f in (
-        hold,
-        momentum_quarters,
-        breakout_only,
-        trend_strength,
-        dip_in_uptrend,
-        trend_breakout_blend,
-    )
+    f.__name__: f for f in (hold, momentum_quarters, breakout_only, trend_strength, dip_in_uptrend)
 }
 
 
 # ── the simulator ────────────────────────────────────────────────
 
 
-def tbills(path: Path = TBILLS) -> Callable[[int], float]:
-    """What a dollar in 3-month T-bills earns on a day. The last month carries on."""
-    rows = dict(line.split(",") for line in path.read_text(encoding="utf-8").split()[1:])
-    by_month = {month[:7]: float(pct) / 36500 for month, pct in rows.items()}
-    last = by_month[max(by_month)]
-    return lambda day: by_month.get(time.strftime("%Y-%m", time.gmtime(day * 86400)), last)
-
-
-def daily_returns(
-    bars: Bars,
-    wish: List[float],
-    cost: float = COST,
-    cap: float = CAP,
-    interest: Callable[[int], float] = lambda day: 0.0,
-) -> Dict[int, float]:
+def daily_returns(bars: Bars, wish: List[float], cost: float = COST) -> Dict[int, float]:
     """Net return of each day. Decide at the close, fill at the next open."""
     c = [b.close for b in bars]
     logs = [0.0] + [math.log(b / a) for a, b in zip(c, c[1:])]
@@ -183,7 +145,6 @@ def daily_returns(
     before, out = 1.0, {}
     for i in range(WARMUP, len(bars)):
         b = bars[i]
-        cash *= 1 + interest(b.day)
         if pending is not None:
             delta = pending * (cash + units * b.open) / b.open - units
             cash -= delta * b.open + abs(delta) * b.open * cost
@@ -194,7 +155,7 @@ def daily_returns(
         mean = sum(window) / 21
         vol = 100 * math.sqrt(365 * sum((x - mean) ** 2 for x in window) / 21)
         scale = min(1.0, max(0.2, TARGET_VOL / vol)) if vol > 0 else 1.0
-        target, held = cap * scale * wish[i], units * b.close / equity
+        target, held = CAP * scale * wish[i], units * b.close / equity
         if not target or not units:
             if bool(target) != bool(units):
                 pending, sized = target, i
@@ -205,31 +166,24 @@ def daily_returns(
     return out
 
 
-def pool(books: List[Dict[int, float]]) -> Dict[int, float]:
+def pool(books: List[Dict[int, float]]) -> List[float]:
     """Equal-weight daily return over the coins that traded that day."""
     days = sorted({d for b in books for d in b})
-    return {d: sum(x) / len(x) for d in days for x in [[b[d] for b in books if d in b]]}
+    return [sum(x) / len(x) for x in ([b[d] for b in books if d in b] for d in days)]
 
 
-def stats(book: Dict[int, float]) -> Dict[str, float]:
-    r, bill = list(book.values()), tbills()
-    over = [x - bill(d) for d, x in book.items()]
+def stats(r: List[float]) -> Dict[str, float]:
     eq, peak, dd = 1.0, 1.0, 0.0
     for x in r:
         eq *= 1 + x
         peak = max(peak, eq)
         dd = max(dd, 1 - eq / peak)
-
-    def sharpe(x: List[float]) -> float:
-        mean = sum(x) / len(x)
-        sd = math.sqrt(sum((v - mean) ** 2 for v in x) / (len(x) - 1))
-        return round(mean / sd * math.sqrt(365), 2) if sd else 0.0
-
+    mean = sum(r) / len(r)
+    sd = math.sqrt(sum((x - mean) ** 2 for x in r) / (len(r) - 1))
     return {
         "cagr_pct": round(100 * (eq ** (365 / len(r)) - 1), 2),
-        "sharpe": sharpe(r),
+        "sharpe": round(mean / sd * math.sqrt(365), 2) if sd else 0.0,
         "max_dd_pct": round(100 * dd, 1),
-        "sharpe_over_tbills": sharpe(over),
     }
 
 
@@ -269,8 +223,8 @@ def judge(idea: Idea, tape: Dict[str, Bars], tries: int = 0) -> dict:
     a, b = pool(mine), pool(live)
     against = pool(books(held, lambda bars: [1.0 - w for w in idea(bars)]))
     alpha = 0.05 / (tries + 1)
-    wins = sum(stats(x)["cagr_pct"] > 0 for x in mine)
-    low = edge_low([a[d] - b[d] for d in a], alpha)
+    wins = sum(stats(list(x.values()))["cagr_pct"] > 0 for x in mine)
+    low = edge_low([x - y for x, y in zip(a, b)], alpha)
     checks = {
         "uses only past bars": not any(leaks(idea, tape[c]) for c in (design + held)[:2]),
         "makes money on most held-out coins": wins >= math.ceil(0.7 * len(held)),
@@ -313,39 +267,16 @@ def record(name: str, idea: Idea, result: dict, path: Path = LEDGER) -> None:
 # ── data ─────────────────────────────────────────────────────────
 
 
-def _get(url: str, tries: int = 4) -> bytes:
-    for n in range(tries):
-        try:
-            with urllib.request.urlopen(quote(url, safe=":/?=&%"), timeout=60) as r:
-                return r.read()
-        except OSError:
-            if n == tries - 1:
-                raise
-            time.sleep(2**n)
-    return b""
+def _get(url: str) -> bytes:
+    with urllib.request.urlopen(url, timeout=60) as r:
+        return r.read()
 
 
-def _listing(folder: str) -> List[str]:
-    """Paths directly under a folder of the archive."""
-    found, marker = [], ""
-    while True:
-        page = _get(f"{TAPE_URL}?prefix={KLINES}{folder}&delimiter=/&marker={marker}").decode()
-        found += re.findall(r"<(?:Key|CommonPrefixes><Prefix)>([^<]+)<", page)
-        more = re.search(r"<NextMarker>([^<]+)<", page)
-        if not more:
-            return found
-        marker = more[1]
-
-
-def archives(coin: str) -> List[str]:
-    """The coin's monthly files, oldest first."""
-    return sorted(k for k in _listing(f"{coin}USDT/1d/") if k.endswith(".zip"))
-
-
-def fetch(coin: str, cache: Path = CACHE, through: str = "9999") -> Bars:
+def fetch(coin: str, cache: Path = CACHE) -> Bars:
     """Binance spot daily bars, monthly archives. Public; no key."""
     folder = cache / coin
     folder.mkdir(parents=True, exist_ok=True)
+    listing = _get(f"{TAPE_URL}?prefix=data/spot/monthly/klines/{coin}USDT/1d/").decode()
 
     def one(key: str) -> bytes:
         f = folder / Path(key).name
@@ -355,7 +286,7 @@ def fetch(coin: str, cache: Path = CACHE, through: str = "9999") -> Bars:
 
     bars = {}
     with ThreadPoolExecutor(24) as ex:
-        for blob in ex.map(one, (k for k in archives(coin) if k[-11:-4] <= through)):
+        for blob in ex.map(one, re.findall(r"<Key>([^<]+\.zip)</Key>", listing)):
             with zipfile.ZipFile(io.BytesIO(blob)) as z:
                 for line in z.read(z.namelist()[0]).decode().splitlines():
                     p = line.split(",")
@@ -363,102 +294,6 @@ def fetch(coin: str, cache: Path = CACHE, through: str = "9999") -> Bars:
                         ms = int(p[0]) // (1000 if len(p[0]) > 13 else 1)  # 2025+: microseconds
                         bars[ms // 86_400_000] = Bar(ms // 86_400_000, *map(float, p[1:6]))
     return [bars[d] for d in sorted(bars)]
-
-
-# ── the published tables ─────────────────────────────────────────
-
-
-def split(bars: Bars) -> List[Bars]:
-    """One list per coin. A reused ticker or a redenomination starts a new one.
-
-    Both come back after a gap or open far from the last close. A crash opens at
-    the last close, so it stays in: cutting on a big fall would hide the loss.
-    """
-    coins: List[Bars] = []
-    for b in bars:
-        last = coins[-1][-1] if coins else None
-        if last is None or b.day - last.day > 3 or not 0.5 < b.open / last.close < 2:
-            coins.append([])
-        coins[-1].append(b)
-    return coins
-
-
-def old_listings(through: str) -> List[Bars]:
-    """Every coin listed before 2022 with 575 days of bars, except the ten above."""
-    names = [p.split("/")[-2] for p in _listing("")]
-    coins = [n[:-4] for n in names if n.endswith("USDT") and n.isascii()]
-    skip = PEGGED | set(DESIGN + SURVIVORS)
-    coins = [c for c in coins if c not in skip and not re.search("(UP|DOWN|BULL|BEAR)$", c)]
-    with ThreadPoolExecutor(24) as ex:
-        first = dict(zip(coins, ex.map(lambda c: archives(c)[:1], coins)))
-    old = [c for c in coins if first[c] and first[c][0][-11:-4] < "2022-01"]
-    with ThreadPoolExecutor(4) as ex:
-        tapes = list(ex.map(lambda c: fetch(c, through=through), old))
-    return [s for bars in tapes for s in split(bars) if len(s) >= 575]
-
-
-def evidence(through: str) -> List[str]:
-    """The tables in research/EVIDENCE.md, from the archives up to a month."""
-    out = []
-
-    def heading(title: str) -> None:
-        out.append(f"\n{title}\n{'':30}{'a year':>7}{'Sharpe':>8}{'over T-bills':>14}{'drop':>7}")
-
-    def row(name: str, book: Dict[int, float]) -> None:
-        s = stats(book)
-        out.append(
-            f"{name:30}{s['cagr_pct']:6.1f}%{s['sharpe']:8.2f}"
-            f"{s['sharpe_over_tbills']:14.2f}{s['max_dd_pct']:6.1f}%"
-        )
-
-    def run(tape: List[Bars], idea: Idea = trend, **how) -> Dict[int, float]:
-        return pool([daily_returns(b, idea(b), **how) for b in tape])
-
-    def opposite(bars: Bars) -> List[float]:
-        return [1.0 - w for w in trend(bars)]
-
-    seven = [fetch(c, through=through) for c in SURVIVORS]
-    heading("Seven unseen coins")
-    row("Daily trend", run(seven))
-    row("Always in", run(seven, hold))
-    row("Opposite", run(seven, opposite))
-
-    cores, bill = [fetch(c, through=through) for c in ("BTC", "ETH")], tbills()
-    live = run(cores)
-    heading("BTC and ETH, by position cap")
-    for cap in (0.3, 0.4, 0.6, 0.8, 1.0):
-        row(f"{cap:.0%}", run(cores, cap=cap))
-    closes = [[(b.day, b.close) for b in bars[WARMUP - 1 :]] for bars in cores]
-    row("Buy and hold", pool([{d: c / p - 1 for (_, p), (d, c) in zip(x, x[1:])} for x in closes]))
-    heading("BTC and ETH, where the idle cash sits")
-    row("Earns nothing", live)
-    row("Earns 2% a year", run(cores, interest=lambda day: 0.02 / 365))
-    row("Earns the T-bill rate", run(cores, interest=bill))
-    high = run(cores, cap=0.95)
-    row("42% at a 95% cap, 58% T-bills", {d: 0.42 * x + 0.58 * bill(d) for d, x in high.items()})
-
-    old = old_listings(through)
-    end = max(b[-1].day for b in old)
-    gone = [b for b in old if b[-1].day < end - 30]
-    for title, coins in (
-        (f"{len(old)} coins listed before 2022", old),
-        (f"{len(gone)} of them since delisted", gone),
-    ):
-        heading(title)
-        row("Daily trend", run(coins))
-        row("Always in", run(coins, hold))
-
-    change = []
-    for b in old:
-        extra = {d: x for d, x in run([b]).items() if d in live}
-        three = {d: (2 * live[d] + x) / 3 for d, x in extra.items()}
-        two = {d: live[d] for d in extra}
-        change.append(stats(three)["cagr_pct"] - stats(two)["cagr_pct"])
-    out.append(
-        f"\nOne of them as a third pair beside BTC and ETH: {sum(change) / len(change):+.1f}% a year "
-        f"on average, better for {sum(x > 0 for x in change) / len(change):.0%}"
-    )
-    return out
 
 
 # ── live fills ───────────────────────────────────────────────────
@@ -501,16 +336,12 @@ def main(argv: Optional[List[str]] = None) -> int:
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("list")
     sub.add_parser("test").add_argument("idea", choices=sorted(IDEAS))
-    sub.add_parser("evidence").add_argument("through", nargs="?", default="9999", help="YYYY-MM")
     sub.add_parser("review").add_argument(
         "journal", nargs="?", default=str(ROOT / "hydra_order_journal.json")
     )
     a = ap.parse_args(argv)
     if a.cmd == "review":
         print("\n".join(review(json.loads(Path(a.journal).read_text(encoding="utf-8")))))
-        return 0
-    if a.cmd == "evidence":
-        print("\n".join(evidence(a.through)))
         return 0
     ledger = load_ledger()
     if a.cmd == "list":

@@ -315,7 +315,7 @@ test("position cap: clamped to the server's range, history rises with the cap", 
   assert.deepEqual(normalizeTradingPrefs({ position_cap_pct: 200 }), { position_cap_pct: 95 });
   assert.deepEqual(normalizeTradingPrefs({ position_cap_pct: 1 }), { position_cap_pct: 10 });
   assert.deepEqual(normalizeTradingPrefs({ position_cap_pct: true }), { position_cap_pct: 40 });
-  assert.deepEqual(positionCapHistory(40), { cagr: 9, drawdown: 13 });
+  assert.deepEqual(positionCapHistory(40), { cagr: 8, drawdown: 12 });
   assert.deepEqual(positionCapHistory(50), { cagr: 10, drawdown: 15 });
   assert.deepEqual(positionCapHistory(0), { cagr: 0, drawdown: 0 });
 });

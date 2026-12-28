@@ -54,31 +54,6 @@ def test_returns_fill_at_the_next_open_and_pay_both_sides():
     assert sum(r.values()) == pytest.approx(-2 * lab.CAP * lab.COST, rel=0.01)
 
 
-def test_idle_cash_earns_the_rate_and_only_idle_cash_does():
-    flat = [lab.Bar(i, 100.0, 100.0, 100.0, 100.0, 1.0) for i in range(lab.WARMUP + 9)]
-    rate = 0.0002
-    out, half = (
-        lab.daily_returns(flat, [w] * len(flat), cost=0.0, cap=0.5, interest=lambda day: rate)
-        for w in (0.0, 1.0)
-    )
-    assert list(out.values()) == pytest.approx([rate] * len(out))
-    assert list(half.values())[-1] == pytest.approx(rate / 2, rel=0.01)
-    bills = lab.tbills()  # the pinned file: percent a year in, a day's return out
-    assert bills(17_379) == pytest.approx(1.01 / 36500)  # 2017-08-01
-    assert bills(99_999) == bills(20_760)  # past the file, its last month
-
-
-def test_a_reused_ticker_is_two_coins_and_a_crash_is_one():
-    def run(start, *closes):
-        opens = (closes[0], *closes)
-        return [lab.Bar(start + i, o, o, c, c, 1.0) for i, (o, c) in enumerate(zip(opens, closes))]
-
-    old, relisted = run(100, 80.0, 1.0, 0.0001), run(120, 0.0001, 5.0)
-    assert lab.split(old + relisted) == [old, relisted]
-    renamed = run(103, 0.1, 0.1)  # 1,000 old for 1 new, no gap
-    assert lab.split(old + renamed) == [old, renamed]
-
-
 def test_a_judged_idea_is_recorded_and_not_run_again(tape, tmp_path, monkeypatch, capsys):
     ledger = tmp_path / "ledger.json"
     monkeypatch.setattr(lab, "load_ledger", lambda path=ledger: _read(path))

@@ -450,11 +450,11 @@ export function normalizeTradingPrefs(raw) {
 // [cap %, yearly return %, worst drawdown %]: research/EVIDENCE.md, "Position cap".
 const CAP_HISTORY = [
   [0, 0, 0],
-  [30, 6.4, 9.6],
-  [40, 8.5, 12.6],
-  [60, 12.4, 18.2],
-  [80, 16.2, 23.5],
-  [100, 19.8, 28.4],
+  [30, 6.4, 9.3],
+  [40, 8.4, 12.2],
+  [60, 12.3, 17.7],
+  [80, 16.2, 22.9],
+  [100, 19.6, 27.7],
 ];
 
 /** What a position cap did in the 2018–2026 backtest, interpolated and rounded. */

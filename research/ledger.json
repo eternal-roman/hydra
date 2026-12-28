@@ -228,29 +228,9 @@
  {
   "idea": "trend_breakout_blend",
   "what": "Half the live vote, half the 55-day in, 20-day out channel.",
-  "code": "8cb5b36d1e91",
+  "code": null,
   "tested": "2026-12-27",
   "verdict": "FAIL",
-  "checks": {
-   "uses only past bars": true,
-   "makes money on most held-out coins": true,
-   "its opposite does worse": true,
-   "Sharpe beats the live rule on the design coins": true,
-   "beats the live rule on held-out coins, not by luck": false
-  },
-  "held_out": {
-   "cagr_pct": 5.8,
-   "sharpe": 0.92,
-   "max_dd_pct": 10.1,
-   "sharpe_over_tbills": 0.49
-  },
-  "live_rule": {
-   "cagr_pct": 6.04,
-   "sharpe": 0.78,
-   "max_dd_pct": 12.1,
-   "sharpe_over_tbills": 0.43
-  },
-  "yearly_gap_low_pct": -2.97,
-  "alpha": 0.0028
+  "note": "17 unseen coins: 5.8% a year against 6.0%, Sharpe 0.92 against 0.78. The yearly gap could be as low as -3.0%."
  }
 ]

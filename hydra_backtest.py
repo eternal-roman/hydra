@@ -49,7 +49,7 @@ from hydra_engine import (
     is_protected_flatten_reason,
 )
 
-HYDRA_VERSION = "2.39.0"
+HYDRA_VERSION = "2.38.2"
 
 # Reasonable defaults; enforced at config construction and runtime.
 DEFAULT_MAX_TICKS = 200_000
@@ -816,7 +816,7 @@ class BacktestRunner:
             from hydra_history_store import HistoryStore
 
             store = HistoryStore(db_path)
-            lookback = start_ts - 430 * 86400  # MAX_DAILY_CLOSES + margin
+            lookback = start_ts - (HydraEngine.MAX_DAILY_CLOSES + 10) * 86400
             for pair in cfg.pairs:
                 daily: Dict[int, float] = {}
                 for r in store.fetch(pair, grain, lookback, start_ts):

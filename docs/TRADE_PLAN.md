@@ -6,7 +6,7 @@ The measurements behind each rule, and their limits, are in
 
 | Rule | Value |
 |---|---|
-| Pairs | BTC/USD and ETH/USD, one independent book each. Other held coins only with `HYDRA_AUTO_SATELLITES=1` |
+| Pairs | BTC/USD and ETH/USD, one independent book each. `--pairs auto` adds other held coins, not ZEC |
 | Clock | Once a day, on completed UTC daily closes. The day in progress never counts |
 | Score | `0.4·[close > SMA200] + 0.4·[EMA20 > EMA100] + 0.2·[above the 55-day high, until below the 20-day low]` |
 | Enter | Score ≥ 0.6 and no position |

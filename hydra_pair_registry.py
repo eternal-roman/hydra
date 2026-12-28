@@ -113,7 +113,7 @@ def _alias_variants(canonical: str) -> set[str]:
 def normalize_asset(name: str) -> str:
     """Normalize a Kraken asset code to its canonical form.
 
-    Strips the balance suffix first, then applies the Z/X-prefix alias map.
+    Strips staked suffix first, then applies the Z/X-prefix alias map.
     Examples:
       'XXBT'    → 'BTC'
       'ZUSD'    → 'USD'
