@@ -42,6 +42,9 @@ Each line is the rule, then the mechanism or the failure behind it.
   the Kraken account. Every write of engine cash that is not a fill goes
   through `_reseed_engine_cash`, which rescales the peak, so moving capital
   never looks like a gain or a loss. An unpriced position skips the tick.
+- **A running agent books only a flow Kraken labels** (`_apply_cash_flows`, the
+  balance stream's `category`). A balance difference may be a fill in flight.
+  It waits for `PLACED` rows, whose rollback would undo it.
 - **Entry controls never gate exits.** `tradable=False` comes from the quote
   balance, which a sell does not spend. Gating exits on it stranded coins.
 - **An exit or a crash leaves resting orders on the book.** There is no

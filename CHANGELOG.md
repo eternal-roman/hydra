@@ -6,6 +6,25 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ---
 
+## [2.39.0] — 2026-12-28
+
+### Changed
+
+- **Deposits and withdrawals count while a position is open.** Hydra ignored them
+  until both coins were sold and the agent was restarted. A running agent now
+  books one on its next tick, or once a resting order settles. A stopped one
+  books it at the next start with no order resting. A deposit is shared equally
+  between the pairs and a withdrawal shrinks each pair's cash by the same factor.
+  No order is sent for it: the next entry or 30-day re-size uses the new cash. It
+  is not profit or loss, in the dashboard or in the exported results.
+
+### Fixed
+
+- A failed balance read at start no longer cuts a restored flat pair to its share
+  of the `--balance` default ($100).
+- A restart while a sell rests no longer takes its expected proceeds out of the
+  other pair's cash.
+
 ## [2.38.3] — 2026-12-28
 
 ### Fixed

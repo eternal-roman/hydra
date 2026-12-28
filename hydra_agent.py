@@ -2005,6 +2005,7 @@ class HydraAgent:
                 if not self.paper:
                     self._resolve_unconfirmed_placements()
                     self._requery_stale_placed(tick)
+                    self._apply_cash_flows()
 
                 # Phase 1: Fetch data and run all engines (regimes, signals, positions)
                 engine_states = {}
@@ -4990,13 +4991,11 @@ class HydraAgent:
 
             self.prev_regimes[pair] = current_regime
 
-    def _restored_quote_book(self, pair: str, engine) -> bool:
-        """True when resume cash must not be replaced by a free-quote split."""
-        try:
-            if float(engine.position.size) > 0:
-                return True
-        except (TypeError, ValueError, AttributeError):
-            pass
+    def _has_working_order(self, pair: str) -> bool:
+        """True while an order rests: its book's cash must not be re-seeded.
+
+        A rollback restores the cash from before the order.
+        """
         want = str(pair or "").upper()
         journal = getattr(self, "order_journal", None) or []
         for entry in journal:
@@ -5033,16 +5032,11 @@ class HydraAgent:
         the point of the balance reset, rather than showing a bogus gain from
         the position being valued against a tiny converted initial balance.
 
-        A restored book with ``position.size > 0`` or a journal row still
-        ``PLACED`` keeps its cash. Free quote already excludes a resting
-        buy's hold, so writing ``free/N`` onto that book keeps the
-        optimistic coins and cash that cannot fund them. A later
-        ``restore_position(pre_trade_snapshot)`` would also put one
-        engine's pre-split cash back. Engines that are flat and have no
-        working order are still seeded, from the free pool minus cash
-        already sitting on a locked book, but each keeps its own prior
-        cash: a surplus in the pool is split equally and a shortfall
-        shrinks every flat book by the same factor (``_seed_cash``).
+        A restored book keeps its cash while any order rests in its quote
+        (a journal row still ``PLACED``). The pool does not match the books
+        then, and ``restore_position(pre_trade_snapshot)`` would put the
+        pre-split cash back. Otherwise every book, holding coins or not, is
+        seeded from the free pool, starting from its own cash (``_split_cash``).
 
         Seeding moves capital; it is not a trading result. Every write of
         engine cash here goes through ``_reseed_engine_cash``, which keeps
@@ -5052,6 +5046,51 @@ class HydraAgent:
         books_before = self._books_equity_usd(strict=False, real_only=True)
         self._seed_engine_cash(per_pair_usd)
         self._rebase_portfolio_peak_for_flow(books_before, self._books_equity_usd(strict=False))
+
+    @staticmethod
+    def _split_cash(total: float, books: Dict[str, Optional[float]]) -> Dict[str, float]:
+        """`total` cash over `books` ({pair: cash it holds now}).
+
+        A surplus is shared equally. A shortfall shrinks each by one factor.
+        """
+        held = sum(cash or 0.0 for cash in books.values())
+        if total >= held:
+            return {p: (cash or 0.0) + (total - held) / len(books) for p, cash in books.items()}
+        return {p: (cash or 0.0) * total / held for p, cash in books.items()}
+
+    def _apply_cash_flows(self) -> None:
+        """Put deposits and withdrawals made while running onto the books.
+
+        The next entry or re-size uses the new cash. No order is sent for it.
+        A quote with a working order waits until that order settles.
+        """
+        if not self.balance_stream.healthy:
+            return  # the balance checked below would be an old one
+        for quote in STABLE_QUOTES:
+            books = {p: e for p, e in self.engines.items() if p.endswith(f"/{quote}")}
+            if not books or any(self._has_working_order(p) for p in books):
+                continue
+            net = self.balance_stream.take_cash_flow(quote)
+            if not net:
+                continue
+            before = self._books_equity_usd(strict=False)
+            cash = {p: max(0.0, float(e.balance or 0.0)) for p, e in books.items()}
+            held = sum(cash.values())
+            # A card purchase is a deposit that is spent at once, so the books
+            # never rise above the cash Kraken reports.
+            pool = self._get_real_quote_balance(quote) or 0.0
+            split = self._split_cash(min(max(0.0, held + net), max(held, pool)), cash)
+            for pair, engine in books.items():
+                price = engine.prices[-1] if engine.prices else engine.position.avg_entry
+                gain = engine.balance + engine.position.size * price - engine.initial_balance
+                equity = self._reseed_engine_cash(engine, split[pair], price)
+                engine.initial_balance = max(0.0, equity - gain)
+            self._rebase_portfolio_peak_for_flow(before, self._books_equity_usd(strict=False))
+            self._save_snapshot()
+            print(
+                f"  [HYDRA] {'Deposit' if net > 0 else 'Withdrawal'} of {abs(net):,.2f} {quote}: "
+                + ", ".join(f"{p} cash {c:,.2f}" for p, c in split.items())
+            )
 
     @staticmethod
     def _reseed_engine_cash(engine, cash: float, price: float) -> float:
@@ -5083,6 +5122,8 @@ class HydraAgent:
             engine.peak_equity = new_equity * (old_peak / old_equity)
         else:
             engine.peak_equity = new_equity
+        if old_equity > 0 and new_equity > 0:
+            engine.equity_history = [e * new_equity / old_equity for e in engine.equity_history]
         return new_equity
 
     def _is_placeholder_book(self, engine) -> bool:
@@ -5160,8 +5201,12 @@ class HydraAgent:
         The portfolio half of ``_reseed_engine_cash``. A withdrawal used to
         sit under the saved peak as a permanent drawdown that no reset
         could clear, and a deposit lifted equity past the peak and erased
-        a real one.
+        a real one. The starting balance moves by the same amount, so the
+        exported P&L does not count the flow either.
         """
+        start = getattr(self, "_competition_start_balance", None)
+        if start is not None and before is not None and after is not None:
+            self._competition_start_balance = start + after - before
         peak = float(getattr(self, "_portfolio_peak_usd", 0.0) or 0.0)
         if peak <= 0 or before is None or after is None:
             return
@@ -5184,32 +5229,9 @@ class HydraAgent:
         # a USDC-quoted engine size orders against USD it cannot spend
         # (phantom balance → PLACEMENT_FAILED loop) the moment the universe
         # mixes quotes (--pairs auto). Paper keeps the uniform split — it
-        # simulates strategy, not funding. Fails soft to the uniform slice
-        # when no balance data is available yet.
-        stable_quote_counts: Dict[str, int] = {}
-        for p in self.pairs:
-            q = p.split("/")[1]
-            if q in STABLE_QUOTES:
-                stable_quote_counts[q] = stable_quote_counts.get(q, 0) + 1
+        # simulates strategy, not funding.
 
-        # Cash already on a restored book is inside the free pool (the
-        # resting buy's hold is not). Splitting the whole pool again would
-        # hand a flat sibling those same dollars.
-        locked_cash: Dict[str, float] = {}
-        for p in self.pairs:
-            q = p.split("/")[1]
-            if q not in STABLE_QUOTES:
-                continue
-            eng = self.engines[p]
-            if self._restored_quote_book(p, eng):
-                try:
-                    kept = float(eng.balance or 0.0)
-                except (TypeError, ValueError):
-                    kept = 0.0
-                if kept > 0.0:
-                    locked_cash[q] = locked_cash.get(q, 0.0) + kept
-
-        # Flat books restored from the snapshot keep their own cash. An
+        # Books restored from the snapshot start from their own cash. An
         # equal split moved a banked gain from one flat engine to its
         # siblings at every restart and left the winner under its own peak:
         # an engine that banked ~29% over two flat siblings came back
@@ -5217,65 +5239,57 @@ class HydraAgent:
         # Live, the real pool still sets the total: a surplus (a deposit,
         # or every book on a fresh start) is shared equally, a shortfall
         # (fees, a withdrawal) shrinks every restored book by the same
-        # factor. Paper has no exchange balance: a restored book is the
-        # truth and a book new this session gets the constructor split.
+        # factor. Without an exchange balance (paper, or a failed read) a
+        # restored book is the truth and a new one gets the uniform split.
+        # While an order rests, the pool does not match the books: a resting
+        # sell is already credited to its own. Restored books then keep their
+        # cash, and a new one gets what is left.
         restored_pairs = getattr(self, "_snapshot_restored_pairs", None) or set()
+        resting = {p for p in self.pairs if self._has_working_order(p)}
+        busy_quotes = {p.split("/")[1] for p in resting}
+        kept_cash: Dict[str, float] = {}
         prior_cash: Dict[str, Dict[str, Optional[float]]] = {}
         for p in self.pairs:
             q = p.split("/")[1]
-            if q not in STABLE_QUOTES or self._restored_quote_book(p, self.engines[p]):
+            if q not in STABLE_QUOTES:
                 continue
             prior: Optional[float] = None
-            if p in restored_pairs:
+            if p in restored_pairs or p in resting or self.engines[p].position.size > 0:
                 try:
                     prior = float(self.engines[p].balance or 0.0)
                 except (TypeError, ValueError):
                     prior = 0.0
                 prior = prior if math.isfinite(prior) and prior > 0.0 else 0.0
-            prior_cash.setdefault(q, {})[p] = prior
+            if prior is not None and q in busy_quotes:
+                kept_cash[p] = prior
+            else:
+                prior_cash.setdefault(q, {})[p] = prior
 
         def _seed_cash(q: str, pair: str) -> float:
-            flats = prior_cash.get(q) or {}
-            n_seed = len(flats)
-            if n_seed <= 0:
-                return 0.0
-            if self.paper:
-                restored = flats.get(pair)
-                return per_pair_usd if restored is None else restored
-            pool = self._get_real_quote_balance(q)
+            books = prior_cash[q]
+            pool = None if self.paper else self._get_real_quote_balance(q)
             if pool is None:
-                pool = per_pair_usd * (stable_quote_counts.get(q, 1) or 1)  # no data yet
-            remain = max(0.0, float(pool) - locked_cash.get(q, 0.0))
-            prior_total = sum(b for b in flats.values() if b)
-            if prior_total <= 0.0:
-                return remain / n_seed
-            prior = flats.get(pair) or 0.0
-            if remain >= prior_total:
-                return prior + (remain - prior_total) / n_seed
-            return prior * remain / prior_total
+                prior = books[pair]
+                return per_pair_usd if prior is None else prior
+            kept = sum(cash for p, cash in kept_cash.items() if p.endswith(f"/{q}"))
+            return self._split_cash(max(0.0, float(pool) - kept), books)[pair]
 
         for pair in self.pairs:
             engine = self.engines[pair]
             quote = pair.split("/")[1]
             current_price = engine.prices[-1] if engine.prices else 0
             if quote in STABLE_QUOTES:
-                if self._restored_quote_book(pair, engine):
-                    try:
-                        slice_quote = float(engine.balance or 0.0)
-                    except (TypeError, ValueError):
-                        slice_quote = 0.0
+                if pair in kept_cash:
+                    slice_quote = kept_cash[pair]
                     print(
                         f"  [HYDRA] {pair}: keeping restored {quote} cash "
-                        f"{slice_quote:.8f} (open position or working order)"
+                        f"{slice_quote:.8f} (an order is resting)"
                     )
                 else:
                     slice_quote = _seed_cash(quote, pair)
                 # A seed is a capital flow (see _reseed_engine_cash): the
                 # drawdown fraction carries over, so a restart cannot erase
                 # a loss (PR-B / B3) and a smaller pool cannot invent one.
-                # The amount is _seed_cash: a flat book restored from the
-                # snapshot keeps its own cash, a surplus is shared, and a
-                # shortfall shrinks every flat book by the same factor.
                 equity = self._reseed_engine_cash(engine, slice_quote, current_price)
                 if not self.paper and equity <= 0.0:
                     print(
@@ -6501,7 +6515,7 @@ class HydraAgent:
 
         results = {
             "agent": "HYDRA",
-            "version": "2.38.3",
+            "version": "2.39.0",
             "mode": self.mode,
             "paper": self.paper,
             "timestamp_start": datetime.fromtimestamp(self.start_time, tz=timezone.utc).isoformat()

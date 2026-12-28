@@ -10,6 +10,7 @@ from hydra_agent import HydraAgent, discover_portfolio_pairs
 from hydra_engine import HydraEngine
 from hydra_kraken_cli import KrakenCLI
 from hydra_quant_rules import apply_rules
+from hydra_streams import BalanceStream
 
 # Live default cores. The SOL triangle is not the default universe.
 # ZEC is not a core and a ZEC holding is not a satellite.
@@ -400,30 +401,6 @@ def test_unknown_free_balance_falls_open_to_gross():
     assert agent._get_real_quote_balance("USD") == 40.0
 
 
-def test_resume_keeps_cash_for_open_position_and_seeds_flat():
-    """Restored inventory keeps its cash. Flat books still get a seed.
-
-    Free quote already excludes the resting buy's hold, and that hold's
-    remaining cash is still inside the free pool. The flat engine is
-    seeded from what is left, not from free/N of the whole pool.
-    """
-    agent = _mixed_quote_agent({"ZUSD": 90.0, "USDC": 50.0})
-    sol = agent.engines["SOL/USD"]
-    sol.balance = 60.0
-    sol.position.size = 0.2
-    sol.position.avg_entry = 150.0
-    sol.peak_equity = 500.0
-    agent.engines["BTC/USD"].balance = 999.0
-    agent.engines["ETH/USDC"].balance = 7.0
-    agent.order_journal = []
-    agent._set_engine_balances(9999.0)
-    assert sol.balance == 60.0
-    assert sol.peak_equity == 500.0
-    assert agent.engines["BTC/USD"].balance == pytest.approx(30.0)
-    assert agent.engines["ETH/USDC"].balance == pytest.approx(50.0)
-    assert agent.engines["BTC/USD"].tradable is True
-
-
 def test_resume_keeps_cash_for_placed_order_without_position():
     """A working order locks the book even if the position is already flat."""
     agent = _mixed_quote_agent({"ZUSD": 90.0, "USDC": 30.0})
@@ -484,11 +461,52 @@ def test_a_restart_keeps_each_restored_flat_books_cash():
 def test_the_real_pool_still_sets_the_total():
     books = {"BTC/USD": 1300.0, "ETH/USD": 1000.0, "ZEC/USD": 1000.0}
     deposit = _usd_agent(books, 3600.0)  # +300 is shared equally
+    deposit.engines["BTC/USD"].position.size = 5.0  # holding coins changes nothing
     deposit._set_engine_balances(per_pair_usd=1200.0)
     assert _cash(deposit) == {"BTC/USD": 1400.0, "ETH/USD": 1100.0, "ZEC/USD": 1100.0}
     shortfall = _usd_agent(books, 2970.0)  # 10% less shrinks every book by 10%
     shortfall._set_engine_balances(per_pair_usd=990.0)
     assert _cash(shortfall) == {"BTC/USD": 1170.0, "ETH/USD": 900.0, "ZEC/USD": 900.0}
+    unread = _usd_agent(books, 0.0)  # Kraken did not answer: not the --balance default
+    unread._cached_balance = None
+    unread._set_engine_balances(per_pair_usd=33.0)
+    assert _cash(unread) == books
+    selling = _usd_agent(books, 2800.0)  # BTC's 500 sale is on its book, not yet paid
+    selling.order_journal = [{"pair": "BTC/USD", "lifecycle": {"state": "PLACED"}}]
+    selling._set_engine_balances(per_pair_usd=933.0)
+    assert _cash(selling) == books
+
+
+def test_a_running_agent_books_a_deposit_and_a_withdrawal():
+    """Kraken's own labels decide, so a fill never reads as a deposit."""
+    agent = _usd_agent({"BTC/USD": 600.0, "ETH/USD": 400.0}, 0.0)
+    agent.balance_stream = stream = type("Up", (BalanceStream,), {"healthy": True})()
+    agent._save_snapshot = lambda: None
+    agent._portfolio_peak_usd = 2200.0
+    btc = agent.engines["BTC/USD"]
+    btc.position.size, btc.initial_balance, btc.peak_equity = 10.0, 1500.0, 2000.0
+
+    def event(kind, amount, balance, fee=0.0):
+        # As kraken-cli 0.4.1 prints it: Kraken's `type` becomes `ledger_type`.
+        row = {"asset": "USD", "ledger_type": kind, "category": kind, "amount": amount}
+        row |= {"fee": fee, "balance": balance}
+        stream._on_message({"channel": "balances", "type": "update", "data": [row]})
+        agent._apply_cash_flows()
+
+    agent.order_journal = [{"pair": "ETH/USD", "lifecycle": {"state": "PLACED"}}]
+    event("deposit", 500.0, 1500.0)
+    assert _cash(agent) == {"BTC/USD": 600.0, "ETH/USD": 400.0}  # waits for the order
+    agent.order_journal = []
+    event("trade", 200.0, 1700.0)
+    assert _cash(agent) == {"BTC/USD": 850.0, "ETH/USD": 650.0}
+    # 1600 + 250: the same 100 gain and 20% drawdown as before the deposit.
+    assert btc.initial_balance == pytest.approx(1750.0)
+    assert btc.current_drawdown_pct() == pytest.approx(20.0)
+    assert agent._portfolio_peak_usd == pytest.approx(2200.0 * 2500 / 2000)
+    event("withdrawal", -740.0, 950.0, fee=10.0)
+    assert _cash(agent) == {"BTC/USD": 425.0, "ETH/USD": 325.0}
+    event("deposit", 300.0, 750.0)  # already spent again: nothing was added
+    assert _cash(agent) == {"BTC/USD": 425.0, "ETH/USD": 325.0}
 
 
 def test_paper_resume_keeps_its_books():

@@ -581,6 +581,8 @@ class BalanceStream(BaseStream):
         # False until a snapshot. An update before that is partial:
         # assets it does not mention are not known to be zero.
         self._free_complete: bool = False
+        # Net deposits and withdrawals the agent has not taken yet, by asset.
+        self._cash_flows: Dict[str, float] = {}
 
     def _build_cmd(self) -> str:
         return "exec kraken ws balances -o json --snapshot true"
@@ -627,6 +629,7 @@ class BalanceStream(BaseStream):
         # reader never sees a half-built map and a drawdown that did not happen.
         is_snapshot = msg.get("type") == "snapshot"
         parsed: List[Tuple[str, float, float]] = []
+        flows: List[Tuple[str, float]] = []
         for entry in data:
             if not isinstance(entry, dict):
                 continue
@@ -661,7 +664,15 @@ class BalanceStream(BaseStream):
                         free = bal
                     break
             parsed.append((normalized, bal, free))
+            if entry.get("category") in ("deposit", "withdrawal"):  # its `type` is renamed
+                try:
+                    net = float(entry.get("amount") or 0.0) - float(entry.get("fee") or 0.0)
+                except (TypeError, ValueError):
+                    net = 0.0
+                flows.append((normalized, net))
         with self._lock:
+            for normalized, net in flows:
+                self._cash_flows[normalized] = self._cash_flows.get(normalized, 0.0) + net
             balances = {} if is_snapshot else dict(self._balances)
             free_map = {} if is_snapshot else dict(self._free)
             for normalized, bal, free in parsed:
@@ -701,6 +712,15 @@ class BalanceStream(BaseStream):
             if not self._free_seen:
                 return None
             return dict(self._free)
+
+    def take_cash_flow(self, asset: str) -> float:
+        """Net amount of `asset` deposited or withdrawn since the last call.
+
+        Kraken labels each one, so a fill or a fee never counts. A reconnect
+        sends balances without labels: the next start counts what it missed.
+        """
+        with self._lock:
+            return self._cash_flows.pop(asset, 0.0)
 
     def free_view_is_complete(self) -> bool:
         """True after a balances snapshot (or an explicit empty one).
