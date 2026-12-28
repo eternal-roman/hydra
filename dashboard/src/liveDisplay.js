@@ -410,8 +410,9 @@ export function defaultSettingsSection(keysStatus, requested = "") {
 export function krakenKeyBadge(keysStatus, balanceStatus, engineMode) {
   if (engineMode === "demo") return { label: "Not used in demo", tone: "muted" };
   if (keysStatus === "unreadable") return { label: "Unreadable", tone: "danger" };
-  if (keysStatus === "missing") return { label: "Not set", tone: "warn" };
+  // Before "missing": a key from .env is not saved on the account and works.
   if (balanceStatus && balanceStatus.ok) return { label: "Connected", tone: "accent" };
+  if (keysStatus === "missing") return { label: "Not set", tone: "warn" };
   if (balanceStatus && balanceStatus.message) return { label: "Check key", tone: "warn" };
   if (keysStatus === "ready") return { label: "Saved", tone: "blue" };
   return { label: "Checking…", tone: "muted" };

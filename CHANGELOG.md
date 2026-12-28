@@ -6,6 +6,33 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ---
 
+## [2.38.3] — 2026-12-28
+
+### Fixed
+
+- **Paper mode places orders on a new machine.** Each one went through
+  `kraken paper`, which refuses until `kraken paper init` has run and then
+  rejects orders its own $10,000 cannot cover. Hydra already made the fill
+  itself, so the call is gone.
+- **A placed order keeps Kraken's order number.** kraken-cli 0.4.1 returns it
+  under another name. The next tick recovered it for the agent's own orders, but
+  a companion ladder could not cancel its orders at its price floor.
+- **The dashboard shows a running agent at once.** It stayed blank until the next
+  tick, up to five minutes, because the state arrived before the sign-in reply.
+- **Ctrl+C stops the agent in seconds.** It waited for the next tick. Under
+  `hydra run`, it killed the agent before the state was saved.
+- A refused order shows Kraken's reason, not only "api".
+- Keys from `.env` no longer show as "No Kraken keys are saved" while the agent
+  is connected with them. With no key at all, the account panel says so instead of
+  "Kraken rejected the API key".
+- **The first dashboard page finds the agent by itself.** The launchers open it a
+  few seconds before the agent answers, and it kept saying "Cannot reach the login
+  server" until a reload.
+- Switching from the demo to paper or live without kraken-cli says so. The
+  dashboard used to wait on an engine that had already exited.
+- The footer no longer says "Real money at risk" before an engine has answered.
+- README no longer says the companions propose trades. Nothing asks them to.
+
 ## [2.38.2] — 2026-12-28
 
 ### Fixed

@@ -285,7 +285,7 @@ test("Kraken key badge reflects demo, missing/unreadable, connected, saved, or c
   assert.equal(krakenKeyBadge("missing", null, "demo").label, "Not used in demo");
   assert.equal(krakenKeyBadge("unreadable", null, "live").tone, "danger");
   assert.equal(krakenKeyBadge("missing", null, "live").tone, "warn");
-  assert.equal(krakenKeyBadge("", { ok: true }, "live").label, "Connected");
+  assert.equal(krakenKeyBadge("missing", { ok: true }, "live").label, "Connected");
   assert.equal(krakenKeyBadge("", { ok: false, message: "lockout" }, "live").label, "Check key");
   assert.equal(krakenKeyBadge("ready", null, "live").label, "Saved");
   assert.equal(krakenKeyBadge("", null, "live").label, "Checking…");

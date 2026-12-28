@@ -150,9 +150,9 @@ def _token_root() -> Path:
 def _signal_stop(proc) -> None:
     """Ask a child agent to shut down through its own handler.
 
-    POSIX: SIGTERM, which the agent traps (cancel resting orders, flush
-    the snapshot). Windows: CTRL_BREAK_EVENT to the child's own process
-    group; `terminate()` there is TerminateProcess and skips shutdown.
+    POSIX: SIGTERM, which the agent traps to flush the snapshot. Windows:
+    CTRL_BREAK_EVENT to the child's own process group; `terminate()` there
+    is TerminateProcess and skips shutdown.
     """
     if proc.poll() is not None:
         return
@@ -1022,6 +1022,16 @@ class DashboardBroadcaster:
         conflict = self._mode_conflict(mode, target_dir)
         if conflict:
             return {"success": False, "error": conflict, "code": "state_in_use"}
+        if mode != "demo" and getattr(self, "host_mode", None) == "demo":
+            # A demo never looked for kraken-cli. Without it the child exits
+            # at once and the dashboard waits on a dead port, unexplained.
+            from hydra_kraken_cli import KrakenCLI
+
+            began = time.monotonic()
+            cli = KrakenCLI.preflight(attempts=1, timeout=5.0)  # the page waits 8 s
+            # A timeout is a cold WSL start, not a missing CLI; the child retries.
+            if not cli["ok"] and time.monotonic() - began < 5.0:
+                return {"success": False, "error": cli["message"], "code": "no_kraken_cli"}
         port = self._free_agent_port()
         if port is None:
             return {"success": False, "error": "No free port for another engine"}
@@ -1403,8 +1413,6 @@ class DashboardBroadcaster:
             if denied:
                 ok = False
                 self._hold_signed_in(websocket, denied)
-            if ok:
-                await self._promote_client(websocket)
             try:
                 body = {"type": "auth_ack", "success": ok}
                 if user_missing:
@@ -1419,6 +1427,9 @@ class DashboardBroadcaster:
                 import logging
 
                 logging.warning(f"Ignored exception: {e}")
+            # After the ack: the dashboard ignores state that arrives before it.
+            if ok:
+                await self._promote_client(websocket)
             return
 
         handler = self._handlers.get(msg_type) if msg_type else None

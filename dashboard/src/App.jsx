@@ -1496,10 +1496,7 @@ export function HydraDashboard({ jwtToken, onLogout, keysStatus = "", role = "",
         const msg = JSON.parse(event.data);
 
         // Wrapped tick: {type:"state", data:{...}}. Apply only after this
-        // socket's auth_ack. On accept, the server replays latest_state
-        // (raw, then this wrapped form) before that ack, and both frames
-        // are dropped here. A sign-in after a tick was published waits
-        // for the next broadcast.
+        // socket's auth_ack. The server replays the latest one right after it.
         if (msg && msg.type === "state" && msg.data) {
           if (wsRef.current === ws && shouldApplyLiveState(liveAuthedRef.current)) {
             applyLiveState(msg.data);
@@ -2524,7 +2521,7 @@ export function HydraDashboard({ jwtToken, onLogout, keysStatus = "", role = "",
         </div>
       )}
 
-      {keysStatus && keysStatus !== "ready" && !state?.demo && (
+      {keysStatus && keysStatus !== "ready" && !state?.demo && !(keysStatus === "missing" && state?.balance_status?.ok) && (
         <div style={{
           margin: "12px 24px 0",
           padding: "10px 14px",
@@ -3348,7 +3345,7 @@ export function HydraDashboard({ jwtToken, onLogout, keysStatus = "", role = "",
       {/* Footer */}
       <div style={{ padding: "12px 24px", borderTop: `1px solid ${COLORS.panelBorder}`, display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
         <div style={{ fontSize: 11, color: COLORS.textMuted, fontFamily: mono }}>
-          HYDRA v2.38.2 | {krakenCliLabel(state)} | {wsUrl}
+          HYDRA v2.38.3 | {krakenCliLabel(state)} | {wsUrl}
           {jwtToken && (
             <span style={{ marginLeft: 16, cursor: "pointer", color: COLORS.warn }} onClick={onLogout}>
               [Logout]
@@ -3357,10 +3354,9 @@ export function HydraDashboard({ jwtToken, onLogout, keysStatus = "", role = "",
         </div>
         <div style={{ fontSize: 11, color: COLORS.textMuted, fontFamily: mono }}>
           Not financial advice.{" "}
-          {(state?.demo || state?.paper)
-            ? (state?.demo ? "Offline demo — no orders reach Kraken."
-                           : "Paper mode — simulated fills, no real orders.")
-            : "Real money at risk."}
+          {state && (state.demo ? "Offline demo — no orders reach Kraken."
+            : state.paper ? "Paper mode — simulated fills, no real orders."
+              : "Real money at risk.")}
         </div>
       </div>
 
@@ -3392,6 +3388,7 @@ function AuthSurface({ onLogin }) {
   const [notice, setNotice] = useState("");
   // null until setup_status answers. True only on a fresh local install.
   const [pendingSetup, setPendingSetup] = useState(null);
+  const [statusTry, setStatusTry] = useState(0);
   const [profiles, setProfiles] = useState([]);
   const [panel, setPanel] = useState("signin");
   const [loginMode, setLoginMode] = useState("paper");
@@ -3413,6 +3410,7 @@ function AuthSurface({ onLogin }) {
 
   useEffect(() => {
     let ws;
+    let retry;
     let settled = false;
     let statusSeen = false;
     const stored = localStorage.getItem("hydra_jwt") || "";
@@ -3421,6 +3419,8 @@ function AuthSurface({ onLogin }) {
       settled = true;
       setPendingSetup(false);
       setError(unreachable);
+      // The launchers start this page before the agent.
+      retry = setTimeout(() => setStatusTry((n) => n + 1), 2000);
     };
     const enterStored = () => {
       if (settled || !stored) return;
@@ -3468,6 +3468,7 @@ function AuthSurface({ onLogin }) {
         }
         if (msg.type === "setup_status_ack") {
           statusSeen = true;
+          setError((e) => (e === unreachable ? "" : e));
           const pending = setupIsPending(msg);
           setPendingSetup(pending);
           setHostEngine(msg.engine_mode || "");
@@ -3509,9 +3510,10 @@ function AuthSurface({ onLogin }) {
     }
     return () => {
       settled = true;
+      clearTimeout(retry);
       try { ws?.close(); } catch { /* already closed */ }
     };
-  }, []);
+  }, [statusTry]);
 
   const openAuthSocket = (kind, nameOverride) => {
     let settled = false;

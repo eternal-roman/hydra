@@ -14,7 +14,7 @@
 - **Sizes by risk.** A position cap (40% in competition mode, which the launchers use, 30% otherwise; 10–95% in Settings) shrinks when volatility is high, and the position is re-sized every 30 days.
 - **Trades BTC/USD and ETH/USD** by default. `--pairs auto` uses your funded stable quote and adds other coins you hold, except ZEC.
 - **Learns from failures.** `python -m tools.strategy_lab` judges a new idea on unseen coins, records the verdict and refuses to retry a failed one. `strategy_lab review` compares what your fills cost with what the backtests assume.
-- **Optional:** AI companions that explain and propose trades (paper unless you opt in), a read-only MCP server, backtests in the RESEARCH tab.
+- **Optional:** AI companions that answer questions about the market and your positions, a read-only MCP server, backtests in the RESEARCH tab.
 
 ## Safety (non-negotiable)
 
@@ -51,7 +51,7 @@ The installer creates `.venv`, installs Hydra and the dashboard's npm packages, 
 
 `--demo` never calls kraken-cli or loads API keys. Paper and live check for kraken-cli at start and exit with the fix when it is missing.
 
-**Paper and live** need [kraken-cli](https://github.com/krakenfx/kraken-cli) 0.4.1+. Windows calls it through WSL Ubuntu. Linux and macOS call `kraken` on PATH. Paper uses public OHLC and `kraken paper`, no keys. Live also needs Kraken API keys with spot trade and **no withdraw**. A Coinbase Advanced Trade view key can be saved on the same machine; Hydra does not place Coinbase orders. The dashboard needs Node.js 20.19+.
+**Paper and live** need [kraken-cli](https://github.com/krakenfx/kraken-cli) 0.4.1+. Windows calls it through WSL Ubuntu. Linux and macOS call `kraken` on PATH. Paper uses public prices and simulates its own fills, no keys. Live also needs Kraken API keys with spot trade and **no withdraw**. A Coinbase Advanced Trade view key can be saved on the same machine; Hydra does not place Coinbase orders. The dashboard needs Node.js 20.19+.
 
 A new install keeps `hydra_users.db` and `hydra_auth_state.json` outside the repo: Windows `%APPDATA%\Hydra`, Linux and macOS `$XDG_CONFIG_HOME/hydra` or `~/.config/hydra`. A file that is already in the repo stays there. The first sign-in sets the local username and password. Kraken and Coinbase keys saved from Settings are encrypted in that database and loaded into the process on start. They are not written to a file.
 

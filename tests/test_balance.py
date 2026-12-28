@@ -291,6 +291,8 @@ class TestAccountRead:
         auth = {"error": "auth", "error_message": "Authentication failed."}
         assert "rejected the API key" in balance_failure_notice(auth)
         assert balance_retry_delay_s(auth) == 900
+        none = {"error": "auth", "message": "Authentication failed: No Spot API credentials found."}
+        assert "No Kraken API key is loaded" in balance_failure_notice(none)
         net = {"error": "network", "error_message": "timeout", "retryable": True}
         assert balance_retry_delay_s(net) == 60.0
         assert "timeout" in balance_failure_notice(net)

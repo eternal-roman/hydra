@@ -45,13 +45,11 @@ from tests.live_harness.stubs import (
     build_dispatcher,
     kraken_order_error,
     kraken_order_json_error,
+    kraken_order_receipt,
     kraken_order_success_empty_list,
-    kraken_order_success_list,
     kraken_order_success_missing_txid,
     kraken_order_success_nested,
     kraken_order_timeout,
-    kraken_paper_error,
-    kraken_paper_success,
     kraken_ticker,
     kraken_validate_error,
     kraken_validate_success,
@@ -74,13 +72,7 @@ def scenario_H1_paper_buy(h: Harness):
     agent = h.new_agent(pairs=["SOL/USDC"], paper=True, initial_balance=200.0)
     h.seed_candles(agent, "SOL/USDC", base_price=100.0)
 
-    stub = StubRun(
-        build_dispatcher(
-            {
-                "paper_buy": kraken_paper_success(),
-            }
-        )
-    ).install()
+    stub = StubRun(build_dispatcher({})).install()
     try:
         report = harness_execute(agent, "SOL/USDC", "BUY", 0.75, "H1 paper buy")
     finally:
@@ -106,13 +98,7 @@ def scenario_H2_paper_sell_from_position(h: Harness):
     engine.position.size = 0.5
     engine.position.avg_entry = 95.0
 
-    stub = StubRun(
-        build_dispatcher(
-            {
-                "paper_sell": kraken_paper_success(),
-            }
-        )
-    ).install()
+    stub = StubRun(build_dispatcher({})).install()
     try:
         report = harness_execute(agent, "SOL/USDC", "SELL", 0.80, "H2 paper sell")
     finally:
@@ -136,7 +122,7 @@ def scenario_H3_live_buy_mocked(h: Harness):
             {
                 "ticker": kraken_ticker("SOL/USDC", bid=100.0, ask=100.1),
                 "order_validate": kraken_validate_success(),
-                "order": kraken_order_success_list("TXID_H3_ABC"),
+                "order": kraken_order_receipt("TXID_H3_ABC"),
             }
         )
     ).install()
@@ -177,7 +163,7 @@ def scenario_H4_live_sell_mocked_from_position(h: Harness):
             {
                 "ticker": kraken_ticker("SOL/USDC", bid=100.0, ask=100.1),
                 "order_validate": kraken_validate_success(),
-                "order": kraken_order_success_list("TXID_H4_XYZ"),
+                "order": kraken_order_receipt("TXID_H4_XYZ"),
             }
         )
     ).install()
@@ -444,33 +430,6 @@ def scenario_F6_execution_timeout(h: Harness):
     _ambiguous_placement_scenario(h, "F6", kraken_order_timeout())
 
 
-def scenario_F7_paper_failure(h: Harness):
-    """Paper trade fails -> PLACEMENT_FAILED(paper_failed:...). Paper has no
-    pre-trade snapshot, so outcome is 'failed_and_rolled_back' but the
-    rollback is a no-op."""
-    agent = h.new_agent(pairs=["SOL/USDC"], paper=True, initial_balance=200.0)
-    h.seed_candles(agent, "SOL/USDC", base_price=100.0)
-
-    stub = StubRun(
-        build_dispatcher(
-            {
-                "paper_buy": kraken_paper_error("Insufficient paper balance"),
-            }
-        )
-    ).install()
-    try:
-        report = harness_execute(agent, "SOL/USDC", "BUY", 0.75, "F7 paper fail")
-    finally:
-        stub.restore()
-
-    assert report["outcome"] == "failed_and_rolled_back"
-    entry = report["last_journal_entry"]
-    assert entry is not None
-    validate_journal_entry(entry, expected_state="PLACEMENT_FAILED")
-    assert entry["intent"]["paper"] is True
-    assert entry["lifecycle"]["terminal_reason"].startswith("paper_failed")
-
-
 # ═════════════════════════════════════════════════════════════════
 # Category E — Edge cases
 # ═════════════════════════════════════════════════════════════════
@@ -526,12 +485,12 @@ def _live_success_scenario(
         )
 
 
-def scenario_E1_txid_list_unwrap(h: Harness):
-    """Txid returned as list -> unwrapped to scalar, stream registers it."""
+def scenario_E1_receipt_order_id(h: Harness):
+    """The order number in the v0.4.1 receipt -> journaled and registered."""
     _live_success_scenario(
         h,
         "E1",
-        order_response=kraken_order_success_list("E1_TXID"),
+        order_response=kraken_order_receipt("E1_TXID"),
         expected_order_id_registered="E1_TXID",
     )
 
@@ -612,13 +571,7 @@ def scenario_E6_ordermin_partial_sell_forces_full_close(h: Harness):
     engine.position.size = engine.sizer.min_order_size("SOL/USDC") * 1.2
     engine.position.avg_entry = 95.0
 
-    stub = StubRun(
-        build_dispatcher(
-            {
-                "paper_sell": kraken_paper_success(),
-            }
-        )
-    ).install()
+    stub = StubRun(build_dispatcher({})).install()
     try:
         report = harness_execute(agent, "SOL/USDC", "SELL", 0.65, "E6 partial sell -> full close")
     finally:
@@ -835,13 +788,7 @@ def scenario_Hp3_total_trades_not_incremented_on_buy(h: Harness):
     engine = agent.engines["SOL/USDC"]
     pre_total = engine.total_trades
 
-    stub = StubRun(
-        build_dispatcher(
-            {
-                "paper_buy": kraken_paper_success(),
-            }
-        )
-    ).install()
+    stub = StubRun(build_dispatcher({})).install()
     try:
         report = harness_execute(agent, "SOL/USDC", "BUY", 0.80, "H'3 buy total_trades check")
     finally:
@@ -866,13 +813,7 @@ def scenario_Hp4_break_even_counts_as_loss(h: Harness):
     pre_wins = engine.win_count
     pre_losses = engine.loss_count
 
-    stub = StubRun(
-        build_dispatcher(
-            {
-                "paper_sell": kraken_paper_success(),
-            }
-        )
-    ).install()
+    stub = StubRun(build_dispatcher({})).install()
     try:
         report = harness_execute(agent, "SOL/USDC", "SELL", 0.85, "H'4 break-even close")
     finally:
@@ -1007,7 +948,7 @@ def _place_and_get_context(h: Harness):
             {
                 "ticker": kraken_ticker("SOL/USDC", bid=100.0, ask=100.1),
                 "order_validate": kraken_validate_success(),
-                "order": kraken_order_success_list("W_TXID"),
+                "order": kraken_order_receipt("W_TXID"),
             }
         )
     ).install()
@@ -1519,11 +1460,8 @@ ALL_SCENARIOS: list[Scenario] = [
     Scenario(
         "F6", "Order timeout -> held as unconfirmed", "F", MOCK, scenario_F6_execution_timeout
     ),
-    Scenario(
-        "F7", "Paper failure -> PLACEMENT_FAILED (paper)", "F", MOCK, scenario_F7_paper_failure
-    ),
     # Category E — edge cases
-    Scenario("E1", "Txid list unwrap", "E", MOCK, scenario_E1_txid_list_unwrap),
+    Scenario("E1", "Order number from the CLI receipt", "E", MOCK, scenario_E1_receipt_order_id),
     Scenario("E2", "Txid nested in result", "E", MOCK, scenario_E2_txid_nested_result),
     Scenario("E3", "Txid missing -> tracked by userref", "E", MOCK, scenario_E3_txid_missing),
     Scenario("E4", "Txid empty list -> tracked by userref", "E", MOCK, scenario_E4_txid_empty_list),

@@ -325,6 +325,10 @@ class TestStartAgentGate(unittest.TestCase):
             "b2.host_mode = 'demo'\n"
             "ack = H._handle_start_agent(b2, {'jwt': adm, 'mode': 'demo'})\n"
             "assert ack['success'] and ack.get('already_attached'), ack\n"
+            "import hydra_kraken_cli\n"
+            "hydra_kraken_cli.KrakenCLI._version_output = staticmethod(lambda timeout=5: (False, ''))\n"
+            "ack = H._handle_start_agent(b2, {'jwt': adm, 'mode': 'paper'})\n"
+            "assert ack['success'] is False and 'kraken-cli was not found' in ack['error'], ack\n"
             "assert len(calls) == 1\n"
             "# A non-admin who cannot view the host demo engine spawns their own child.\n"
             "ack = H._handle_start_agent(b2, {'jwt': usr, 'mode': 'demo'})\n"
@@ -483,8 +487,9 @@ class TestEngineScope(unittest.TestCase):
             "assert ack['success'] is False and ack['code'] == 'engine_not_yours', ack\n"
             "assert ws not in b.clients\n"
             "ws = WS(origin=None)\n"
-            "ack = run(ws, {'type': 'auth', 'jwt': adm})\n"
-            "assert ack['success'] is True and ws in b.clients, ack\n"
+            "run(ws, {'type': 'auth', 'jwt': adm})\n"
+            "assert ws.sent[0] == {'type': 'auth_ack', 'success': True}, ws.sent\n"
+            "assert ws.sent[-1]['type'] == 'state' and ws in b.clients, ws.sent\n"
         )
 
     def test_companions_use_the_engine_owner_not_the_payload(self):
