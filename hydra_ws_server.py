@@ -1022,6 +1022,16 @@ class DashboardBroadcaster:
         conflict = self._mode_conflict(mode, target_dir)
         if conflict:
             return {"success": False, "error": conflict, "code": "state_in_use"}
+        if mode != "demo" and getattr(self, "host_mode", None) == "demo":
+            # A demo never looked for kraken-cli. Without it the child exits
+            # at once and the dashboard waits on a dead port, unexplained.
+            from hydra_kraken_cli import KrakenCLI
+
+            began = time.monotonic()
+            cli = KrakenCLI.preflight(attempts=1, timeout=5.0)  # the page waits 8 s
+            # A timeout is a cold WSL start, not a missing CLI; the child retries.
+            if not cli["ok"] and time.monotonic() - began < 5.0:
+                return {"success": False, "error": cli["message"], "code": "no_kraken_cli"}
         port = self._free_agent_port()
         if port is None:
             return {"success": False, "error": "No free port for another engine"}

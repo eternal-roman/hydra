@@ -23,7 +23,15 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `hydra run`, it killed the agent before the state was saved.
 - A refused order shows Kraken's reason, not only "api".
 - Keys from `.env` no longer show as "No Kraken keys are saved" while the agent
-  is connected with them.
+  is connected with them. With no key at all, the account panel says so instead of
+  "Kraken rejected the API key".
+- **The first dashboard page finds the agent by itself.** The launchers open it a
+  few seconds before the agent answers, and it kept saying "Cannot reach the login
+  server" until a reload.
+- Switching from the demo to paper or live without kraken-cli says so. The
+  dashboard used to wait on an engine that had already exited.
+- The footer no longer says "Real money at risk" before an engine has answered.
+- README no longer says the companions propose trades. Nothing asks them to.
 
 ## [2.38.2] — 2026-12-28
 

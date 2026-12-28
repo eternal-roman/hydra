@@ -166,6 +166,8 @@ def balance_failure_notice(payload: dict) -> str:
             "Kraken locked the key for a short time after a rejected sign-in. "
             "Hydra will read the account again when the lockout ends."
         )
+    if "credentials found" in blob:
+        return "No Kraken API key is loaded. Save one in Settings, then restart the agent."
     if "auth" in blob or "invalid key" in blob or "authentication" in blob:
         return (
             "Kraken rejected the API key. Account balances stay empty until that key is accepted."

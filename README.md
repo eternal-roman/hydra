@@ -14,7 +14,7 @@
 - **Sizes by risk.** A position cap (40% in competition mode, which the launchers use, 30% otherwise; 10–95% in Settings) shrinks when volatility is high, and the position is re-sized every 30 days.
 - **Trades BTC/USD and ETH/USD** by default. `--pairs auto` uses your funded stable quote and adds other coins you hold, except ZEC.
 - **Learns from failures.** `python -m tools.strategy_lab` judges a new idea on unseen coins, records the verdict and refuses to retry a failed one. `strategy_lab review` compares what your fills cost with what the backtests assume.
-- **Optional:** AI companions that explain and propose trades (paper unless you opt in), a read-only MCP server, backtests in the RESEARCH tab.
+- **Optional:** AI companions that answer questions about the market and your positions, a read-only MCP server, backtests in the RESEARCH tab.
 
 ## Safety (non-negotiable)
 

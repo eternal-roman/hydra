@@ -3354,10 +3354,9 @@ export function HydraDashboard({ jwtToken, onLogout, keysStatus = "", role = "",
         </div>
         <div style={{ fontSize: 11, color: COLORS.textMuted, fontFamily: mono }}>
           Not financial advice.{" "}
-          {(state?.demo || state?.paper)
-            ? (state?.demo ? "Offline demo — no orders reach Kraken."
-                           : "Paper mode — simulated fills, no real orders.")
-            : "Real money at risk."}
+          {state && (state.demo ? "Offline demo — no orders reach Kraken."
+            : state.paper ? "Paper mode — simulated fills, no real orders."
+              : "Real money at risk.")}
         </div>
       </div>
 
@@ -3389,6 +3388,7 @@ function AuthSurface({ onLogin }) {
   const [notice, setNotice] = useState("");
   // null until setup_status answers. True only on a fresh local install.
   const [pendingSetup, setPendingSetup] = useState(null);
+  const [statusTry, setStatusTry] = useState(0);
   const [profiles, setProfiles] = useState([]);
   const [panel, setPanel] = useState("signin");
   const [loginMode, setLoginMode] = useState("paper");
@@ -3410,6 +3410,7 @@ function AuthSurface({ onLogin }) {
 
   useEffect(() => {
     let ws;
+    let retry;
     let settled = false;
     let statusSeen = false;
     const stored = localStorage.getItem("hydra_jwt") || "";
@@ -3418,6 +3419,8 @@ function AuthSurface({ onLogin }) {
       settled = true;
       setPendingSetup(false);
       setError(unreachable);
+      // The launchers start this page before the agent.
+      retry = setTimeout(() => setStatusTry((n) => n + 1), 2000);
     };
     const enterStored = () => {
       if (settled || !stored) return;
@@ -3465,6 +3468,7 @@ function AuthSurface({ onLogin }) {
         }
         if (msg.type === "setup_status_ack") {
           statusSeen = true;
+          setError((e) => (e === unreachable ? "" : e));
           const pending = setupIsPending(msg);
           setPendingSetup(pending);
           setHostEngine(msg.engine_mode || "");
@@ -3506,9 +3510,10 @@ function AuthSurface({ onLogin }) {
     }
     return () => {
       settled = true;
+      clearTimeout(retry);
       try { ws?.close(); } catch { /* already closed */ }
     };
-  }, []);
+  }, [statusTry]);
 
   const openAuthSocket = (kind, nameOverride) => {
     let settled = false;
