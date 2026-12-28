@@ -102,15 +102,16 @@ USDC_CORES = ["BTC/USDC", "ETH/USDC"]
 
 
 def test_cores_follow_funded_stable_when_usd_empty(monkeypatch):
-    """A USDC-only account used to stay on USD cores at $0 cash.
-    Cores must spend the stable that is actually held."""
+    """A USDC-only account used to stay on USD cores at $0 cash. Cores must spend
+    the stable that is held, also while it earns Kraken Rewards (.F); staked
+    coins (.S) stay out of reach."""
     monkeypatch.delenv("HYDRA_AUTO_QUOTE", raising=False)
-    _stub_kraken(
-        monkeypatch,
-        {"USDC": 27068.32, "XXBT": 0.085},
-        {"BTC/USDC": BTC_USDC, "ETH/USDC": ETH_USDC},
-    )
+    held = {"USDC": 1.0, "USDC.F": 27000.0, "XBT.F": 0.085, "ETH.S": 3.0}
+    _stub_kraken(monkeypatch, held, {"BTC/USDC": BTC_USDC, "ETH/USDC": ETH_USDC})
     assert discover_portfolio_pairs("USD") == USDC_CORES
+    agent = _spend_agent(_NullBalanceStream())
+    agent._cached_balance = agent._cached_free_balance = held
+    assert [agent._get_real_quote_balance(a) for a in ("USDC", "BTC", "ETH")] == [27001.0, 0.085, 0]
 
 
 def test_auto_quote_env_forces(monkeypatch):

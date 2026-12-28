@@ -33,15 +33,15 @@ All six passed. At the default 40% cap:
 
 **Coins that died.** Every coin above still trades, which flatters the rule.
 So it was run, unchanged, on every other Binance coin listed before 2022 with
-575 days of bars, each to its last bar: 286 coins, 130 of them since dropped.
+575 days of bars, each to its last bar: 286 coins, 131 of them since dropped.
 Stablecoins, wrapped and leveraged tokens are left out.
 
 | Equal weight | Yearly return | Sharpe | Worst drop |
 |---|---:|---:|---:|
 | Daily trend, all 286 | 4.3% | 0.72 | 10.7% |
 | Always in, all 286 | 4.2% | 0.43 | 25.1% |
-| Daily trend, the 130 dropped | 4.5% | 0.72 | 10.7% |
-| Always in, the 130 dropped | −0.2% | 0.04 | 49.7% |
+| Daily trend, the 131 dropped | 3.6% | 0.51 | 16.0% |
+| Always in, the 131 dropped | −0.1% | 0.05 | 49.3% |
 
 The rule protects, and survivorship did not create that. The return on a coin
 picked at random is about half of what the seven survivors showed, and 64% of

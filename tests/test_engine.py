@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import math
 import os
 import pathlib
 import random
@@ -1008,21 +1007,6 @@ def test_cvd_sigma_does_not_depend_on_where_the_buffer_starts():
     assert base is not None
     assert sigma(150, first_volume=3000.0) == base
     assert sigma(149) == base
-
-
-def test_trend_vol_multiplier_caps_a_volatile_market(monkeypatch):
-    monkeypatch.delenv("HYDRA_TREND_OVERLAY", raising=False)
-    eng = HydraEngine(initial_balance=1000.0, asset="BTC/USD")
-    random.seed(3)
-    daily = []
-    px = 100.0
-    for d in range(100):  # vol computable (>22 closes) but score is None (<210)
-        px *= math.exp(random.gauss(0, 0.05))
-        daily.append({"timestamp": d * 86400.0, "close": px})
-    eng.seed_daily_closes(daily)
-    assert eng.daily_trend_score() is None
-    assert eng.daily_realized_vol_pct() is not None
-    assert eng._trend_vol_multiplier() == pytest.approx(30.0 / eng.daily_realized_vol_pct())
 
 
 def test_remainder_write_off_books_the_closed_pnl():

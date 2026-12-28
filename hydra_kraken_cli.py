@@ -251,7 +251,7 @@ class KrakenCLI:
     _rest_lock = threading.Lock()
     _last_rest_mono: float = 0.0
 
-    # Suffixes Kraken uses for non-tradable (staked/bonded/locked/earn) assets.
+    # Suffixes Kraken uses for non-tradable (staked/bonded/locked) assets.
     # Re-exposed from hydra_pair_registry so external callers
     # (KrakenCLI.STAKED_SUFFIXES) continue to resolve.
     STAKED_SUFFIXES = _REGISTRY_STAKED_SUFFIXES
@@ -280,7 +280,7 @@ class KrakenCLI:
     def _normalize_asset(asset: str) -> str:
         """Normalize Kraken asset name to canonical form (e.g. XXBT → BTC).
 
-        Strips staked suffixes (.B/.S/.M/.F) first, then applies
+        Strips balance suffixes (.B/.S/.M/.F) first, then applies
         Z/X-prefix aliases (ZUSD→USD, XXBT→BTC).
         """
         return _registry_normalize_asset(asset)

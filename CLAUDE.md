@@ -34,7 +34,7 @@ rest. One fact lives in one place; link to it.
 - kraken-cli is pinned to v0.4.1. Windows runs it through WSL
   (`HYDRA_WSL_DISTRO`), Linux and macOS from PATH.
 - Dashboard WS :8765, Vite :3000 (strict port). Python 3.11+.
-- **Version pin:** v2.38.1
+- **Version pin:** v2.38.2
 
 ## Never break (HIGH severity)
 

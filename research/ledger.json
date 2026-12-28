@@ -224,5 +224,13 @@
   "tested": "2026-12-27",
   "verdict": "FAIL",
   "note": "296 coins, 401 weeks: -1.41% a week against the average coin before costs, t=-4.5."
+ },
+ {
+  "idea": "trend_breakout_blend",
+  "what": "Half the live vote, half the 55-day in, 20-day out channel.",
+  "code": null,
+  "tested": "2026-12-27",
+  "verdict": "FAIL",
+  "note": "17 unseen coins: 5.8% a year against 6.0%, Sharpe 0.92 against 0.78. The yearly gap could be as low as -3.0%."
  }
 ]

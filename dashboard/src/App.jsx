@@ -3348,7 +3348,7 @@ export function HydraDashboard({ jwtToken, onLogout, keysStatus = "", role = "",
       {/* Footer */}
       <div style={{ padding: "12px 24px", borderTop: `1px solid ${COLORS.panelBorder}`, display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
         <div style={{ fontSize: 11, color: COLORS.textMuted, fontFamily: mono }}>
-          HYDRA v2.38.1 | {krakenCliLabel(state)} | {wsUrl}
+          HYDRA v2.38.2 | {krakenCliLabel(state)} | {wsUrl}
           {jwtToken && (
             <span style={{ marginLeft: 16, cursor: "pointer", color: COLORS.warn }} onClick={onLogout}>
               [Logout]

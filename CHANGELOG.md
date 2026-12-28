@@ -6,6 +6,25 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ---
 
+## [2.38.2] — 2026-12-28
+
+### Fixed
+
+- **Cash and coins earning Kraken Rewards can be traded.** Kraken lists them as
+  `USDC.F` or `XBT.F`, and Hydra read them as staked. With its cash on Rewards
+  it saw no money and placed no orders.
+- **Decisions use the 720 daily closes Kraken sends, not the last 420.** The
+  shorter history put the 100-day average slightly off the tested rule, and
+  2 of 6,364 daily decisions on BTC and ETH came out differently.
+- Evidence: 131 of the 286 coins are since dropped, not 130. With the missing
+  one (QUICK), the trend's worst drop on that group is 16.0%, not 10.7%, and
+  its yearly return 3.6%, not 4.5%.
+
+### Removed
+
+- The startup notice about a drawdown limit saved by an older version. The
+  limit is still ignored. Three tests that guarded nothing on their own.
+
 ## [2.38.1] — 2026-12-27
 
 ### Fixed

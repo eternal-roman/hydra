@@ -291,11 +291,6 @@ def load_trading_prefs(directory: str) -> Dict[str, Any]:
         raw = None
     if not isinstance(raw, dict):
         raw = {}
-    if raw.get("drawdown_limit_pct"):
-        print(
-            "  [HYDRA] A saved drawdown limit was ignored: Hydra has no drawdown "
-            "kill switch. The position cap in Settings sets how much is at risk."
-        )
     return {"position_cap_pct": parse_position_cap(raw.get("position_cap_pct"))}
 
 
@@ -2601,7 +2596,7 @@ class HydraAgent:
         for pair in self.pairs:
             if pair not in self._demo_prices:
                 self._demo_prices[pair] = self._demo_seed_price(pair)
-            # A year of daily closes rising to today's price, so the demo
+            # Two years of daily closes rising to today's price, so the demo
             # opens with a warm daily trend and shows an entry, not a wait.
             price, today = self._demo_prices[pair], int(time.time() // 86400)
             days = HydraEngine.MAX_DAILY_CLOSES
@@ -6526,7 +6521,7 @@ class HydraAgent:
 
         results = {
             "agent": "HYDRA",
-            "version": "2.38.1",
+            "version": "2.38.2",
             "mode": self.mode,
             "paper": self.paper,
             "timestamp_start": datetime.fromtimestamp(self.start_time, tz=timezone.utc).isoformat()
