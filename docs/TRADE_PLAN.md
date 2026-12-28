@@ -14,6 +14,7 @@ The measurements behind each rule, and their limits, are in
 | Size | Equity × position cap × `clamp(30 / realised volatility, 0.2, 1)`, volatility over 21 days |
 | Position cap | 40% (30% in conservative mode), or 10–95% in Settings. This is the risk dial |
 | Re-size | Every 30 days, when the position is more than 10% off target. Trims winners, tops up losers |
+| Deposits and withdrawals | Counted while running and at start. They change the next entry or re-size and send no order themselves |
 | Orders | Limit post-only at the touch, re-priced when the market leaves (`HYDRA_ORDER_REPRICE_*`) |
 | History needed | 210 completed days. Until then a pair does not enter; it can always exit |
 
