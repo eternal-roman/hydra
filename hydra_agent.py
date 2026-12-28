@@ -291,11 +291,6 @@ def load_trading_prefs(directory: str) -> Dict[str, Any]:
         raw = None
     if not isinstance(raw, dict):
         raw = {}
-    if raw.get("drawdown_limit_pct"):
-        print(
-            "  [HYDRA] A saved drawdown limit was ignored: Hydra has no drawdown "
-            "kill switch. The position cap in Settings sets how much is at risk."
-        )
     return {"position_cap_pct": parse_position_cap(raw.get("position_cap_pct"))}
 
 

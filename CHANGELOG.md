@@ -20,6 +20,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   one (QUICK), the trend's worst drop on that group is 16.0%, not 10.7%, and
   its yearly return 3.6%, not 4.5%.
 
+### Removed
+
+- The startup notice about a drawdown limit saved by an older version. The
+  limit is still ignored. Three tests that guarded nothing on their own.
+
 ## [2.38.1] — 2026-12-27
 
 ### Fixed

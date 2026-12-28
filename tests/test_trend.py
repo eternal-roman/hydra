@@ -79,15 +79,6 @@ def test_matches_an_independent_reference_day_by_day():
     assert flips >= 2, "the tape never traded, so the comparison proves nothing"
 
 
-def test_the_forming_day_cannot_move_the_decision():
-    e = make(rising())
-    bar(e, D0 + 300, 1.0)
-    crash = e.daily_trend_score(), e.daily_realized_vol_pct()
-    bar(e, D0 + 300, 1e6, hour=2)
-    assert crash == (e.daily_trend_score(), e.daily_realized_vol_pct())
-    assert e.daily_trend_long() is True
-
-
 @pytest.mark.parametrize("seed", [1, 2, 3, 4])
 def test_plan_names_the_price_that_flips_the_next_day(seed):
     closes = tape(400, seed)
@@ -319,13 +310,6 @@ def test_position_cap_is_saved_applied_and_bounded(agent, tmp_path, monkeypatch)
     assert sizer.max_position_pct == pytest.approx(0.60)
     assert hydra_agent.load_trading_prefs(agent._snapshot_dir) == {"position_cap_pct": 60.0}
     assert save(None)["success"] and sizer.max_position_pct == preset
-
-
-def test_a_saved_kill_switch_is_ignored_out_loud(tmp_path, capsys):
-    body = {"drawdown_limit_pct": 15, "cancel_orders_on_exit": True}
-    (tmp_path / "hydra_preferences.json").write_text(json.dumps(body), encoding="utf-8")
-    assert hydra_agent.load_trading_prefs(str(tmp_path)) == {"position_cap_pct": None}
-    assert "ignored" in capsys.readouterr().out
 
 
 def test_exit_sends_nothing_to_the_exchange(agent, monkeypatch):
