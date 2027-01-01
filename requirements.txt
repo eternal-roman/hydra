@@ -1,6 +1,6 @@
 # Runtime and test pins. pyproject.toml mirrors the runtime ones.
 # bcrypt<5: passlib's bcrypt probe is only tested against 4.x here.
-anthropic>=2.18.0,<3.0
+anthropic>=2.25.0,<3.0
 openai>=3.66.0,<4.0
 pytest>=9.2.0
 pytest-xdist>=3.8
